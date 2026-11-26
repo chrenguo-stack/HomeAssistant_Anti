@@ -1,3 +1,14 @@
+## 2026-11-26 — Antigravity PR comment test-evidence archive
+
+- [Evidence migration index](ANTIGRAVITY_PR_COMMENT_EVIDENCE_INDEX_20261126.md)
+- [Home Assistant OTA, KF-147 and Broker OTA evidence](ANTIGRAVITY_PR_COMMENT_EVIDENCE_OTA_AND_BROKER_20261126.md)
+- [Pairing, Manager, E03 and Direct/Relay evidence](ANTIGRAVITY_PR_COMMENT_EVIDENCE_PAIRING_MANAGER_WIRELESS_20261126.md)
+- [F4/F5, early M0/M1 and historical evidence](ANTIGRAVITY_PR_COMMENT_EVIDENCE_F4_F5_AND_LEGACY_20261126.md)
+
+These documents preserve selected test, CI, simulation and physical-acceptance evidence that was recorded in source-repository PR conversations rather than in committed files. They supplement, and do not replace, N3W_CURRENT_STATE.md, KNOWN_FAILURES_AND_REGRESSION_GUARDS.md, or the T1 Core Stack OTA V1.2 architecture authority. Original comments remain in chrenguo-stack/HomeAssistant and are linked by exact comment anchors. Historical PASS/STOP/FAIL/PENDING states must not be treated as current execution authority.
+
+---
+
 ## Current T1 Core Stack authority index
 
 ### 2026-11-20 — T1 Core Stack OTA V1.2 architecture authority
