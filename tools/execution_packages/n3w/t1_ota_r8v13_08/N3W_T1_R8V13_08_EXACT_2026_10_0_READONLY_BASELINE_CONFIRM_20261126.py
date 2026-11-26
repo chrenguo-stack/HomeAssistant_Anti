@@ -165,11 +165,10 @@ from n3w_t1_core_updater_ha_recovery_startup import (
 )
 from n3w_t1_core_updater_ha_usb_state import validate_transaction_document
 from n3w_t1_core_updater_host import (
-    BROKER_INGRESS_GUARD_UNIT,
-    CERT_LIFECYCLE_TIMER,
     CERT_LIFECYCLE_UNIT,
     EXPECTED_LISTENERS,
     PROVISION_UNIT,
+    REQUIRED_ACTIVE_ENABLED_UNITS,
 )
 from n3w_t1_portable_image_identity import (
     identity_from_dict,
@@ -197,12 +196,8 @@ failed_units = [
     if line.strip()
 ]
 
-required_core_units = (
-    "n3wfc4-services-activation.service",
-    "n3wfc4-broker-activation.service",
-    BROKER_INGRESS_GUARD_UNIT,
-    "n3wfc4-registration-guard.service",
-    CERT_LIFECYCLE_TIMER,
+required_core_units = tuple(
+    unit for unit in REQUIRED_ACTIVE_ENABLED_UNITS if unit != PROVISION_UNIT
 )
 core_units = {}
 for unit in (*required_core_units, CERT_LIFECYCLE_UNIT, PROVISION_UNIT):

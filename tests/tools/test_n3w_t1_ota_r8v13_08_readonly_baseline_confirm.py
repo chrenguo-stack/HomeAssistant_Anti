@@ -116,7 +116,7 @@ def _make_sandbox(mod, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "n3wfc4-services-activation.service": {"active": "active", "enabled": "enabled"},
             "n3wfc4-broker-activation.service": {"active": "active", "enabled": "enabled"},
             "n3wfc4-broker-ingress-guard.service": {"active": "active", "enabled": "enabled"},
-            "n3wfc4-registration-guard.service": {"active": "active", "enabled": "enabled"},
+            "n3wfc4-registration-ingress-guard.service": {"active": "active", "enabled": "enabled"},
             "n3wfc4-broker-certificate-lifecycle.timer": {"active": "active", "enabled": "enabled"},
             "n3wfc4-broker-certificate-lifecycle.service": {"active": "inactive", "enabled": "static"},
             "n3wfc4-provision-resume.service": {"active": "active", "enabled": "enabled"},
@@ -253,10 +253,12 @@ def test_script_bindings_readonly_audit_and_py39_compatibility() -> None:
         "local/n3w-homeassistant:2026.10.0-0c73235a",
         "sha256:c261fa53f30508951833492ba2a19af6cfbb6aa8f2806b531d8f5c6599265306",
         "b72ac2fc-79a0-4fb8-888e-f35b0114f959",
+        "REQUIRED_ACTIVE_ENABLED_UNITS",
     ):
         assert literal in text
 
     for forbidden in (
+        "n3wfc4-registration-guard.service",
         "docker load",
         "docker pull",
         "docker image rm",
