@@ -26,3 +26,7 @@ jobs:
 
       - name: Scan tracked files without echoing matches
         run: python tools/check_public_repository_safety.py
+
+      - name: Validate structured test evidence ledger
+        run: python tools/validate_test_evidence.py
+
