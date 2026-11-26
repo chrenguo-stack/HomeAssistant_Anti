@@ -31,8 +31,9 @@ Git 克隆会复制 Git 对象、提交、分支和文件，但不会复制 GitH
 
 统计只覆盖 PR issue-conversation comments，不等同于 inline review comments。关键词盘点覆盖测试、pytest、CI、workflow、simulation、E2E、physical acceptance、regression、artifact、SHA256、PASS、FAIL、STOP 和 preflight。关键词筛选是工程证据索引，不宣称对所有评论逐条完成了人工语义审阅。
 
-## 3. 专题档案
+## 3. 专题档案与首次阅读指南
 
+- [Antigravity 首次阅读顺序与只读理解验收](ANTIGRAVITY_FIRST_READ_AND_READONLY_ACCEPTANCE_20261126.md)
 - [Home Assistant OTA、KF-147 与 Broker OTA](ANTIGRAVITY_PR_COMMENT_EVIDENCE_OTA_AND_BROKER_20261126.md)
 - [Pairing、Manager、E03 与 Direct/Relay](ANTIGRAVITY_PR_COMMENT_EVIDENCE_PAIRING_MANAGER_WIRELESS_20261126.md)
 - [F4/F5、早期 M0/M1 与历史证据](ANTIGRAVITY_PR_COMMENT_EVIDENCE_F4_F5_AND_LEGACY_20261126.md)
