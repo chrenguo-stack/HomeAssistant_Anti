@@ -116,14 +116,26 @@ APP_UNITS = (
     "n3wfc4-services-activation.service",
     "n3wfc4-broker-activation.service",
 )
+SSH_CONTROL_PATH_ENV = "N3W_T1_SSH_CONTROL_PATH"
 SSH_OPTIONS = (
-    "-o",
-    "BatchMode=yes",
     "-o",
     "StrictHostKeyChecking=yes",
     "-o",
     "ConnectTimeout=15",
 )
+
+
+def _ssh_options() -> tuple[str, ...]:
+    control_path = os.environ.get(SSH_CONTROL_PATH_ENV, "").strip()
+    if control_path:
+        return (
+            *SSH_OPTIONS,
+            "-o",
+            f"ControlPath={control_path}",
+            "-o",
+            "ControlMaster=auto",
+        )
+    return SSH_OPTIONS
 
 
 class GateError(RuntimeError):
@@ -761,7 +773,7 @@ def _ssh_exec_self(
     payload = json.dumps(config, sort_keys=True, separators=(",", ":"))
     command = (
         "ssh",
-        *SSH_OPTIONS,
+        *_ssh_options(),
         ssh_target,
         "/usr/bin/python3",
         "-",
@@ -770,6 +782,7 @@ def _ssh_exec_self(
         "--config-json",
         payload,
     )
+    sys.stdout.flush()
     result = subprocess.run(command, input=script_bytes, check=False, timeout=300)
     return result.returncode
 
@@ -792,7 +805,7 @@ def run_local_driver(mode: str, repo: Path) -> int:
         )
         print(f"LOCAL_CANDIDATE_PYZ_SHA256={EXPECTED_NEW_PYZ_SHA256}")
         print(f"LOCAL_CANDIDATE_MANIFEST_SHA256={EXPECTED_CANDIDATE_MANIFEST_SHA256}")
-        print("LOCAL_DELTA_VERIFIED=ha-recovery.pyz_only")
+        print("LOCAL_DELTA_VERIFIED=ha-recovery.pyz_only", flush=True)
 
         if mode == "readonly-rebind":
             return _ssh_exec_self(
@@ -801,27 +814,29 @@ def run_local_driver(mode: str, repo: Path) -> int:
                 {"expected_non_pyz": expected_non_pyz},
             )
 
-        # mode == "replace": stage candidate pyz in 0700 root dir, then run atomic replace.
-        run_cmd(
+        ssh_opts = _ssh_options()
+        subprocess.run(
             (
                 "ssh",
-                *SSH_OPTIONS,
+                *ssh_opts,
                 ssh_target,
                 "bash",
                 "-lc",
                 f"set -euo pipefail; rm -rf {STAGE_DIR}; install -d -m 700 {STAGE_DIR}",
             ),
-            timeout=60,
+            check=True,
+            timeout=120,
         )
-        run_cmd(
+        subprocess.run(
             (
                 "scp",
                 "-q",
-                *SSH_OPTIONS,
+                *ssh_opts,
                 str(cand_pyz),
                 f"{ssh_target}:{CANDIDATE_FILE}",
             ),
-            timeout=120,
+            check=True,
+            timeout=180,
         )
         return _ssh_exec_self(
             ssh_target,
