@@ -23,5 +23,14 @@ start while a previous boundary still reports unarchived critical results;
 archive-recovery work is the only permitted continuation, and it does not
 claim or consume a pending physical authorization.
 
+Every meaningful test, simulation, E2E, board, or T1 execution boundary
+(including `PASS`, `FAIL`, and `STOP` outcomes) must record a sanitized entry
+in `docs/test-evidence/index.jsonl` via `tools/record_test_evidence.py`
+(validated by `tools/validate_test_evidence.py`), rather than leaving test
+results only in PR comments or chat. Every boundary closure and handoff must
+report `TEST_EVIDENCE_IDS=EV-YYYYMMDD-NNN` or
+`TEST_EVIDENCE_IDS=NONE_REQUIRED(<reason>)`; an unrecorded meaningful test or
+live result leaves `UNARCHIVED_CRITICAL_KNOWLEDGE != 0`.
+
 对于任何新建模块、重构已有模块、或清理孤立代码的工作，读取并遵循：
 - `docs/development/module-lifecycle-rules.md`
