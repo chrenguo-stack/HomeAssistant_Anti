@@ -190,10 +190,24 @@ def test_local_candidate_build_and_repo_origin_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     mod = _load_module()
-    cand_pyz, non_pyz = mod.build_and_verify_candidate_delta(ROOT, tmp_path)
+    cand_pyz, non_pyz = mod.build_and_verify_candidate_delta(ROOT, tmp_path / "stdlib")
     assert mod.sha256_file(cand_pyz) == mod.EXPECTED_NEW_PYZ_SHA256
     assert cand_pyz.stat().st_size == mod.EXPECTED_NEW_PYZ_SIZE
     assert len(non_pyz) == 10
+
+    tools_dir = str(ROOT / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import n3w_t1_core_updater_ha_recovery_deploy as deploy
+
+    ref_dir = tmp_path / "ref"
+    ref_manifest = deploy.build(ROOT, mod.CANDIDATE_SOURCE_HEAD, ref_dir)
+    assert ref_manifest == mod.EXPECTED_CANDIDATE_MANIFEST_SHA256
+    assert (ref_dir / "ha-recovery.pyz").read_bytes() == cand_pyz.read_bytes()
+    assert (ref_dir / "manifest.json").read_bytes() == (
+        cand_pyz.with_name("manifest.json")
+    ).read_bytes()
+    assert "slots=True" not in SCRIPT.read_text(encoding="utf-8")
 
     monkeypatch.setattr(
         mod,

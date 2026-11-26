@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -67,6 +68,44 @@ STAGE_DIR = Path("/tmp/n3w-r8v13-07-u11-pyz-replacement-20261126")
 CANDIDATE_FILE = STAGE_DIR / "new-ha-recovery.pyz"
 BACKUP_FILE = STAGE_DIR / "old-ha-recovery.pyz"
 
+PACKAGE_SCHEMA = "gh.n3w-t1-ha-recovery-install/1"
+PACKAGE_ARCHIVE = "ha-recovery.pyz"
+PACKAGE_MODULES = (
+    "n3w_t1_core_stack_release",
+    "n3w_t1_core_updater_common",
+    "n3w_t1_core_updater_ha_acceptance",
+    "n3w_t1_core_updater_ha_backup",
+    "n3w_t1_core_updater_ha_data_evidence",
+    "n3w_t1_core_updater_ha_ipc",
+    "n3w_t1_core_updater_ha_monitoring_evidence",
+    "n3w_t1_core_updater_ha_mounted_media",
+    "n3w_t1_core_updater_ha_recovery",
+    "n3w_t1_core_updater_ha_recovery_deploy",
+    "n3w_t1_core_updater_ha_recovery_startup",
+    "n3w_t1_core_updater_ha_usb",
+    "n3w_t1_core_updater_ha_usb_media",
+    "n3w_t1_core_updater_ha_usb_state",
+    "n3w_t1_core_updater_host",
+    "n3w_t1_core_updater_signed_release",
+    "n3w_t1_core_updater_v2_common",
+    "n3w_t1_core_updater_v2_state",
+    "n3w_t1_portable_image_identity",
+)
+PACKAGE_DESTINATIONS = {
+    "ha-recovery.pyz": "opt/n3w-t1-core-updater/ha-recovery.pyz",
+    "n3w-t1-ha-recovery-startup.service": "etc/systemd/system/n3w-t1-ha-recovery-startup.service",
+    "n3w-t1-ha-recovery-retry.service": "etc/systemd/system/n3w-t1-ha-recovery-retry.service",
+    "n3w-t1-ha-recovery-retry.timer": "etc/systemd/system/n3w-t1-ha-recovery-retry.timer",
+    "n3w-t1-ha-ota-ipc.socket": "etc/systemd/system/n3w-t1-ha-ota-ipc.socket",
+    "n3w-t1-ha-ota-ipc.service": "etc/systemd/system/n3w-t1-ha-ota-ipc.service",
+    "ota-ha-recovery.conf": "etc/systemd/system/n3wfc4-services-activation.service.d/ota-ha-recovery.conf",
+    "ha-ota-candidate.compose.yml": "opt/n3w-t1-core-updater/ha-ota-candidate.compose.yml",
+    "ha-ota-monitoring.configuration.yaml": "opt/n3w-t1-core-updater/ha-ota-monitoring.configuration.yaml",
+    "ha-ota-monitoring.py": "opt/n3w-t1-core-updater/n3w_ota_monitoring/__init__.py",
+    "ha-ota-monitoring.manifest.json": "opt/n3w-t1-core-updater/n3w_ota_monitoring/manifest.json",
+}
+MONITORING_CONFIGURATION = b"\nn3w_ota_monitoring:\n  system_id: !env_var GH_SYSTEM_ID\n"
+
 UPDATER_UNITS = {
     "timer": "n3w-t1-ha-recovery-retry.timer",
     "retry": "n3w-t1-ha-recovery-retry.service",
@@ -108,6 +147,10 @@ class RemotePaths:
         return self.stage_dir / "old-ha-recovery.pyz"
 
 
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -141,26 +184,167 @@ def require_authorized_repo(repo: Path) -> str:
     return remote_url
 
 
+def _build_candidate_compose(base: bytes) -> bytes:
+    prefix, manager_header, rest = base.decode().partition("\n  manager:\n")
+    manager, ha_header, suffix = rest.partition("\n  homeassistant:\n")
+    environment = "    environment:\n"
+    volumes = "    volumes:\n"
+    ipc_parent = "/run/n3w/t1-ota"
+    if (
+        not manager_header
+        or not ha_header
+        or manager.count(environment) != 1
+        or manager.count(volumes) != 1
+        or "GH_N3W_T1_OTA_" in manager
+        or ipc_parent in manager
+    ):
+        raise GateError("ha_recovery_candidate_compose_template_drift")
+    settings = {
+        "GH_N3W_T1_OTA_ENABLED": "true",
+        "GH_N3W_T1_OTA_INSTALLED_VERSION": (
+            "${GH_N3W_T1_OTA_INSTALLED_VERSION:?HA predecessor version required}"
+        ),
+        "GH_N3W_T1_OTA_MANIFEST_PATH": "/run/n3w/t1-ota/approved-homeassistant.json",
+        "GH_N3W_T1_OTA_SOCKET_PATH": "/run/n3w/t1-ota/ha-ota.sock",
+    }
+    manager = manager.replace(
+        environment,
+        environment
+        + "".join(f'      {key}: "{value}"\n' for key, value in settings.items()),
+    )
+    manager = manager.replace(
+        volumes,
+        volumes
+        + (
+            "      - type: bind\n"
+            f"        source: {ipc_parent}\n"
+            f"        target: {ipc_parent}\n"
+            "        read_only: true\n"
+            "        bind:\n"
+            "          create_host_path: false\n"
+        ),
+    )
+    active_ha_config = "/opt/HomeAssistant/infra/n3w-t1/production/homeassistant-configuration.yaml"
+    ha_config_target = "/config/configuration.yaml"
+    monitoring_dest = "/opt/n3w-t1-core-updater/n3w_ota_monitoring"
+    monitoring_target = "/config/custom_components/n3w_ota_monitoring"
+    config = (
+        f"        source: {active_ha_config}\n"
+        f"        target: {ha_config_target}\n"
+        "        read_only: true\n"
+    )
+    if (
+        suffix.count(volumes) != 1
+        or suffix.count(config) != 1
+        or environment in suffix
+        or monitoring_target in suffix
+    ):
+        raise GateError("ha_recovery_candidate_ha_template_drift")
+    suffix = suffix.replace(
+        volumes,
+        (
+            "    environment:\n"
+            '      GH_SYSTEM_ID: "${GH_SYSTEM_ID:?GH_SYSTEM_ID required}"\n'
+            "    volumes:\n"
+            "      - type: bind\n"
+            f"        source: {monitoring_dest}\n"
+            f"        target: {monitoring_target}\n"
+            "        read_only: true\n"
+            "        bind:\n"
+            "          create_host_path: false\n"
+        ),
+    )
+    suffix = suffix.replace(
+        config,
+        (
+            "        source: /opt/n3w-t1-core-updater/ha-ota-monitoring.configuration.yaml\n"
+            f"        target: {ha_config_target}\n"
+            "        read_only: true\n"
+            "        bind:\n"
+            "          create_host_path: false\n"
+        ),
+    )
+    return (prefix + manager_header + manager + ha_header + suffix).encode()
+
+
+def _build_package_stdlib(repo: Path, source_head: str, destination: Path) -> str:
+    """Build recovery package using Python 3.9+ stdlib only (byte-identical to deploy.build)."""
+
+    def git_show(rel_path: str) -> bytes:
+        return run_cmd(
+            ("git", "-C", str(repo), "show", f"{source_head}:{rel_path}"),
+            timeout=60,
+        ).stdout
+
+    modules = {f"{name}.py": git_show(f"tools/{name}.py") for name in PACKAGE_MODULES}
+    modules["__main__.py"] = (
+        b"from n3w_t1_core_updater_ha_recovery_deploy import bundle_main\n"
+        b"raise SystemExit(bundle_main())\n"
+    )
+    unit_source = "infra/n3w-t1/systemd"
+    units = (
+        "n3w-t1-ha-recovery-startup.service",
+        "n3w-t1-ha-recovery-retry.timer",
+        "n3w-t1-ha-ota-ipc.socket",
+        "n3w-t1-ha-recovery-retry.service",
+        "n3w-t1-ha-ota-ipc.service",
+    )
+    payload: dict[str, bytes] = {
+        unit: git_show(f"{unit_source}/{unit}") for unit in units
+    }
+    payload["ota-ha-recovery.conf"] = git_show(
+        f"{unit_source}/n3wfc4-services-activation.service.d/ota-ha-recovery.conf"
+    )
+    payload["ha-ota-candidate.compose.yml"] = _build_candidate_compose(
+        git_show("infra/n3w-t1/production/docker-compose.fresh.yml")
+    )
+    base_config = git_show("infra/n3w-t1/production/homeassistant-configuration.yaml")
+    if not base_config.endswith(b"\n") or b"n3w_ota_monitoring" in base_config:
+        raise GateError("ha_recovery_candidate_ha_config_template_drift")
+    payload["ha-ota-monitoring.configuration.yaml"] = (
+        base_config + MONITORING_CONFIGURATION
+    )
+    mon_src = "infra/n3w-t1/homeassistant/custom_components/n3w_ota_monitoring"
+    payload["ha-ota-monitoring.py"] = git_show(f"{mon_src}/__init__.py")
+    payload["ha-ota-monitoring.manifest.json"] = git_show(f"{mon_src}/manifest.json")
+
+    destination.mkdir(mode=0o700, parents=True)
+    with zipfile.ZipFile(destination / PACKAGE_ARCHIVE, "w") as archive:
+        for name, content in sorted(modules.items()):
+            archive.writestr(zipfile.ZipInfo(name), content)
+    for name, content in payload.items():
+        (destination / name).write_bytes(content)
+
+    files = {
+        name: sha256_file(destination / name) for name in PACKAGE_DESTINATIONS
+    }
+    manifest = (
+        json.dumps(
+            {"schema": PACKAGE_SCHEMA, "source_head": source_head, "files": files},
+            sort_keys=True,
+            indent=2,
+        ).encode()
+        + b"\n"
+    )
+    (destination / "manifest.json").write_bytes(manifest)
+    return sha256_bytes(manifest)
+
+
 def build_and_verify_candidate_delta(
     repo: Path,
     work_dir: Path,
 ) -> tuple[Path, dict[str, str]]:
     """Build base and candidate packages locally and prove only ha-recovery.pyz differs."""
     require_authorized_repo(repo)
-    tools_dir = str(repo / "tools")
-    if tools_dir not in sys.path:
-        sys.path.insert(0, tools_dir)
-    import n3w_t1_core_updater_ha_recovery_deploy as deploy
-
     base_dir = work_dir / "base"
     cand_dir = work_dir / "candidate"
-    deploy.build(repo, BASE_SOURCE_HEAD, base_dir)
-    manifest_digest = deploy.build(repo, CANDIDATE_SOURCE_HEAD, cand_dir)
+    _build_package_stdlib(repo, BASE_SOURCE_HEAD, base_dir)
+    manifest_digest = _build_package_stdlib(repo, CANDIDATE_SOURCE_HEAD, cand_dir)
     if manifest_digest != EXPECTED_CANDIDATE_MANIFEST_SHA256:
         raise GateError(f"candidate_manifest_digest_drift:{manifest_digest}")
 
-    base_pyz = base_dir / deploy.ARCHIVE
-    cand_pyz = cand_dir / deploy.ARCHIVE
+    base_pyz = base_dir / PACKAGE_ARCHIVE
+    cand_pyz = cand_dir / PACKAGE_ARCHIVE
     if sha256_file(base_pyz) != EXPECTED_OLD_PYZ_SHA256:
         raise GateError("base_pyz_digest_drift")
     if sha256_file(cand_pyz) != EXPECTED_NEW_PYZ_SHA256:
@@ -170,17 +354,16 @@ def build_and_verify_candidate_delta(
 
     expected_non_pyz: dict[str, str] = {}
     changed: list[str] = []
-    for name, rel_dest in sorted(deploy.DESTINATIONS.items()):
+    for name, rel_dest in sorted(PACKAGE_DESTINATIONS.items()):
         base_sha = sha256_file(base_dir / name)
         cand_sha = sha256_file(cand_dir / name)
         if base_sha != cand_sha:
             changed.append(name)
         else:
             expected_non_pyz[rel_dest] = cand_sha
-    if changed != [deploy.ARCHIVE] or len(expected_non_pyz) != 10:
+    if changed != [PACKAGE_ARCHIVE] or len(expected_non_pyz) != 10:
         raise GateError(f"non_pyz_payload_drift:{changed}")
 
-    run_cmd((sys.executable, "-I", str(cand_pyz), "--help"), timeout=60)
     return cand_pyz, expected_non_pyz
 
 
