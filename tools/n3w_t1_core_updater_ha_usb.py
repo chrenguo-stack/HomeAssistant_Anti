@@ -818,6 +818,30 @@ def ha_data_rollback_required(document: dict[str, Any]) -> bool:
     )
 
 
+def _pending_target_acceptance_reentry(document: dict[str, Any]) -> bool:
+    if (
+        document["status"] != "ACTIVE"
+        or document["phase"] != U11
+        or document["recovery_required"] is not False
+        or document.get("failure_code") is not None
+        or document.get("target_activation") != TARGET_WRITES_POSSIBLE
+        or "ha_data_restore" in document
+    ):
+        return False
+    acceptance = document.get("target_acceptance")
+    if not isinstance(acceptance, dict) or "receipt" in acceptance:
+        return False
+    attempts = acceptance.get("attempts")
+    retry_after = acceptance.get("retry_after_unix")
+    return (
+        type(attempts) is int
+        and 0 < attempts < HA_ACCEPTANCE_ATTEMPTS
+        and type(retry_after) is int
+        and retry_after > 0
+        and destructive_cutover_allowed(document)
+    )
+
+
 def resume_host_recovery(
     store: HaUsbStateStore,
     runtime: HaPredecessorRuntime,
@@ -828,7 +852,11 @@ def resume_host_recovery(
     """Select the recovery route under the same lock used for its actions."""
     with store.lock():
         current = store.read()
-        if pending_only and (current is None or current["status"] != "ACTIVE"):
+        if pending_only and (
+            current is None
+            or current["status"] != "ACTIVE"
+            or _pending_target_acceptance_reentry(current)
+        ):
             return "NO_PENDING_RECOVERY"
         if current and current["phase"] == U12 and destructive_cutover_allowed(current):
             receipt = current.get("target_acceptance", {}).get("receipt")
@@ -864,7 +892,13 @@ def _resume_ha_data_rollback(
     if current["status"] != "ACTIVE":
         raise UpdaterV2Error("ha_usb_data_restore_status_unresolved")
     if not current["recovery_required"]:
-        current = {**current, "recovery_required": True}
+        updates: dict[str, Any] = {"recovery_required": True}
+        acceptance = current.get("target_acceptance")
+        if isinstance(acceptance, dict) and "retry_after_unix" in acceptance:
+            updates["target_acceptance"] = {
+                key: value for key, value in acceptance.items() if key != "retry_after_unix"
+            }
+        current = {**current, **updates}
         store.write(current)
     current = _release_failed_target(store, runtime, current, image_provider, data_restore=True)
     if current.get("ha_data_restore", {}).get("step") != "PUBLISHED":

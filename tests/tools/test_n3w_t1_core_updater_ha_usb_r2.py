@@ -2969,3 +2969,356 @@ def test_r2_orchestrator_remains_command_free():
     assert "docker system prune" not in source
     assert "docker image prune" not in source
     assert "systemctl" not in source
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "wait_then_commit",
+        "retry_then_exhaust_rollback",
+        "retry_then_proven_fail_rollback",
+        "boot_takeover_rollback",
+        "boot_takeover_missing_media_then_timer_rollback",
+        "recovery_required_timer_rollback",
+    ],
+)
+def test_u11_pending_acceptance_main_reentry_and_boot_takeover(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scenario: str,
+) -> None:
+    """End-to-end regression for U11 pending-acceptance main(pending_only=True/False)."""
+    _, usb, _, _, target, predecessor, _ = drive_to_u8(tmp_path)
+    store = HaUsbStateStore(tmp_path / "state")
+    runtime = ReleaseStartupRuntime(tmp_path / "application", None)
+    original_file = runtime.ha_data_root / "recorder"
+    original_file.write_bytes(b"original data")
+
+    target_path, old_path = tmp_path / "target.tar", tmp_path / "predecessor.tar"
+    target_config, target_layers = _write_restorable_image_archive(target_path, reference=TARGET)
+    old_config, old_layers = _write_restorable_image_archive(old_path)
+    target, predecessor = _bind_test_image(target, target_path), _bind_test_image(predecessor, old_path)
+    initial = transaction(target=target, predecessor_portable=predecessor.portable_identity_sha256)
+    bound = record_existing_media_bound(request_prepare(initial), filesystem_uuid=USB_UUID, capacity_report=usb.report)
+    prepared = record_target_ready(start_target_preparation(bound), target=target, predecessor=predecessor)
+    directory = usb.root / "N3W-OTA" / prepared["transaction_id_sha256"]
+    directory.mkdir(parents=True)
+    shutil.copyfile(target_path, directory / "target.tar")
+    shutil.copyfile(old_path, directory / "predecessor.tar")
+
+    device = mounted_media._device_number(usb.root.stat().st_dev)
+    mounts = [
+        {
+            "target": str(usb.root),
+            "fstype": "ext4",
+            "fsroot": "/",
+            "options": "rw",
+            "maj:min": device,
+            "uuid": USB_UUID,
+        }
+    ]
+    devices = [
+        {
+            "type": "disk",
+            "tran": "usb",
+            "maj:min": "8:0",
+            "children": [{"type": "part", "uuid": USB_UUID, "maj:min": device}],
+        }
+    ]
+    monkeypatch.setattr(mounted_media, "_protected_devices", lambda _: {"8:3"})
+    monkeypatch.setattr(
+        mounted_media,
+        "_command_json",
+        lambda command, *_: {"filesystems": mounts} if command == "findmnt" else {"blockdevices": devices},
+    )
+    available = 16 * 1024**2
+    filesystem_id = os.statvfs(runtime.ha_data_root).f_fsid
+    monkeypatch.setattr(
+        mounted_media.os,
+        "statvfs",
+        lambda _path: SimpleNamespace(f_bavail=available, f_frsize=1, f_fsid=filesystem_id),
+    )
+
+    work = tmp_path / "protected-work"
+    work.mkdir(mode=0o700)
+    key = work / "fixture-root"
+    key.write_bytes(os.urandom(32))
+    key.chmod(0o600)
+    provider = mounted_media.HaMountedBackupProvider(
+        store=store,
+        mountpoint=usb.root,
+        internal_storage=tmp_path,
+        backup=ProtectedHaDataBackup(
+            work_root=work,
+            ha_data_root=runtime.ha_data_root,
+            system_root_key=key,
+            product_config=work / "fixture-config.yaml",
+        ),
+        verify_quiesced=runtime.rollback_writers_quiesced,
+    )
+    store.write(request_install(prepared))
+    verification = SimpleNamespace(
+        verify_install_materials=lambda _: HaInstallMaterials(
+            USB_UUID,
+            target,
+            predecessor,
+            usb.report,
+            True,
+            HaInternalSpace(8 * 1024**2, 3 * 1024**2, 3 * 1024**2, None),
+        )
+    )
+
+    now = [2_000_000_000]
+    monkeypatch.setattr(ha_usb_mod.time, "time", lambda: now[0])
+    monkeypatch.setattr(recovery_startup.time, "time", lambda: now[0])
+
+    verdict_mode = ["unavailable"]
+
+    class ReentryAcceptance(SyntheticAcceptance):
+        def observe(self, current_tx, check, *, fallback):
+            assert current_tx["target_acceptance"]["attempts"] == store.read()["target_acceptance"]["attempts"]
+            if verdict_mode[0] == "unavailable":
+                return HaAcceptanceEvidence("EVIDENCE_UNAVAILABLE")
+            if verdict_mode[0] == "proven_fail" and check == "protected_data":
+                return HaAcceptanceEvidence("PROVEN_FAIL")
+            return super().observe(current_tx, check, fallback=fallback)
+
+    observer = ReentryAcceptance()
+    runtime_id = "sha256:" + "9" * 64
+    loaded_target: dict[str, object] | None = None
+    run = runtime._run
+    prior_runtime = runtime._runtime
+    loads: list[str] = []
+    target_config_id = "sha256:" + sha256_bytes(target_config)
+
+    def observe_run(argv, **kwargs):
+        if argv[:3] == ("docker", "image", "inspect") and argv[-1] in {TARGET, runtime_id, target_config_id}:
+            if loaded_target is not None and argv[-1] in {TARGET, runtime_id}:
+                return SimpleNamespace(returncode=0, stdout=json.dumps([loaded_target]).encode())
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"Error: No such image")
+        if argv == ("systemctl", "start", recovery_startup.SERVICES_UNIT):
+            forward = runtime.compose["services"]["homeassistant"]["image"] == TARGET
+            result = run(argv, **kwargs)
+            if forward:
+                original_file.write_bytes(b"target migrated data")
+            return result
+        return run(argv, **kwargs)
+
+    def observed_runtime(name):
+        value = prior_runtime(name)
+        if name == "homeassistant" and runtime.compose["services"][name]["image"] == TARGET:
+            return {**value, "image_ref": TARGET, "image_id": runtime_id, "restart_count": 0}
+        return value
+
+    def load(source):
+        nonlocal loaded_target
+        payload = source.read()
+        if payload == target_path.read_bytes():
+            loads.append(TARGET)
+            loaded_target = {
+                "Id": runtime_id,
+                "Os": "linux",
+                "Architecture": "arm64",
+                "Config": json.loads(target_config)["config"],
+                "RootFS": {"Layers": target_layers},
+                "RepoTags": [TARGET],
+                "RepoDigests": [TARGET.rsplit(":", 1)[0] + "@sha256:" + "9" * 64],
+            }
+        else:
+            loads.append(CURRENT)
+            runtime.image_present = True
+
+    monkeypatch.setattr(runtime, "_run", observe_run)
+    monkeypatch.setattr(runtime, "_runtime", observed_runtime)
+    monkeypatch.setattr(runtime, "_load_ha_image", load)
+    monkeypatch.setattr(
+        runtime,
+        "_image_document",
+        lambda _: {
+            "Id": runtime.image_id(CURRENT),
+            "Os": "linux",
+            "Architecture": "arm64",
+            "Config": json.loads(old_config)["config"],
+            "RootFS": {"Layers": old_layers},
+        },
+    )
+    monkeypatch.setattr(runtime, "acceptance_observer", lambda: observer)
+    monkeypatch.setattr(runtime, "mounted_recovery_provider", lambda *_args, **_kwargs: provider)
+    monkeypatch.setattr(
+        runtime,
+        "install_requested",
+        lambda _store: pytest.fail("INSTALL must not be replayed from U11"),
+    )
+    monkeypatch.setattr(recovery_startup, "HaUsbStateStore", lambda: HaUsbStateStore(store.root))
+    monkeypatch.setattr(recovery_startup, "LocalHaPredecessorRuntime", lambda: runtime)
+
+    recovery = HaPredecessorRecovery(store, runtime, SimpleNamespace(verify_predecessor_health=lambda _: None))
+    with recovery.install_recovery_point(verification, provider, acceptance=observer):
+        recovery.release_predecessor_image(verification, provider, AUTHORIZATION_ID)
+        recovery.load_target_after_release(provider)
+        recovery.activate_target_after_import(provider)
+        attempt1 = recovery.accept_and_commit_target(provider)
+
+    assert attempt1["status"] == "ACTIVE"
+    assert attempt1["phase"] == U11
+    assert attempt1["recovery_required"] is False
+    assert attempt1["failure_code"] is None
+    assert attempt1["target_acceptance"]["attempts"] == 1
+    assert attempt1["target_acceptance"]["last_attempt_verdicts"] == {
+        "monitoring_path": "EVIDENCE_UNAVAILABLE",
+        "protected_data": "EVIDENCE_UNAVAILABLE",
+    }
+    retry_after = attempt1["target_acceptance"]["retry_after_unix"]
+    assert retry_after == now[0] + ha_usb_mod.HA_ACCEPTANCE_RETRY_SECONDS
+    assert recovery_startup.main(application_condition=True) == 1
+
+    if scenario == "wait_then_commit":
+        # Before deadline: timer reentry must wait without rolling back or burning attempts.
+        now[0] = retry_after - 1
+        assert recovery_startup.main(pending_only=True) == 0
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {"status": "TARGET_ACCEPTANCE_WAITING"}
+        assert captured.err == ""
+        assert store.read() == attempt1
+        assert runtime.running == {"broker", "manager", "homeassistant"}
+
+        # After deadline with healthy target: timer reentry completes Attempt 2 and commits U13A.
+        now[0] = retry_after
+        verdict_mode[0] = "pass"
+        assert recovery_startup.main(pending_only=True) == 0
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {"status": "COMMITTED"}
+        assert captured.err == ""
+        committed = store.read()
+        assert committed["status"] == "COMMITTED"
+        assert committed["phase"] == U13A
+        assert committed["recovery_required"] is False
+        assert committed["target_acceptance"]["attempts"] == 2
+        assert "retry_after_unix" not in committed["target_acceptance"]
+        assert "receipt" in committed["target_acceptance"]
+        assert original_file.read_bytes() == b"target migrated data"
+        assert loads == [TARGET]
+
+        # Idempotent subsequent timer & startup calls after commit.
+        assert recovery_startup.main(pending_only=True) == 0
+        assert capsys.readouterr().out == ""
+        assert recovery_startup.main(pending_only=False) == 0
+        assert store.read() == committed
+        return
+
+    if scenario == "retry_then_exhaust_rollback":
+        now[0] = retry_after
+        assert recovery_startup.main(pending_only=True) == 0
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {"status": "TARGET_ACCEPTANCE_PENDING"}
+        assert captured.err == ""
+        attempt2 = store.read()
+        assert attempt2["status"] == "ACTIVE"
+        assert attempt2["phase"] == U11
+        assert attempt2["recovery_required"] is False
+        assert attempt2["target_acceptance"]["attempts"] == 2
+        retry_after_2 = attempt2["target_acceptance"]["retry_after_unix"]
+        assert retry_after_2 == now[0] + ha_usb_mod.HA_ACCEPTANCE_RETRY_SECONDS
+
+        now[0] = retry_after_2
+        assert recovery_startup.main(pending_only=True) == 0
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {"status": "ROLLED_BACK"}
+        assert captured.err == ""
+        rolled = store.read()
+        assert rolled["status"] == "ROLLED_BACK"
+        assert rolled["phase"] == U13B
+        assert rolled["recovery_required"] is False
+        assert rolled["failure_code"] == "ha_usb_target_acceptance_evidence_unavailable"
+        assert rolled["target_acceptance"]["attempts"] == 3
+        assert "retry_after_unix" not in rolled["target_acceptance"]
+        assert original_file.read_bytes() == b"original data"
+        assert loads == [TARGET, CURRENT]
+        return
+
+    if scenario == "retry_then_proven_fail_rollback":
+        now[0] = retry_after
+        verdict_mode[0] = "proven_fail"
+        assert recovery_startup.main(pending_only=True) == 0
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {"status": "ROLLED_BACK"}
+        assert captured.err == ""
+        rolled = store.read()
+        assert rolled["status"] == "ROLLED_BACK"
+        assert rolled["phase"] == U13B
+        assert rolled["recovery_required"] is False
+        assert rolled["failure_code"] == "ha_usb_target_acceptance_proven_failure"
+        assert rolled["target_acceptance"]["attempts"] == 2
+        assert "retry_after_unix" not in rolled["target_acceptance"]
+        assert original_file.read_bytes() == b"original data"
+        assert loads == [TARGET, CURRENT]
+        return
+
+    if scenario == "boot_takeover_rollback":
+        # Power loss during U11 retry window: boot recovery (pending_only=False) must strip
+        # retry_after_unix before writing recovery_required=True and cleanly roll back to U13B.
+        assert recovery_startup.main(pending_only=False) == 0
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {"status": "ROLLED_BACK"}
+        assert captured.err == ""
+        rolled = store.read()
+        assert rolled["status"] == "ROLLED_BACK"
+        assert rolled["phase"] == U13B
+        assert rolled["recovery_required"] is False
+        assert rolled["target_acceptance"]["attempts"] == 1
+        assert "retry_after_unix" not in rolled["target_acceptance"]
+        assert original_file.read_bytes() == b"original data"
+        assert loads == [TARGET, CURRENT]
+        return
+
+    if scenario == "boot_takeover_missing_media_then_timer_rollback":
+        with monkeypatch.context() as missing_usb:
+            def absent_media(*_args, **_kwargs):
+                raise recovery_startup.HaRecoveryMediaRequired("original media absent")
+
+            missing_usb.setattr(runtime, "mounted_recovery_provider", absent_media)
+            missing_usb.setattr(runtime, "mount_original_for_recovery", absent_media)
+            assert recovery_startup.main(pending_only=False) == 0
+            captured = capsys.readouterr()
+            assert json.loads(captured.out) == {"status": "RECOVERY_MEDIA_REQUIRED"}
+            assert captured.err == ""
+        mid = store.read()
+        assert mid["status"] == "ACTIVE"
+        assert mid["phase"] == U11
+        assert mid["recovery_required"] is True
+        assert "retry_after_unix" not in mid["target_acceptance"]
+
+        # Once USB is reattached, timer reentry sees recovery_required=True and finishes rollback.
+        now[0] = retry_after
+        verdict_mode[0] = "pass"
+        assert recovery_startup.main(pending_only=True) == 0
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {"status": "ROLLED_BACK"}
+        assert captured.err == ""
+        rolled = store.read()
+        assert rolled["status"] == "ROLLED_BACK"
+        assert rolled["phase"] == U13B
+        assert rolled["recovery_required"] is False
+        assert original_file.read_bytes() == b"original data"
+        assert loads == [TARGET, CURRENT]
+        return
+
+    assert scenario == "recovery_required_timer_rollback"
+    # Even if acceptance checks would now pass, recovery_required=True must force rollback on timer.
+    state_without_retry = {
+        k: v for k, v in attempt1["target_acceptance"].items() if k != "retry_after_unix"
+    }
+    store.write({**attempt1, "recovery_required": True, "target_acceptance": state_without_retry})
+    now[0] = retry_after
+    verdict_mode[0] = "pass"
+    assert recovery_startup.main(pending_only=True) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {"status": "ROLLED_BACK"}
+    assert captured.err == ""
+    rolled = store.read()
+    assert rolled["status"] == "ROLLED_BACK"
+    assert rolled["phase"] == U13B
+    assert original_file.read_bytes() == b"original data"
+    assert loads == [TARGET, CURRENT]
+
