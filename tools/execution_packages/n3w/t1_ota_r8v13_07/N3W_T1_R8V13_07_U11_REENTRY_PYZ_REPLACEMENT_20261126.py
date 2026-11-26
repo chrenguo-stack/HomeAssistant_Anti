@@ -10,6 +10,7 @@ install authority, never restarts containers, and never reboots the host.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -770,17 +771,17 @@ def _ssh_exec_self(
     config: dict[str, Any],
 ) -> int:
     script_bytes = Path(__file__).read_bytes()
-    payload = json.dumps(config, sort_keys=True, separators=(",", ":"))
+    payload_b64 = base64.urlsafe_b64encode(
+        json.dumps(config, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    remote_cmd = (
+        f"/usr/bin/python3 - --remote-mode {remote_mode} --config-b64 {payload_b64}"
+    )
     command = (
         "ssh",
         *_ssh_options(),
         ssh_target,
-        "/usr/bin/python3",
-        "-",
-        "--remote-mode",
-        remote_mode,
-        "--config-json",
-        payload,
+        remote_cmd,
     )
     sys.stdout.flush()
     result = subprocess.run(command, input=script_bytes, check=False, timeout=300)
@@ -820,9 +821,7 @@ def run_local_driver(mode: str, repo: Path) -> int:
                 "ssh",
                 *ssh_opts,
                 ssh_target,
-                "bash",
-                "-lc",
-                f"set -euo pipefail; rm -rf {STAGE_DIR}; install -d -m 700 {STAGE_DIR}",
+                f"rm -rf {STAGE_DIR} && install -d -m 700 {STAGE_DIR}",
             ),
             check=True,
             timeout=120,
@@ -868,7 +867,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=("readonly-rebind", "replace", "observe"),
         default=None,
     )
-    parser.add_argument("--config-json", default="{}")
+    parser.add_argument("--config-b64", default="")
     return parser.parse_args(argv)
 
 
@@ -876,7 +875,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
         if args.remote_mode is not None:
-            config = json.loads(args.config_json)
+            config = (
+                json.loads(base64.urlsafe_b64decode(args.config_b64.encode("ascii")))
+                if args.config_b64
+                else {}
+            )
             if args.remote_mode == "readonly-rebind":
                 return run_remote_readonly_rebind(config["expected_non_pyz"])
             if args.remote_mode == "replace":

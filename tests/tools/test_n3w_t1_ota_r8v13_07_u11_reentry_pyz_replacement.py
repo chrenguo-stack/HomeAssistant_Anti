@@ -339,7 +339,9 @@ def test_remote_observe_reports_committed_state_without_mutation(
     assert "RESULT=R8V13_07_U11_OBSERVE_PASS" in out
 
 
-def test_stdin_piped_help_works_standalone() -> None:
+def test_stdin_piped_help_and_bash_b64_transport_work_standalone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     result = subprocess.run(
         [sys.executable, "-I", "-", "--help"],
         input=SCRIPT.read_bytes(),
@@ -347,4 +349,34 @@ def test_stdin_piped_help_works_standalone() -> None:
         check=True,
         timeout=30,
     )
-    assert b"--remote-mode" in result.stdout
+    assert b"--config-b64" in result.stdout
+
+    mod = _load_module()
+    captured: list[tuple[str, ...]] = []
+
+    def fake_run(command, *, input=None, check=False, timeout=300):
+        captured.append(tuple(command))
+        return SimpleNamespace(returncode=0)
+
+    sample = {
+        "expected_non_pyz": {
+            "etc/systemd/system/a.service": "a" * 64,
+            "opt/n3w-t1-core-updater/b.yml": "b" * 64,
+        }
+    }
+    with monkeypatch.context() as patch:
+        patch.setattr(mod.subprocess, "run", fake_run)
+        assert mod._ssh_exec_self("root@example.invalid", "readonly-rebind", sample) == 0
+    remote_cmd = captured[0][-1]
+    assert "{" not in remote_cmd and "}" not in remote_cmd
+    # Pass through real bash -c exactly like sshd does; must parse --config-b64 and stop at root_required, never argparse error.
+    bash_cmd = remote_cmd.replace("/usr/bin/python3", sys.executable, 1)
+    ran = subprocess.run(
+        ["bash", "-c", bash_cmd],
+        input=SCRIPT.read_bytes(),
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    assert b"unrecognized arguments" not in ran.stderr
+    assert b"GATE_STOP=root_required" in ran.stderr or ran.returncode == 0
