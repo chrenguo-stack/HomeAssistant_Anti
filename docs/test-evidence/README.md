@@ -121,3 +121,12 @@ jq -c 'select(.track == "t1-ota-v1.2")' docs/test-evidence/index.jsonl
 # Check consumed authorizations
 jq -c 'select(.authorization.state == "consumed")' docs/test-evidence/index.jsonl
 ```
+
+## 6. Anti-Omission Enforcement Gates
+
+To prevent valuable test results from being forgotten across sessions:
+
+1. **AI session rule (`AGENTS.md`)**: Every meaningful test/live boundary must report `TEST_EVIDENCE_IDS=EV-YYYYMMDD-NNN` or `NONE_REQUIRED(<reason>)` before closure.
+2. **PR template (`.github/PULL_REQUEST_TEMPLATE.md`)**: Every new PR prompts for `TEST_EVIDENCE_IDS=` (and optional `TEST_EVIDENCE_EXEMPT=<reason>`).
+3. **Ready-for-review PR gate (`tools/check_pr_test_evidence_gate.py`)**: Enforced in `.github/workflows/public-repository-safety-ci.yml`. Draft PRs and docs-only PRs are skipped; Ready-for-review PRs modifying `host/`, `firmware/`, `infra/`, `protocols/`, `tools/`, `deploy/`, or `.github/workflows/` must either add a valid new `EV-YYYYMMDD-NNN` entry in `docs/test-evidence/index.jsonl` or provide a concrete non-placeholder `TEST_EVIDENCE_EXEMPT=<reason>` line in the PR body.
+
