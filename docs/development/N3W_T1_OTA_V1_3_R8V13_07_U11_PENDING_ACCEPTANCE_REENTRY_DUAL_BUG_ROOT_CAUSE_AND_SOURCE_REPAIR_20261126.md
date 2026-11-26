@@ -1,9 +1,9 @@
-# R8V13-07 U11 Pending-Acceptance Reentry Dual-Bug Root Cause, Source Repair & Pre-Deployment Candidate Verification (2026-11-26)
+# R8V13-07 U11 Pending-Acceptance Reentry Dual-Bug Root Cause, Source Repair & Live Physical Closure (2026-11-26)
 
 ```text
 TASK_ID=R8V13-07
 KNOWN_FAILURE_ID=KF-155
-KF_STATUS=OPEN
+KF_STATUS=GUARDED
 TARGET_REPOSITORY=chrenguo-stack/HomeAssistant_Anti
 BASE_BRANCH=review/t1-ota-r8-existing-tx-predecessor-prep-20261123
 BASE_HEAD_SHA=b42fd47125f4641827f3ac9dd90ce6f98b476693
@@ -12,10 +12,18 @@ SOURCE_REPAIR_COMMIT=c47d24294306be1b121aaadaf7c03f3d144e46b4
 SOURCE_REPAIR_MANIFEST_SHA256=48d4ccd69f512bd21b5a7600cba583e035433113006d7280f0251f83c31e596a
 CANDIDATE_HA_RECOVERY_PYZ_SHA256=507b23c92fcd853fa06340c713e247da28bcce5c572e466bae8ba3bcff029bd0
 CANDIDATE_HA_RECOVERY_PYZ_SIZE_BYTES=502850
-LIVE_HA_RECOVERY_PYZ_SHA256=807110108df6580328e9ecde2ea18321c199b07caab4fb1c087f81d8df1b7cd2
+OLD_LIVE_HA_RECOVERY_PYZ_SHA256=807110108df6580328e9ecde2ea18321c199b07caab4fb1c087f81d8df1b7cd2
 TEN_NON_PYZ_PAYLOADS_BYTE_IDENTICAL=true
-T1_DEPLOYMENT_EXECUTED=false
-STOP_BOUNDARY=STOP_BEFORE_LIVE_DEPLOYMENT_AUTHORIZATION
+REPLACEMENT_EXECUTOR_COMMIT=25bd01ad36f99475e39abb1bddc8625e6a8d27cc
+REPLACEMENT_EXECUTOR_SHA256=d93f6782c668a0c47979ace5b3f7fa07ae984ab48bde51d92a6d105858f6aadf
+T1_DEPLOYMENT_EXECUTED=true
+LIVE_REPLACEMENT_RESULT=R8V13_07_U11_PYZ_REPLACEMENT_PASS
+LIVE_OBSERVE_RESULT=R8V13_07_U11_OBSERVE_PASS
+FINAL_TX_STATUS=COMMITTED
+FINAL_TX_PHASE=U13A_COMMITTED
+FINAL_TX_FILE_SHA256=7de77da1a77b68d2cebd2e4fb66cfd437af454daed6af8e7310307b9bffbb94c
+FINAL_TX_ATTEMPTS=2
+R8V13_08_AUTO_ADVANCE=false
 SECRET_VALUES_INCLUDED=false
 ```
 
@@ -73,17 +81,35 @@ Only `tools/n3w_t1_core_updater_ha_usb.py` was modified in product source:
   - Focused U11 regression suite (`-k test_u11`): **12 passed, 0 failed**.
   - Full HA target-binding CI test suite (`n3w-t1-core-updater-homeassistant-target-binding-ci.yml`, 20 test modules): **336 passed, 1 expected skipped** (`test_signed_distribution_stages_frozen_ha_archive` requires downloaded exact HA archive dir), **0 failed**.
   - Full R8 spare-preflight focused CI suite (`n3w-t1-ota-r8-spare-preflight-ci.yml`, 24 test modules): **201 passed, 0 failed**.
-  - `py_compile`: **PASS** on all modified source/test modules.
-  - `ruff check`: **0 errors** in `test_n3w_t1_ota_r8v13_07_target_acceptance_timer_reentry.py` and **0 new diagnostics** in all touched lines of `ha_usb.py` and `test_n3w_t1_core_updater_ha_usb_r2.py`.
+  - Controlled U11 replacement executor suite (`test_n3w_t1_ota_r8v13_07_u11_reentry_pyz_replacement.py`): **7 passed, 0 failed**.
+  - `py_compile`: **PASS** on all modified source/test/executor modules.
+  - `ruff check`: **0 errors** in all new/modified files and touched hunks.
   - `python3 tools/check_public_repository_safety.py`: **PASS**.
   - `systemd-analyze verify` on all 5 candidate systemd units: **PASS**.
   - Two-clean-build reproducibility check via `tools/n3w_t1_core_updater_ha_recovery_deploy.py --source-head c47d24294306be1b121aaadaf7c03f3d144e46b4`: **byte-identical** `ha-recovery.pyz` (`507b23c92fcd853fa06340c713e247da28bcce5c572e466bae8ba3bcff029bd0`, `502850` bytes) and `manifest.json` (`48d4ccd69f512bd21b5a7600cba583e035433113006d7280f0251f83c31e596a`); `python3 -I ha-recovery.pyz --help` **PASS**; **10/10 non-pyz install payloads byte-identical** to base commit `b42fd47125f4641827f3ac9dd90ce6f98b476693` (whose base `ha-recovery.pyz` SHA256 `807110108df6580328e9ecde2ea18321c199b07caab4fb1c087f81d8df1b7cd2` matches the live spare T1 binary byte-for-byte).
 
-## 5. Controlled Live Replacement Plan (Pending Separate User Authorization)
+## 5. Controlled Live Replacement Execution & Natural Attempt 2 Physical Closure (2026-11-26)
 
-No spare-T1 mutation or deployment has been performed. Once reviewed and separately authorized:
+Executed under explicit user authorization using `tools/execution_packages/n3w/t1_ota_r8v13_07/N3W_T1_R8V13_07_U11_REENTRY_PYZ_REPLACEMENT_20261126.py` (`25bd01ad36f99475e39abb1bddc8625e6a8d27cc`, SHA256 `d93f6782c668a0c47979ace5b3f7fa07ae984ab48bde51d92a6d105858f6aadf`):
 
-1. Execute a fresh read-only rebind on spare T1 (`UNKNOWN_FRESH`) confirming live `TX_FILE_SHA256`, `phase=U11`, `attempts=1`, `recovery_required=false`, running `2026.10.0` container health, mounted bound USB UUID `b72ac2fc-79a0-4fb8-888e-f35b0114f959`, and live `ha-recovery.pyz` SHA256 `80711010...`.
-2. Quiesce only the updater retry timer/service and OTA IPC control plane (keep HA/Manager/Broker containers running and untouched; do NOT reboot spare T1; do NOT edit the transaction file; do NOT replay consumed install authority).
-3. Atomically replace only `/opt/n3w-t1-core-updater/ha-recovery.pyz` with exact candidate SHA256 `507b23c92fcd853fa06340c713e247da28bcce5c572e466bae8ba3bcff029bd0`, fsync + readback verify, verify 10/10 non-pyz payloads unchanged (rollback to exact old pyz `80711010...` on any mismatch).
-4. Re-arm the updater control plane and observe Attempt 2 through natural timer/reentry execution to confirm whether `monitoring_path` and `protected_data` both return `PASS` and commit `U13A_COMMITTED` (or roll back cleanly to `U13B_ROLLED_BACK` if real evidence fails).
+1. **Fresh read-only rebind (`--mode readonly-rebind`)**: `RESULT=R8V13_07_U11_PYZ_REPLACEMENT_READONLY_REBIND_PASS` (`T1_MUTATION=false`). Verified host ED25519 fingerprint `SHA256:LmyuK0O6XX0IGPpTtBdaa/WEQgd7Msr0Swv4hubkqQE`, live `ha-recovery.pyz` `80711010...`, 10/10 non-pyz installed files exact, transaction `86b2fb28...` (`5b165ed4...`, `U11`, `attempts=1`), 3 containers exact, bound USB `/mnt/n3w-ha-r8-predecessor`.
+2. **Controlled pyz-only atomic replacement (`--mode replace`)**: `RESULT=R8V13_07_U11_PYZ_REPLACEMENT_PASS`.
+   - `OLD_RECOVERY_PYZ_SHA256=807110108df6580328e9ecde2ea18321c199b07caab4fb1c087f81d8df1b7cd2`
+   - `LIVE_RECOVERY_PYZ_SHA256=507b23c92fcd853fa06340c713e247da28bcce5c572e466bae8ba3bcff029bd0`
+   - `TEN_NON_PYZ_INSTALLED_EXACT=true`, `PRE_TIMER_TX_FILE_SHA256=5b165ed482588bf6e5dba5a017e5a85542378e1dc20e91a88f0d53ea7709a530`
+   - `CONTAINERS_UNTOUCHED=true`, `HOST_REBOOT=false`, `INSTALL_REPLAY=false`, `R8V13_08_AUTO_ADVANCE=false`
+3. **Post-replacement natural 30-second timer Attempt 2 observation (`--mode observe`)**: `RESULT=R8V13_07_U11_OBSERVE_PASS` (`T1_MUTATION=false`).
+   - `LIVE_RECOVERY_PYZ_SHA256=507b23c92fcd853fa06340c713e247da28bcce5c572e466bae8ba3bcff029bd0`
+   - `TX_FILE_SHA256=7de77da1a77b68d2cebd2e4fb66cfd437af454daed6af8e7310307b9bffbb94c`
+   - `TX_STATUS=COMMITTED`, `TX_PHASE=U13A_COMMITTED`, `TX_FAILURE_CODE=null`, `TX_RECOVERY_REQUIRED=false`
+   - `TX_ATTEMPTS=2`, `TX_LAST_ATTEMPT_VERDICTS={"monitoring_path": "PASS", "protected_data": "PASS"}`
+   - `TX_RETRY_AFTER_UNIX=null`, `TX_RECEIPT_PRESENT=true`
+   - `UPDATER_TIMER_STATE=active`, `UPDATER_RETRY_STATE=inactive`
+   - `HA_CONTAINER_STATE=running|local/n3w-homeassistant:2026.10.0-0c73235a|sha256:c261fa53f30508951833492ba2a19af6cfbb6aa8f2806b531d8f5c6599265306`
+
+## 6. Next Safe Boundary
+
+- `R8V13-07` transaction A (`86b2fb28...`) has reached terminal `U13A_COMMITTED` on `2026.10.0-0c73235a` and must not be replayed.
+- `R8V13-08` (read-only confirmation of the exact healthy `2026.10.0` predecessor baseline across HA, Manager, Broker, protected data, monitoring, and terminal transaction state) has **not** been auto-entered and awaits separate confirmation.
+- Physical power-loss takeover validation for Bug 2 (`pending_only=False`) remains under `R8V13-13`.
+
