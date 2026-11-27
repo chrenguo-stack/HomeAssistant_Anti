@@ -46,9 +46,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 APPROVAL_ENV = "N3W_T1_R8V13_13_PART2_APPROVED"
 SSH_TARGET_ENV = "N3W_T1_SSH_TARGET"
@@ -395,6 +396,16 @@ def _wait_units_idle(units: tuple[str, ...], timeout_seconds: int = 300) -> None
         time.sleep(1.0)
     states = {u: _systemd_state(u) for u in units}
     raise GateError(f"units_not_idle_timeout:{states}")
+
+
+@contextmanager
+def _pause_retry_timer_for_sigkill() -> Iterator[None]:
+    """Pause retry.timer only across the SIGKILL + post-kill snapshot window so a 30s tick cannot race."""
+    run_cmd(("systemctl", "stop", RETRY_TIMER), timeout=30)
+    try:
+        yield
+    finally:
+        run_cmd(("systemctl", "start", RETRY_TIMER), check=False, timeout=30)
 
 
 def _verify_host_fingerprint(paths: RemotePaths) -> str:
@@ -780,23 +791,28 @@ def _stage_e3_to_u11_and_reboot(cfg: dict[str, Any], paths: RemotePaths) -> int:
             last_summary = summary
         if phase == "U11_TARGET_INSTALLED_STARTED" and tact == "WRITES_POSSIBLE":
             _write_durable_marker(canary_path, b"r8v13-13-precommit-u11-canary\n")
-            # Immediately SIGKILL retry.service so shutdown cannot advance to U12/U13A
-            run_cmd(("systemctl", "kill", "--signal=SIGKILL", RETRY_SERVICE), check=False, timeout=30)
-            _wait_units_idle((RETRY_SERVICE,), timeout_seconds=30)
-            snap = _read_tx(paths)
-            if snap.get("status") != "ACTIVE" or snap.get("phase") != "U11_TARGET_INSTALLED_STARTED":
-                raise GateError(f"tx_e3_not_active_u11_before_reboot:{snap.get('status')}:{snap.get('phase')}")
-            handoff = {
-                "auth_sha_e3": auth_sha_e3,
-                "baseline_sample": probe["protected_data_sample"],
-                "ha_data_root": str(ha_data_root),
-                "pre_reboot_boot_id": pre_boot_id,
-                "pre_reboot_data_inode": probe["ha_data_inode"],
-                "tx_e3_id": tx_e3_id,
-                "usb_mount": str(usb_mount),
-            }
-            print("E3_REBOOT_HANDOFF_JSON=" + json.dumps(handoff, sort_keys=True), flush=True)
-            _schedule_real_reboot("e3")
+            # Stop retry.timer (still enabled across reboot) and SIGKILL retry.service so shutdown cannot advance to U12/U13A
+            run_cmd(("systemctl", "stop", RETRY_TIMER), timeout=30)
+            try:
+                run_cmd(("systemctl", "kill", "--signal=SIGKILL", RETRY_SERVICE), check=False, timeout=30)
+                _wait_units_idle((RETRY_SERVICE,), timeout_seconds=30)
+                snap = _read_tx(paths)
+                if snap.get("status") != "ACTIVE" or snap.get("phase") != "U11_TARGET_INSTALLED_STARTED":
+                    raise GateError(f"tx_e3_not_active_u11_before_reboot:{snap.get('status')}:{snap.get('phase')}")
+                handoff = {
+                    "auth_sha_e3": auth_sha_e3,
+                    "baseline_sample": probe["protected_data_sample"],
+                    "ha_data_root": str(ha_data_root),
+                    "pre_reboot_boot_id": pre_boot_id,
+                    "pre_reboot_data_inode": probe["ha_data_inode"],
+                    "tx_e3_id": tx_e3_id,
+                    "usb_mount": str(usb_mount),
+                }
+                print("E3_REBOOT_HANDOFF_JSON=" + json.dumps(handoff, sort_keys=True), flush=True)
+                _schedule_real_reboot("e3")
+            except BaseException:
+                run_cmd(("systemctl", "start", RETRY_TIMER), check=False, timeout=30)
+                raise
             return 0
         if status in {"COMMITTED", "ROLLED_BACK"}:
             raise GateError(f"tx_e3_ended_before_u11:{status}:{phase}")
@@ -866,15 +882,16 @@ def _stage_e3_post_reboot_and_published_sigkill(cfg: dict[str, Any], paths: Remo
             and preload
             and svc_state in {"active", "activating"}
         ):
-            published_inode = os.stat(ha_data_root).st_ino
-            if rt_state == "activating":
+            with _pause_retry_timer_for_sigkill():
+                published_inode = os.stat(ha_data_root).st_ino
                 run_cmd(("systemctl", "kill", "--signal=SIGKILL", RETRY_SERVICE), check=False, timeout=30)
-            if st_state == "activating":
                 run_cmd(("systemctl", "kill", "--signal=SIGKILL", STARTUP_SERVICE), check=False, timeout=30)
-            _wait_units_idle((STARTUP_SERVICE, RETRY_SERVICE), timeout_seconds=30)
-            snap_pub = _read_tx(paths)
-            if snap_pub.get("status") != "ACTIVE" or (snap_pub.get("ha_data_restore") or {}).get("step") != "PUBLISHED":
-                raise GateError(f"tx_e3_published_sigkill_state_drift:{snap_pub.get('status')}")
+                _wait_units_idle((STARTUP_SERVICE, RETRY_SERVICE), timeout_seconds=30)
+                snap_pub = _read_tx(paths)
+                if snap_pub.get("status") != "ACTIVE" or (snap_pub.get("ha_data_restore") or {}).get("step") != "PUBLISHED":
+                    raise GateError(f"tx_e3_published_sigkill_state_drift:{snap_pub.get('status')}")
+            if _systemd_state(RETRY_TIMER) != "active":
+                raise GateError("retry_timer_not_rearmed_after_e3_published_sigkill")
             killed_published = True
             print(f"TX_E3_PUBLISHED_SIGKILL_CAPTURED=true|published_inode={published_inode}", flush=True)
 

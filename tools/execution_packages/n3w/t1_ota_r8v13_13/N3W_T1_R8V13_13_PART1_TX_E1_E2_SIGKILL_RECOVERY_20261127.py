@@ -45,9 +45,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 APPROVAL_ENV = "N3W_T1_R8V13_13_PART1_APPROVED"
 SSH_TARGET_ENV = "N3W_T1_SSH_TARGET"
@@ -73,6 +74,12 @@ EXPECTED_TX_D2_ID = (
 )
 EXPECTED_TX_D2_FILE_SHA256 = (
     "f78fdb0c59b019657ce7c54fd4f6cdfb03a76ec63e3e789f9ae0a7b7e3c96ec2"
+)
+COMPLETED_TX_E1_ID = (
+    "dd1e8b3683da96ed6b8394f96160a09e9738c48152e81a43bcc8fe2c03242ac7"
+)
+COMPLETED_TX_E1_FILE_SHA256 = (
+    "a08806386e09687c7d81fb3130d84b0221aae63f3e347a52878ae772beffe046"
 )
 EXPECTED_PREDECESSOR_REF = "local/n3w-homeassistant:2026.10.0-0c73235a"
 EXPECTED_PREDECESSOR_ID = (
@@ -383,6 +390,16 @@ def _wait_units_idle(units: tuple[str, ...], timeout_seconds: int = 300) -> None
     raise GateError(f"units_not_idle_timeout:{states}")
 
 
+@contextmanager
+def _pause_retry_timer_for_sigkill() -> Iterator[None]:
+    """Pause retry.timer only across the SIGKILL + post-kill snapshot window so a 30s tick cannot race."""
+    run_cmd(("systemctl", "stop", RETRY_TIMER), timeout=30)
+    try:
+        yield
+    finally:
+        run_cmd(("systemctl", "start", RETRY_TIMER), check=False, timeout=30)
+
+
 def _verify_host_fingerprint(paths: RemotePaths) -> str:
     if not paths.host_ed25519_pub.is_file():
         raise GateError("host_ed25519_pub_missing")
@@ -659,14 +676,31 @@ def run_remote_part1_tx_e1_e2(
     print("PHASE=PRECHECK_PART1_E1_E2", flush=True)
     _wait_units_idle((STARTUP_SERVICE, RETRY_SERVICE), timeout_seconds=120)
     cur_sha, cur_tx = _validate_tx_doc(paths)
-    if (
-        cur_sha != EXPECTED_TX_D2_FILE_SHA256
-        or cur_tx.get("transaction_id_sha256") != EXPECTED_TX_D2_ID
-        or cur_tx.get("status") != "ROLLED_BACK"
-        or cur_tx.get("phase") != "U13B_ROLLED_BACK"
-        or cur_tx.get("recovery_required") is not False
-    ):
-        raise GateError("tx_d2_not_terminal_u13b")
+    is_terminal_d2 = (
+        cur_sha == EXPECTED_TX_D2_FILE_SHA256
+        and cur_tx.get("transaction_id_sha256") == EXPECTED_TX_D2_ID
+        and cur_tx.get("status") == "ROLLED_BACK"
+        and cur_tx.get("phase") == "U13B_ROLLED_BACK"
+        and cur_tx.get("recovery_required") is False
+    )
+    is_completed_e1 = (
+        cur_sha == COMPLETED_TX_E1_FILE_SHA256
+        and cur_tx.get("transaction_id_sha256") == COMPLETED_TX_E1_ID
+        and cur_tx.get("status") == "ROLLED_BACK"
+        and cur_tx.get("phase") == "U7_HA_QUIESCED_DATA_BACKUP_PREPARING"
+        and cur_tx.get("recovery_required") is False
+        and cur_tx.get("pre_cutover_predecessor_restored") is True
+        and cur_tx.get("failure_code") == "ha_usb_pre_cutover_interrupted"
+        and cur_tx.get("authorization_claimed") is False
+        and cur_tx.get("authorization_consumed") is False
+        and cur_tx.get("authorization_id_sha256") is None
+        and "predecessor_start" in cur_tx
+        and "ha_data_backup" not in cur_tx
+    )
+    if not (is_terminal_d2 or is_completed_e1):
+        raise GateError(
+            f"tx_d2_or_completed_e1_required:{cur_tx.get('transaction_id_sha256')}:{cur_tx.get('status')}:{cur_tx.get('phase')}"
+        )
 
     probe = _probe_runtime(paths)
     usb_mount = Path(probe["usb_mount"])
@@ -693,123 +727,144 @@ def run_remote_part1_tx_e1_e2(
 
     try:
         # ---- Case 1: Tx E1 — First-Stop (U7) SIGKILL interruption ----
-        print("PHASE=TX_E1_PREPARE_AND_U7_SIGKILL", flush=True)
-        tx_e1_id = _prepare_fresh_tx_to_u4(
-            paths,
-            manifest_e1,
-            manifest_e1_sha256,
-            RELEASE_IDENTITY_E1,
-            source_tar,
-            "e1",
-            forbidden_ids,
-        )
-        forbidden_ids.add(tx_e1_id)
-
-        _wait_units_idle((STARTUP_SERVICE, RETRY_SERVICE), timeout_seconds=120)
-        run_cmd(
-            (
-                "/usr/bin/python3",
-                "-I",
-                str(paths.live_pyz),
-                "--maintenance-submit-approved-release",
-                "INSTALL",
-                "--release-identity",
-                RELEASE_IDENTITY_E1,
-            ),
-            timeout=120,
-        )
-        auth_sha_e1 = _issue_install_authority(paths, tx_e1_id, "tx-e1")
-        print(f"TX_E1_INSTALL_AUTHORITY_ID_SHA256={auth_sha_e1}", flush=True)
-        if _systemd_state(RETRY_SERVICE) in {"inactive", "failed"}:
-            run_cmd(("systemctl", "start", "--no-block", RETRY_SERVICE), timeout=60)
-
-        deadline = time.monotonic() + 600
-        last_summary = ""
-        killed_e1 = False
-        while time.monotonic() < deadline:
-            doc = _read_tx(paths)
-            if doc.get("transaction_id_sha256") != tx_e1_id:
-                raise GateError("tx_e1_id_drift")
-            phase = doc.get("phase")
-            status = doc.get("status")
-            svc_state = _systemd_state(RETRY_SERVICE)
-            summary = f"svc:{svc_state}|status:{status}|phase:{phase}|pstart:{'predecessor_start' in doc}|claimed:{doc.get('authorization_claimed')}"
-            if summary != last_summary:
-                print(f"OBSERVE_E1={summary}", flush=True)
-                last_summary = summary
+        if is_completed_e1:
+            print("PHASE=TX_E1_VERIFY_ALREADY_TERMINAL_U7_RECOVERY", flush=True)
+            tx_e1_id = COMPLETED_TX_E1_ID
+            e1_sha = cur_sha
+            forbidden_ids.add(tx_e1_id)
+            e1_ipc = _ipc_status(paths)
             if (
-                phase == "U7_HA_QUIESCED_DATA_BACKUP_PREPARING"
-                and "predecessor_start" in doc
-                and doc.get("authorization_claimed") is False
+                e1_ipc.get("phase") != "ROLLED_BACK"
+                or e1_ipc.get("error_code") != "ha_usb_pre_cutover_interrupted"
             ):
-                run_cmd(("systemctl", "kill", "--signal=SIGKILL", RETRY_SERVICE), check=False, timeout=30)
-                _wait_units_idle((RETRY_SERVICE,), timeout_seconds=30)
-                killed_e1 = True
-                break
-            if phase in {"U9_LIVE_AUTHORIZATION_CLAIMED", "U10_INTERNAL_PREDECESSOR_CAPACITY_RELEASED"} or status in {"COMMITTED", "ROLLED_BACK"}:
-                raise GateError(f"tx_e1_missed_u7_window:{status}:{phase}")
-            time.sleep(0.25)
-        if not killed_e1:
-            raise GateError(f"tx_e1_u7_sigkill_timeout:{last_summary}")
-
-        snap_e1 = _read_tx(paths)
-        svc_after_kill_e1 = _systemd_state(SERVICES_UNIT)
-        if (
-            snap_e1.get("status") != "ACTIVE"
-            or snap_e1.get("phase") != "U7_HA_QUIESCED_DATA_BACKUP_PREPARING"
-            or "predecessor_start" not in snap_e1
-            or snap_e1.get("authorization_claimed") is not False
-            or snap_e1.get("authorization_consumed") is not False
-            or svc_after_kill_e1 not in {"inactive", "failed"}
-        ):
-            raise GateError(f"tx_e1_post_sigkill_state_drift:{snap_e1.get('phase')}:{svc_after_kill_e1}")
-        print(f"TX_E1_SIGKILL_U7_CAPTURED=true|services_state={svc_after_kill_e1}", flush=True)
-
-        # Trigger real boot-recovery startup entrypoint, then let natural retry.timer close health
-        run_cmd(("systemctl", "start", STARTUP_SERVICE), timeout=300)
-        print("TX_E1_STARTUP_SERVICE_EXECUTED=true", flush=True)
-        deadline = time.monotonic() + 600
-        last_summary = ""
-        while time.monotonic() < deadline:
-            doc = _read_tx(paths)
-            svc_state = _systemd_state(RETRY_SERVICE)
-            summary = f"svc:{svc_state}|status:{doc.get('status')}|phase:{doc.get('phase')}|fail:{doc.get('failure_code')}|rec:{doc.get('recovery_required')}|restored:{doc.get('pre_cutover_predecessor_restored')}"
-            if summary != last_summary:
-                print(f"OBSERVE_E1_REC={summary}", flush=True)
-                last_summary = summary
-            if (
-                svc_state in {"inactive", "failed"}
-                and doc.get("status") == "ROLLED_BACK"
-                and doc.get("recovery_required") is False
-            ):
-                break
-            time.sleep(5.0)
+                raise GateError(f"tx_e1_ipc_drift:{e1_ipc}")
+            print("TX_E1_ALREADY_TERMINAL_VERIFIED=true")
+            print(f"TX_E1_ID={tx_e1_id}")
+            print(f"TX_E1_TERMINAL_FILE_SHA256={e1_sha}")
+            print(f"TX_E1_IPC_FINAL={json.dumps(e1_ipc, sort_keys=True)}")
+            print(f"TX_E1_SELF_TEST_SHA256={probe['self_test_sha256']}")
+            print("TX_E1_U7_SIGKILL_RECOVERY_PASS=true", flush=True)
         else:
-            raise GateError(f"tx_e1_recovery_timeout:{last_summary}")
+            print("PHASE=TX_E1_PREPARE_AND_U7_SIGKILL", flush=True)
+            tx_e1_id = _prepare_fresh_tx_to_u4(
+                paths,
+                manifest_e1,
+                manifest_e1_sha256,
+                RELEASE_IDENTITY_E1,
+                source_tar,
+                "e1",
+                forbidden_ids,
+            )
+            forbidden_ids.add(tx_e1_id)
 
-        e1_sha, e1_term = _validate_tx_doc(paths)
-        if (
-            e1_term.get("status") != "ROLLED_BACK"
-            or e1_term.get("phase") != "U7_HA_QUIESCED_DATA_BACKUP_PREPARING"
-            or e1_term.get("recovery_required") is not False
-            or e1_term.get("pre_cutover_predecessor_restored") is not True
-            or e1_term.get("failure_code") != "ha_usb_pre_cutover_interrupted"
-            or e1_term.get("authorization_claimed") is not False
-            or e1_term.get("authorization_consumed") is not False
-            or e1_term.get("authorization_id_sha256") is not None
-        ):
-            raise GateError("tx_e1_terminal_invariants_drift")
-        e1_ipc = _ipc_status(paths)
-        if (
-            e1_ipc.get("phase") != "ROLLED_BACK"
-            or e1_ipc.get("error_code") != "ha_usb_pre_cutover_interrupted"
-        ):
-            raise GateError(f"tx_e1_ipc_drift:{e1_ipc}")
-        e1_probe = _probe_runtime(paths, baseline_sample=baseline_sample)
-        print(f"TX_E1_TERMINAL_FILE_SHA256={e1_sha}")
-        print(f"TX_E1_IPC_FINAL={json.dumps(e1_ipc, sort_keys=True)}")
-        print(f"TX_E1_SELF_TEST_SHA256={e1_probe['self_test_sha256']}")
-        print("TX_E1_U7_SIGKILL_RECOVERY_PASS=true", flush=True)
+            _wait_units_idle((STARTUP_SERVICE, RETRY_SERVICE), timeout_seconds=120)
+            run_cmd(
+                (
+                    "/usr/bin/python3",
+                    "-I",
+                    str(paths.live_pyz),
+                    "--maintenance-submit-approved-release",
+                    "INSTALL",
+                    "--release-identity",
+                    RELEASE_IDENTITY_E1,
+                ),
+                timeout=120,
+            )
+            auth_sha_e1 = _issue_install_authority(paths, tx_e1_id, "tx-e1")
+            print(f"TX_E1_INSTALL_AUTHORITY_ID_SHA256={auth_sha_e1}", flush=True)
+            if _systemd_state(RETRY_SERVICE) in {"inactive", "failed"}:
+                run_cmd(("systemctl", "start", "--no-block", RETRY_SERVICE), timeout=60)
+
+            deadline = time.monotonic() + 600
+            last_summary = ""
+            killed_e1 = False
+            while time.monotonic() < deadline:
+                doc = _read_tx(paths)
+                if doc.get("transaction_id_sha256") != tx_e1_id:
+                    raise GateError("tx_e1_id_drift")
+                phase = doc.get("phase")
+                status = doc.get("status")
+                svc_state = _systemd_state(RETRY_SERVICE)
+                summary = f"svc:{svc_state}|status:{status}|phase:{phase}|pstart:{'predecessor_start' in doc}|claimed:{doc.get('authorization_claimed')}"
+                if summary != last_summary:
+                    print(f"OBSERVE_E1={summary}", flush=True)
+                    last_summary = summary
+                if (
+                    phase == "U7_HA_QUIESCED_DATA_BACKUP_PREPARING"
+                    and "predecessor_start" in doc
+                    and doc.get("authorization_claimed") is False
+                ):
+                    with _pause_retry_timer_for_sigkill():
+                        run_cmd(("systemctl", "kill", "--signal=SIGKILL", RETRY_SERVICE), check=False, timeout=30)
+                        _wait_units_idle((RETRY_SERVICE,), timeout_seconds=30)
+                        snap_e1 = _read_tx(paths)
+                        svc_after_kill_e1 = _systemd_state(SERVICES_UNIT)
+                        if (
+                            snap_e1.get("status") != "ACTIVE"
+                            or snap_e1.get("phase") != "U7_HA_QUIESCED_DATA_BACKUP_PREPARING"
+                            or "predecessor_start" not in snap_e1
+                            or snap_e1.get("authorization_claimed") is not False
+                            or snap_e1.get("authorization_consumed") is not False
+                            or svc_after_kill_e1 not in {"inactive", "failed"}
+                        ):
+                            raise GateError(f"tx_e1_post_sigkill_state_drift:{snap_e1.get('phase')}:{svc_after_kill_e1}")
+                    killed_e1 = True
+                    break
+                if phase in {"U9_LIVE_AUTHORIZATION_CLAIMED", "U10_INTERNAL_PREDECESSOR_CAPACITY_RELEASED"} or status in {"COMMITTED", "ROLLED_BACK"}:
+                    raise GateError(f"tx_e1_missed_u7_window:{status}:{phase}")
+                time.sleep(0.25)
+            if not killed_e1:
+                raise GateError(f"tx_e1_u7_sigkill_timeout:{last_summary}")
+
+            if _systemd_state(RETRY_TIMER) != "active":
+                raise GateError("retry_timer_not_rearmed_after_e1_sigkill")
+            print(f"TX_E1_SIGKILL_U7_CAPTURED=true|services_state={svc_after_kill_e1}", flush=True)
+
+            # Trigger real boot-recovery startup entrypoint, then let natural retry.timer close health
+            run_cmd(("systemctl", "start", STARTUP_SERVICE), timeout=300)
+            print("TX_E1_STARTUP_SERVICE_EXECUTED=true", flush=True)
+            deadline = time.monotonic() + 600
+            last_summary = ""
+            while time.monotonic() < deadline:
+                doc = _read_tx(paths)
+                svc_state = _systemd_state(RETRY_SERVICE)
+                summary = f"svc:{svc_state}|status:{doc.get('status')}|phase:{doc.get('phase')}|fail:{doc.get('failure_code')}|rec:{doc.get('recovery_required')}|restored:{doc.get('pre_cutover_predecessor_restored')}"
+                if summary != last_summary:
+                    print(f"OBSERVE_E1_REC={summary}", flush=True)
+                    last_summary = summary
+                if (
+                    svc_state in {"inactive", "failed"}
+                    and doc.get("status") == "ROLLED_BACK"
+                    and doc.get("recovery_required") is False
+                ):
+                    break
+                time.sleep(5.0)
+            else:
+                raise GateError(f"tx_e1_recovery_timeout:{last_summary}")
+
+            e1_sha, e1_term = _validate_tx_doc(paths)
+            if (
+                e1_term.get("status") != "ROLLED_BACK"
+                or e1_term.get("phase") != "U7_HA_QUIESCED_DATA_BACKUP_PREPARING"
+                or e1_term.get("recovery_required") is not False
+                or e1_term.get("pre_cutover_predecessor_restored") is not True
+                or e1_term.get("failure_code") != "ha_usb_pre_cutover_interrupted"
+                or e1_term.get("authorization_claimed") is not False
+                or e1_term.get("authorization_consumed") is not False
+                or e1_term.get("authorization_id_sha256") is not None
+            ):
+                raise GateError("tx_e1_terminal_invariants_drift")
+            e1_ipc = _ipc_status(paths)
+            if (
+                e1_ipc.get("phase") != "ROLLED_BACK"
+                or e1_ipc.get("error_code") != "ha_usb_pre_cutover_interrupted"
+            ):
+                raise GateError(f"tx_e1_ipc_drift:{e1_ipc}")
+            e1_probe = _probe_runtime(paths, baseline_sample=baseline_sample)
+            print(f"TX_E1_TERMINAL_FILE_SHA256={e1_sha}")
+            print(f"TX_E1_IPC_FINAL={json.dumps(e1_ipc, sort_keys=True)}")
+            print(f"TX_E1_SELF_TEST_SHA256={e1_probe['self_test_sha256']}")
+            print("TX_E1_U7_SIGKILL_RECOVERY_PASS=true", flush=True)
 
         # ---- Case 2: Tx E2 — Post-Predecessor-Release (U10) SIGKILL interruption ----
         print("PHASE=TX_E2_PREPARE_AND_U10_SIGKILL", flush=True)
@@ -845,6 +900,8 @@ def run_remote_part1_tx_e1_e2(
         deadline = time.monotonic() + 900
         last_summary = ""
         killed_e2 = False
+        snap_e2: dict[str, Any] = {}
+        pred_img_status = ""
         while time.monotonic() < deadline:
             doc = _read_tx(paths)
             if doc.get("transaction_id_sha256") != tx_e2_id:
@@ -863,8 +920,28 @@ def run_remote_part1_tx_e1_e2(
                 and rel_obs is True
                 and tact is None
             ):
-                run_cmd(("systemctl", "kill", "--signal=SIGKILL", RETRY_SERVICE), check=False, timeout=30)
-                _wait_units_idle((RETRY_SERVICE,), timeout_seconds=30)
+                with _pause_retry_timer_for_sigkill():
+                    run_cmd(("systemctl", "kill", "--signal=SIGKILL", RETRY_SERVICE), check=False, timeout=30)
+                    _wait_units_idle((RETRY_SERVICE,), timeout_seconds=30)
+                    snap_e2 = _read_tx(paths)
+                    bg_u10 = run_cmd(
+                        ("/usr/bin/python3", "-I", str(paths.live_pyz), "--check-application-start"),
+                        check=False,
+                        timeout=60,
+                    )
+                    pred_img_status = _image_status(paths, EXPECTED_PREDECESSOR_REF)
+                    if (
+                        snap_e2.get("status") != "ACTIVE"
+                        or snap_e2.get("phase") != "U10_INTERNAL_PREDECESSOR_CAPACITY_RELEASED"
+                        or snap_e2.get("authorization_claimed") is not True
+                        or snap_e2.get("authorization_consumed") is not True
+                        or snap_e2.get("predecessor_release_observed") is not True
+                        or bg_u10.returncode == 0
+                        or pred_img_status != "NOT_FOUND"
+                    ):
+                        raise GateError(
+                            f"tx_e2_post_sigkill_state_drift:{snap_e2.get('phase')}:bg={bg_u10.returncode}:pred={pred_img_status}"
+                        )
                 killed_e2 = True
                 break
             if tact is not None or phase == "U11_TARGET_INSTALLED_STARTED" or status in {"COMMITTED", "ROLLED_BACK"}:
@@ -873,25 +950,8 @@ def run_remote_part1_tx_e1_e2(
         if not killed_e2:
             raise GateError(f"tx_e2_u10_sigkill_timeout:{last_summary}")
 
-        snap_e2 = _read_tx(paths)
-        bg_u10 = run_cmd(
-            ("/usr/bin/python3", "-I", str(paths.live_pyz), "--check-application-start"),
-            check=False,
-            timeout=60,
-        )
-        pred_img_status = _image_status(paths, EXPECTED_PREDECESSOR_REF)
-        if (
-            snap_e2.get("status") != "ACTIVE"
-            or snap_e2.get("phase") != "U10_INTERNAL_PREDECESSOR_CAPACITY_RELEASED"
-            or snap_e2.get("authorization_claimed") is not True
-            or snap_e2.get("authorization_consumed") is not True
-            or snap_e2.get("predecessor_release_observed") is not True
-            or bg_u10.returncode == 0
-            or pred_img_status != "NOT_FOUND"
-        ):
-            raise GateError(
-                f"tx_e2_post_sigkill_state_drift:{snap_e2.get('phase')}:bg={bg_u10.returncode}:pred={pred_img_status}"
-            )
+        if _systemd_state(RETRY_TIMER) != "active":
+            raise GateError("retry_timer_not_rearmed_after_e2_sigkill")
         print(
             f"TX_E2_SIGKILL_U10_CAPTURED=true|boot_guard_blocked=true|pred_image={pred_img_status}|target_load_identity_present={'target_load_identity' in snap_e2}",
             flush=True,
@@ -942,6 +1002,7 @@ def run_remote_part1_tx_e1_e2(
         if e2_ipc.get("phase") != "ROLLED_BACK":
             raise GateError(f"tx_e2_ipc_drift:{e2_ipc}")
     finally:
+        run_cmd(("systemctl", "start", RETRY_TIMER), check=False, timeout=30)
         shutil.rmtree(paths.stage_dir, ignore_errors=True)
 
     print("PHASE=FINAL_VERIFY_PART1", flush=True)

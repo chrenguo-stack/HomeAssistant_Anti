@@ -218,3 +218,36 @@ def test_part2_embedded_scripts_symbols_handoff_and_gates(tmp_path: Path, monkey
     monkeypatch.setenv(mod.SSH_TARGET_ENV, "root@example.invalid")
     with pytest.raises(mod.GateError, match="explicit_approval_required"):
         mod.run_local_driver(REPO)
+
+
+def test_sigkill_timer_pause_always_rearms_retry_timer(monkeypatch) -> None:
+    part1 = _load_module("r8v13_13_part1_timer", PART1_SCRIPT)
+    part2 = _load_module("r8v13_13_part2_timer", PART2_SCRIPT)
+
+    assert len(part1.COMPLETED_TX_E1_ID) == 64
+    assert len(part1.COMPLETED_TX_E1_FILE_SHA256) == 64
+
+    for mod in (part1, part2):
+        calls: list[tuple[str, ...]] = []
+
+        def fake_run(argv: tuple[str, ...], *, check: bool = True, timeout: int = 120):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+        monkeypatch.setattr(mod, "run_cmd", fake_run)
+        with mod._pause_retry_timer_for_sigkill():
+            pass
+        assert calls == [
+            ("systemctl", "stop", mod.RETRY_TIMER),
+            ("systemctl", "start", mod.RETRY_TIMER),
+        ]
+
+        calls.clear()
+        with pytest.raises(RuntimeError, match="boom"):
+            with mod._pause_retry_timer_for_sigkill():
+                raise RuntimeError("boom")
+        assert calls == [
+            ("systemctl", "stop", mod.RETRY_TIMER),
+            ("systemctl", "start", mod.RETRY_TIMER),
+        ]
+
