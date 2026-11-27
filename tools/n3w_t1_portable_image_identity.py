@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import gzip
 import hashlib
 import json
 import re
 import subprocess
 import tarfile
+import zlib
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Callable, Iterable, Sequence
@@ -16,6 +16,15 @@ VERDICT_SCHEMA = "gh.n3w-t1-portable-image-verdict/1"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 DIGEST = re.compile(r"^sha256:([0-9a-f]{64})$")
 MAX_JSON_BYTES = 16 * 1024 * 1024
+MAX_TOTAL_BUFFERED_METADATA_BYTES = 32 * 1024 * 1024
+_STREAM_CHUNK_BYTES = 1024 * 1024
+_SMALL_METADATA_BYTES = 64 * 1024
+_METADATA_NAMES = frozenset({
+    "manifest.json",
+    "repositories",
+    "index.json",
+    "oci-layout",
+})
 OCI_MANIFEST_MEDIA_TYPES = frozenset({
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
@@ -165,108 +174,233 @@ def _safe_name(name: str) -> str:
     return normalized
 
 
+class _GzipStreamHasher:
+    """Incremental RFC 1952 gzip hasher with bounded chunks and multi-member support."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.digest = hashlib.sha256()
+        self.size = 0
+        self.error: str | None = None
+        self._decompressor: zlib._Decompress | None = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        self._pending_member_prefix = b""
+        self._saw_any_member = False
+
+    def feed(self, chunk: bytes) -> None:
+        if self.error is not None or not chunk:
+            return
+        data = self._pending_member_prefix + chunk
+        self._pending_member_prefix = b""
+        while data:
+            if self._decompressor is None:
+                if len(data) < 2:
+                    self._pending_member_prefix = data
+                    return
+                if data[:2] != b"\x1f\x8b":
+                    self.error = "oci_layer_compression_invalid"
+                    return
+                self._decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            try:
+                out = self._decompressor.decompress(data, _STREAM_CHUNK_BYTES)
+                self._record(out)
+                while self.error is None and self._decompressor.unconsumed_tail:
+                    out = self._decompressor.decompress(
+                        self._decompressor.unconsumed_tail, _STREAM_CHUNK_BYTES
+                    )
+                    self._record(out)
+                if self.error is not None:
+                    return
+                if self._decompressor.eof:
+                    tail = self._decompressor.flush(_STREAM_CHUNK_BYTES)
+                    self._record(tail)
+                    if self.error is not None:
+                        return
+                    self._saw_any_member = True
+                    data = self._decompressor.unused_data
+                    self._decompressor = None
+                else:
+                    data = b""
+            except zlib.error:
+                self.error = "oci_layer_compression_invalid"
+                return
+
+    def _record(self, out: bytes) -> None:
+        if not out:
+            return
+        self.size += len(out)
+        if self.size > self.limit:
+            self.error = "oci_layer_uncompressed_size_limit_exceeded"
+            return
+        self.digest.update(out)
+
+    def finish(self) -> tuple[str | None, int, str | None]:
+        if self.error is not None:
+            return None, self.size, self.error
+        if self._pending_member_prefix or self._decompressor is not None or not self._saw_any_member:
+            return None, self.size, "oci_layer_compression_invalid"
+        return "sha256:" + self.digest.hexdigest(), self.size, None
+
+
 class SafeTar:
+    """Single-pass streaming tar verifier (zero backward seeks on compressed archives)."""
+
     def __init__(self, source: Path | BinaryIO):
         self.source = source
         self.tar: tarfile.TarFile | None = None
         self.members: dict[str, tarfile.TarInfo] = {}
+        self._hashes: dict[str, tuple[str, int]] = {}
+        self._payloads: dict[str, bytes] = {}
+        self._gzip_results: dict[str, tuple[str | None, int, str | None]] = {}
 
     def __enter__(self) -> "SafeTar":
         try:
             if isinstance(self.source, Path):
-                self.tar = tarfile.open(self.source, mode="r:*")
+                self.tar = tarfile.open(self.source, mode="r|*")
             else:
-                self.tar = tarfile.open(fileobj=self.source, mode="r:*")
-        except (tarfile.TarError, OSError) as error:
+                self.tar = tarfile.open(fileobj=self.source, mode="r|*")
+        except (tarfile.TarError, OSError, EOFError) as error:
             raise PortableImageIdentityError("archive_open_failed") from error
         member_count = 0
-        for member in self.tar:
-            member_count += 1
-            if member_count > MAX_TAR_MEMBERS:
-                raise PortableImageIdentityError("archive_member_limit_exceeded")
-            name = _safe_name(member.name)
-            if name in self.members:
-                raise PortableImageIdentityError("archive_duplicate_member")
-            if member.issym() or member.islnk():
-                raise PortableImageIdentityError("archive_link_member_forbidden")
-            if not (member.isfile() or member.isdir()):
-                raise PortableImageIdentityError("archive_special_member_forbidden")
-            self.members[name] = member
+        buffered_total = 0
+        try:
+            for member in self.tar:
+                member_count += 1
+                if member_count > MAX_TAR_MEMBERS:
+                    raise PortableImageIdentityError("archive_member_limit_exceeded")
+                name = _safe_name(member.name)
+                if name in self.members:
+                    raise PortableImageIdentityError("archive_duplicate_member")
+                if member.issym() or member.islnk():
+                    raise PortableImageIdentityError("archive_link_member_forbidden")
+                if not (member.isfile() or member.isdir()):
+                    raise PortableImageIdentityError("archive_special_member_forbidden")
+                self.members[name] = member
+                if member.isfile():
+                    buffered_total = self._consume_member(member, name, buffered_total)
+        except (tarfile.TarError, OSError, EOFError) as error:
+            raise PortableImageIdentityError("archive_open_failed") from error
+        finally:
+            if self.tar is not None:
+                self.tar.close()
+                self.tar = None
         return self
+
+    def _consume_member(
+        self, member: tarfile.TarInfo, name: str, buffered_total: int,
+    ) -> int:
+        assert self.tar is not None
+        if member.size < 0:
+            raise PortableImageIdentityError("archive_member_size_invalid")
+        stream = self.tar.extractfile(member)
+        if stream is None:
+            raise PortableImageIdentityError("archive_member_read_failed")
+        raw_digest = hashlib.sha256()
+        raw_size = 0
+        can_buffer = (
+            member.size <= MAX_JSON_BYTES
+            and buffered_total + member.size <= MAX_TOTAL_BUFFERED_METADATA_BYTES
+        )
+        known_metadata = (
+            name in _METADATA_NAMES
+            or name.endswith(".json")
+            or member.size <= _SMALL_METADATA_BYTES
+        )
+        is_oci_blob = name.startswith("blobs/sha256/")
+        buffer_chunks: list[bytes] | None = [] if (can_buffer and known_metadata) else None
+        gzip_hasher: _GzipStreamHasher | None = None
+        oci_probe = bytearray() if is_oci_blob else None
+        try:
+            while True:
+                block = stream.read(_STREAM_CHUNK_BYTES)
+                if not block:
+                    break
+                raw_size += len(block)
+                raw_digest.update(block)
+                if oci_probe is not None:
+                    oci_probe.extend(block)
+                    if len(oci_probe) >= 2:
+                        probed = bytes(oci_probe)
+                        oci_probe = None
+                        if buffer_chunks is None and can_buffer:
+                            if probed.lstrip()[:1] in {b"{", b"["}:
+                                buffer_chunks = [probed]
+                        elif buffer_chunks is not None:
+                            buffer_chunks.append(block)
+                        if probed[:2] == b"\x1f\x8b":
+                            gzip_hasher = _GzipStreamHasher(MAX_LAYER_UNCOMPRESSED_BYTES)
+                            gzip_hasher.feed(probed)
+                    elif buffer_chunks is not None:
+                        buffer_chunks.append(block)
+                    continue
+                if buffer_chunks is not None:
+                    buffer_chunks.append(block)
+                if gzip_hasher is not None:
+                    gzip_hasher.feed(block)
+            if oci_probe is not None and buffer_chunks is None and can_buffer:
+                probed = bytes(oci_probe)
+                if probed.lstrip()[:1] in {b"{", b"["}:
+                    buffer_chunks = [probed]
+        finally:
+            stream.close()
+        if raw_size != member.size:
+            raise PortableImageIdentityError("archive_member_size_mismatch")
+        self._hashes[name] = (raw_digest.hexdigest(), raw_size)
+        if buffer_chunks is not None:
+            self._payloads[name] = b"".join(buffer_chunks)
+            buffered_total += raw_size
+        if gzip_hasher is not None:
+            self._gzip_results[name] = gzip_hasher.finish()
+        return buffered_total
 
     def __exit__(self, *_exc: Any) -> None:
         if self.tar is not None:
             self.tar.close()
         self.tar = None
 
-    def _member(self, name: str) -> tarfile.TarInfo:
+    def _member(self, name: str) -> tuple[str, tarfile.TarInfo]:
         normalized = _safe_name(name)
         member = self.members.get(normalized)
         if member is None or not member.isfile():
             raise PortableImageIdentityError(f"archive_member_missing:{normalized}")
-        return member
+        return normalized, member
 
     def read(self, name: str, *, max_bytes: int = MAX_JSON_BYTES) -> bytes:
-        member = self._member(name)
+        normalized, member = self._member(name)
         if member.size < 0 or member.size > max_bytes:
             raise PortableImageIdentityError("archive_member_size_invalid")
-        assert self.tar is not None
-        stream = self.tar.extractfile(member)
-        if stream is None:
+        data = self._payloads.get(normalized)
+        if data is None:
             raise PortableImageIdentityError("archive_member_read_failed")
-        data = stream.read(max_bytes + 1)
         if len(data) != member.size or len(data) > max_bytes:
             raise PortableImageIdentityError("archive_member_size_mismatch")
         return data
 
     def hash_and_size(self, name: str) -> tuple[str, int]:
-        member = self._member(name)
-        assert self.tar is not None
-        stream = self.tar.extractfile(member)
-        if stream is None:
+        normalized, _ = self._member(name)
+        result = self._hashes.get(normalized)
+        if result is None:
             raise PortableImageIdentityError("archive_member_read_failed")
-        digest = hashlib.sha256()
-        size = 0
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            size += len(block)
-            digest.update(block)
-        if size != member.size:
-            raise PortableImageIdentityError("archive_member_size_mismatch")
-        return digest.hexdigest(), size
+        return result
 
     def diff_id_and_size(self, name: str, media_type: str) -> tuple[str, int]:
-        member = self._member(name)
-        assert self.tar is not None
-        source = self.tar.extractfile(member)
-        if source is None:
-            raise PortableImageIdentityError("archive_member_read_failed")
+        normalized, _ = self._member(name)
         if media_type in UNCOMPRESSED_LAYER_MEDIA_TYPES:
-            stream = source
-        elif media_type in GZIP_LAYER_MEDIA_TYPES:
-            stream = gzip.GzipFile(fileobj=source, mode="rb")
-        else:
-            raise UnsupportedImageArchive("oci_layer_media_type_unsupported")
-        digest = hashlib.sha256()
-        size = 0
-        try:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                size += len(chunk)
-                if size > MAX_LAYER_UNCOMPRESSED_BYTES:
-                    raise PortableImageIdentityError(
-                        "oci_layer_uncompressed_size_limit_exceeded"
-                    )
-                digest.update(chunk)
-        except (OSError, EOFError) as error:
-            raise PortableImageIdentityError(
-                "oci_layer_compression_invalid"
-            ) from error
-        finally:
-            try:
-                stream.close()
-            finally:
-                if stream is not source:
-                    source.close()
-        return "sha256:" + digest.hexdigest(), size
+            digest, size = self.hash_and_size(normalized)
+            if size > MAX_LAYER_UNCOMPRESSED_BYTES:
+                raise PortableImageIdentityError(
+                    "oci_layer_uncompressed_size_limit_exceeded"
+                )
+            return "sha256:" + digest, size
+        if media_type in GZIP_LAYER_MEDIA_TYPES:
+            diff_id, size, error = self._gzip_results.get(
+                normalized, (None, 0, "oci_layer_compression_invalid")
+            )
+            if error is not None or diff_id is None:
+                raise PortableImageIdentityError(
+                    error or "oci_layer_compression_invalid"
+                )
+            return diff_id, size
+        raise UnsupportedImageArchive("oci_layer_media_type_unsupported")
 
 
 def _digest_blob_path(digest: str) -> str:

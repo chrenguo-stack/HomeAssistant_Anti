@@ -586,3 +586,212 @@ def test_quiesced_ha_backup_checks_current_usb_free_space_before_real_backup_wri
     assert event["operation"] == "protected_data_backup"
     assert event["capacity_pass"] is False
     assert event["actual_written_bytes"] is None
+
+
+def test_install_recovery_point_preserves_protected_data_backup_usb_capacity_event(
+    tmp_path: Path,
+) -> None:
+    from n3w_t1_core_updater_ha_backup import HaDataBackupRecord
+    from n3w_t1_core_updater_ha_usb import (
+        HaInstallMaterials,
+        HaPredecessorRecovery,
+        record_target_ready,
+        request_install,
+    )
+
+    store = HaUsbStateStore(tmp_path / "state")
+    uuid = "12345678-1234-5678-1234-567812345678"
+    target = ImageRecoveryRecord(
+        kind="target",
+        image_ref="local/n3w-homeassistant:2026.10.4-test",
+        archive_sha256="a" * 64,
+        archive_size_bytes=100,
+        portable_identity_sha256="b" * 64,
+        platform="linux/arm64",
+        verified=True,
+        fsynced=True,
+    )
+    predecessor = ImageRecoveryRecord(
+        kind="predecessor",
+        image_ref="local/n3w-homeassistant:2026.10.0-test",
+        archive_sha256="c" * 64,
+        archive_size_bytes=200,
+        portable_identity_sha256="d" * 64,
+        platform="linux/arm64",
+        verified=True,
+        fsynced=True,
+    )
+    report = UsbCapacityReport(
+        measured_usable_bytes=USB_MEASURED_USABLE_CAPACITY_MIN_BYTES,
+        required_bytes=100,
+        measured_floor_bytes=USB_MEASURED_USABLE_CAPACITY_MIN_BYTES,
+        measured_floor_pass=True,
+        transaction_formula_pass=True,
+        capacity_pass=True,
+    )
+    tx = new_transaction(
+        current_image_ref=predecessor.image_ref,
+        current_image_identity={
+            "runtime_image_id": "sha256:" + "e" * 64,
+            "portable_identity_sha256": predecessor.portable_identity_sha256,
+        },
+        target_manifest_identity={"release_identity": "homeassistant-test"},
+        target_image_ref=target.image_ref,
+        target_archive_sha256=target.archive_sha256,
+        target_archive_size=target.archive_size_bytes,
+    )
+    tx = request_prepare(tx)
+    tx = record_existing_media_bound(tx, filesystem_uuid=uuid, capacity_report=report)
+    tx = start_target_preparation(tx)
+    tx = record_usb_capacity_event(
+        tx,
+        operation="target_archive",
+        required_bytes=104,
+        available_bytes_before=2000,
+        capacity_pass=True,
+    )
+    tx = record_usb_capacity_event(
+        tx,
+        operation="target_archive",
+        required_bytes=104,
+        available_bytes_before=2000,
+        capacity_pass=True,
+        actual_written_bytes=100,
+        available_bytes_after=1900,
+    )
+    tx = record_usb_capacity_event(
+        tx,
+        operation="predecessor_archive",
+        required_bytes=204,
+        available_bytes_before=1900,
+        capacity_pass=True,
+    )
+    tx = record_usb_capacity_event(
+        tx,
+        operation="predecessor_archive",
+        required_bytes=204,
+        available_bytes_before=1900,
+        capacity_pass=True,
+        actual_written_bytes=200,
+        available_bytes_after=1700,
+    )
+    tx = record_target_ready(tx, target=target, predecessor=predecessor)
+    tx = request_install(tx)
+    store.write(tx)
+
+    backup_record = HaDataBackupRecord(
+        archive_sha256="f" * 64,
+        archive_size_bytes=50,
+        manifest_sha256="1" * 64,
+        verified=True,
+        fsynced=True,
+        consistent_preupgrade_point=True,
+        complete_production_config=True,
+        storage_integrity_verified=True,
+        ownership_metadata_present=True,
+        confidentiality_protected=True,
+        authenticity_protected=True,
+        unsupported_external_state=False,
+    )
+
+    class Runtime:
+        @staticmethod
+        def capture_start_binding(_doc):
+            return {
+                "launch_sha256": "2" * 64,
+                "images": {
+                    "homeassistant": {
+                        "reference": predecessor.image_ref,
+                        "runtime_id": "sha256:" + "e" * 64,
+                    },
+                    "manager": {
+                        "reference": "local/greenhouse-manager:test",
+                        "runtime_id": "sha256:" + "3" * 64,
+                    },
+                    "broker": {
+                        "reference": "local/n3w-mosquitto:test",
+                        "runtime_id": "sha256:" + "4" * 64,
+                    },
+                },
+            }
+
+        @staticmethod
+        def quiesce_for_backup() -> None:
+            return None
+
+        @staticmethod
+        def start_predecessor_if_needed(_binding) -> None:
+            return None
+
+        @staticmethod
+        def verify_predecessor_health(_doc) -> None:
+            return None
+
+    class Materials:
+        @staticmethod
+        def verify_install_materials(_doc):
+            return HaInstallMaterials(
+                filesystem_uuid=uuid,
+                target=target,
+                predecessor=predecessor,
+                capacity=report,
+                production_prestate_exact=True,
+            )
+
+    class Backups:
+        @staticmethod
+        def create_consistent_backup(*, transaction_id_sha256: str) -> HaDataBackupRecord:
+            latest = store.read()
+            assert latest is not None
+            assert latest["transaction_id_sha256"] == transaction_id_sha256
+            admitted = record_usb_capacity_event(
+                latest,
+                operation="protected_data_backup",
+                required_bytes=64,
+                available_bytes_before=1700,
+                capacity_pass=True,
+            )
+            store.write(admitted)
+            completed = record_usb_capacity_event(
+                admitted,
+                operation="protected_data_backup",
+                required_bytes=64,
+                available_bytes_before=1700,
+                capacity_pass=True,
+                actual_written_bytes=56,
+                available_bytes_after=1644,
+            )
+            store.write(completed)
+            return backup_record
+
+        @staticmethod
+        def verify_backup(record: HaDataBackupRecord) -> HaDataBackupRecord:
+            return record
+
+    class Acceptance:
+        @staticmethod
+        def capture_baseline(_doc):
+            return {"protected_data": "5" * 64, "monitoring_path": "6" * 64}
+
+    recovery = HaPredecessorRecovery(store, Runtime(), Runtime())
+    with (
+        pytest.raises(UpdaterV2Error, match="ha_usb_install_cutover_not_consumed"),
+        recovery.install_recovery_point(Materials(), Backups(), acceptance=Acceptance()) as ready,
+    ):
+        assert ready["phase"] == "U8_RECOVERY_ADMISSION_COMPLETE"
+        events = ready["usb_capacity_events"]
+        assert [event["operation"] for event in events] == [
+            "target_archive",
+            "predecessor_archive",
+            "protected_data_backup",
+        ]
+        assert events[-1]["actual_written_bytes"] == 56
+        assert events[-1]["available_bytes_after"] == 1644
+        persisted = store.read()
+        assert persisted is not None
+        assert [event["operation"] for event in persisted["usb_capacity_events"]] == [
+            "target_archive",
+            "predecessor_archive",
+            "protected_data_backup",
+        ]
+

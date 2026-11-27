@@ -310,12 +310,21 @@ class HaPredecessorRecovery:
                 verified_backup = backups.verify_backup(backup)
                 if verified_backup != backup:
                     raise UpdaterV2Error("ha_usb_install_backup_identity_drift")
-                after = materials.verify_install_materials(stopped)
-                _validate_install_materials(stopped, after)
+                backed_up = self.store.read()
+                if (
+                    backed_up is None
+                    or backed_up["transaction_id_sha256"] != stopped["transaction_id_sha256"]
+                    or backed_up["status"] != "ACTIVE"
+                    or backed_up["phase"] != U7
+                    or backed_up["recovery_required"]
+                ):
+                    raise UpdaterV2Error("ha_usb_install_backup_transaction_changed")
+                after = materials.verify_install_materials(backed_up)
+                _validate_install_materials(backed_up, after)
                 if (after.target, after.predecessor) != (before.target, before.predecessor):
                     raise UpdaterV2Error("ha_usb_install_recovery_material_identity_drift")
                 ready = record_recovery_admission(
-                    stopped,
+                    backed_up,
                     target=after.target,
                     predecessor=after.predecessor,
                     backup=verified_backup,
