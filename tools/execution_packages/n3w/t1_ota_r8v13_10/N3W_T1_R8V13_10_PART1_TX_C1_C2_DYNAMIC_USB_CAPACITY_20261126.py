@@ -236,12 +236,12 @@ from pathlib import Path
 live_pyz = sys.argv[1]
 state_root = Path(sys.argv[2])
 sys.path.insert(0, live_pyz)
-from n3w_t1_core_updater_ha_ipc import HaOtaIpcService
+from n3w_t1_core_updater_ha_ipc import HaUsbIpcExecutor
 from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
 
 store = HaUsbStateStore(state_root)
-service = HaOtaIpcService(store, resolve_release=lambda _rid: None)
-print(json.dumps(service.status(), sort_keys=True))
+executor = HaUsbIpcExecutor(store=store, admission_resolver=None)
+print(json.dumps(executor.status(), sort_keys=True))
 """
 
 REMOTE_FINAL_VERIFY_SCRIPT = r"""
