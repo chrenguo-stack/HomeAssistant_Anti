@@ -178,8 +178,8 @@ R8V13-01 V1.3 exact CI/package closure
 → R8V13-14 R8 V1.3 最终验收结论
 
 INITIAL_TASK=R8V13-01
-CURRENT_TASK=R8V13-11
-NEXT_TASK=R8V13-12
+CURRENT_TASK=R8V13-13
+NEXT_TASK=R8V13-14
 ```
 
 > 事务 A 和事务 B 是两个独立、fresh 的产品事务。任何 terminal transaction 都不得被复活以替代后续 fresh transaction。
@@ -429,10 +429,23 @@ GOAL=证明真实安装、启动、业务验收与恢复故障由产品状态机
 PRECONDITIONS=正常路径和动态容量基线已成立；每个 fault 有预定义预期结果
 ACTIONS=覆盖 archive/identity drift、target load/start failure、业务验收失败、protected-data rollback、recovery-health failure
 EXIT_CRITERIA=每类故障都得到预期 fail-closed 或自动恢复；恢复责任不因 status/checker 辅助异常中断
-EVIDENCE=fault matrix；transaction ledger；runtime / business / data evidence
+EVIDENCE=docs/development/N3W_T1_OTA_V1_3_R8V13_11_FAULT_INJECTION_AND_RECOVERY_CLOSURE_20261126.md
 NEXT_TASK=R8V13-12
 STOP_BOUNDARY=未知故障不得直接标记产品失败，先区分 product failure 与 executor/checker regression
-STATUS=NOT_STARTED
+STATUS=PASS
+CURRENT_SUBSTATE=CLOSED_PASS
+LIVE_RECOVERY_PYZ_SHA256=26afb32ebc02d929818f2263d7b624f294c892692913f2de8cf732980911d3dd
+TX_D1_ID=43dac75536acb22e482129766b777119f25e7a1a33523dde64360864f6692f72
+TX_D1_TERMINAL_FILE_SHA256=ba333090033152052fc6d723ccf3bd99b1e7f9bf6436310087f9cdf49b17ac1c
+TX_D1_SUBCASE_1A_PRESTOP_ARCHIVE_DRIFT=PASS
+TX_D1_SUBCASE_1B_POST_RELEASE_LOAD_FAIL_TO_U13B=PASS
+TX_D2_ID=ce8133db68c57058166e84983dca53b21cd7842f5b5f8fc380bacfd5349106e2
+TX_D2_TERMINAL_FILE_SHA256=f78fdb0c59b019657ce7c54fd4f6cdfb03a76ec63e3e789f9ae0a7b7e3c96ec2
+TX_D2_U11_ACCEPTANCE_FAILURE=PASS
+TX_D2_PROTECTED_DATA_CANARY_REVERTED=true
+TX_D2_IPC_OUTAGE_ISOLATED=true
+TX_D2_U11_BOOT_GUARD_BLOCKED=true
+TX_D2_RECOVERY_HEALTH_PENDING_RETRIES=2
 ```
 
 ### R8V13-12 — 完整 U13B rollback 验收
@@ -443,10 +456,38 @@ GOAL=从已进入破坏性边界的代表性失败证明完整旧版恢复
 PRECONDITIONS=R8V13-11 已选定可触发真实 rollback 的代表性故障
 ACTIONS=执行失败路径；恢复 exact predecessor image；必要时恢复 protected HA data；重建业务健康；durable U13B
 EXIT_CRITERIA=U13B_ROLLED_BACK；旧版 exact + healthy；数据恢复正确；用户终态为升级失败，系统已自动恢复原版本
-EVIDENCE=U13B ledger；rollback image/data/runtime/business evidence
+EVIDENCE=docs/development/N3W_T1_OTA_V1_3_R8V13_12_FULL_U13B_ROLLBACK_CLOSURE_20261126.md
 NEXT_TASK=R8V13-13
 STOP_BOUNDARY=业务尚未恢复时不得把 rollback 标记完成
-STATUS=NOT_STARTED
+STATUS=PASS
+CURRENT_SUBSTATE=CLOSED_PASS
+LIVE_RECOVERY_PYZ_SHA256=26afb32ebc02d929818f2263d7b624f294c892692913f2de8cf732980911d3dd
+TX_D2_ID=ce8133db68c57058166e84983dca53b21cd7842f5b5f8fc380bacfd5349106e2
+TX_D2_TERMINAL_FILE_SHA256=f78fdb0c59b019657ce7c54fd4f6cdfb03a76ec63e3e789f9ae0a7b7e3c96ec2
+TX_D2_STATUS=ROLLED_BACK
+TX_D2_PHASE=U13B_ROLLED_BACK
+TX_D2_FAILURE_CODE=ha_usb_target_acceptance_evidence_unavailable
+TX_D2_RECOVERY_REQUIRED=false
+TX_D2_TARGET_RELEASE_STEP=RELEASED
+TX_D2_DATA_RESTORE_STEP=PUBLISHED
+TX_D2_INODE_EXCHANGE=orig:73|staged:92|live:92
+TX_D2_PREDECESSOR_LOAD_SHA256=77f9019474c5256bfb249bb381743cbf0f18c4341236f0b61205a67139d64686
+TX_D2_TERMINAL_NO_REPLAY=true
+HA_RUNNING_REF=local/n3w-homeassistant:2026.10.0-0c73235a
+HA_RUNNING_ID=sha256:c261fa53f30508951833492ba2a19af6cfbb6aa8f2806b531d8f5c6599265306
+TARGET_2026_10_4_STATUS=NOT_FOUND
+NORMALIZED_LAUNCH_SHA256=6df314ff886a9960c1ee9c52928391d4d36cc288242425bccb16ad1c00c8209d
+NEW_LIVE_LAUNCH_SHA256=fd2122b06198ddefb4641b07fac7e06289a46bed9fc24f2aaf0419395ba6958c
+CANARY_ABSENT=true
+PROTECTED_DATA_COMPARE=PASS
+FINAL_SELF_TEST_SHA256=8dab783df5871289819680021daade4a72994df4771187f395dd3762479d84e4
+IPC_FINAL_PHASE=ROLLED_BACK
+IPC_FINAL_ERROR_CODE=ha_usb_target_acceptance_evidence_unavailable
+BOOT_GUARD_CHECK=PASS
+USB_AVAILABLE_BYTES_AFTER=13376274432
+ROOT_AVAILABLE_BYTES_AFTER=4677107712
+R8V13_13_BLOCKED=false
+R8V13_13_AUTO_ADVANCE=false
 ```
 
 ### R8V13-13 — 关键中断 / 断电续办验收
@@ -506,11 +547,11 @@ STAGE_EXIT_CRITERIA=
 ```text
 MASTER_TASK_DOCUMENT=docs/development/templates/STAGE_EXECUTION_PLAN_TEMPLATE.md
 ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_3_R8_PHYSICAL_ACCEPTANCE
-CURRENT_TASK_ID=R8V13-11
-NEXT_TASK_ID=R8V13-12
+CURRENT_TASK_ID=R8V13-13
+NEXT_TASK_ID=R8V13-14
 TASK_CHAIN_STATUS=ALIGNED
 TASK_CHAIN_MUTATION_ALLOWED=false
 ```
 
-`R8V13-10`（动态容量不足 fault injection）已正式 **CLOSED_PASS**：修复并部署 `KF-158`（`ha-recovery.pyz=26afb32e...`）后，在不删除任何历史 U 盘目录、不复活终态事务的前提下，通过可逆 `fallocate` 占位完整通过全部 6 项动态容量不足验收（`target_archive` 不足 + IPC + `PREPARE_WAITING_FOR_USB_SPACE` + 换盘 fresh PREPARE 替换；非阻塞 `U4` 拒替换；`predecessor_archive` 不足 + 同事务复用 `target.tar` 续办；停服后 `protected_data_backup` USB 不足自动恢复；停服前与停服后 `U7` 内部 `/` 不足 fail-closed 并自动恢复健康 `2026.10.0`），`KF-158=GUARDED`，临时占位全部清零，备用 T1 健康运行 exact `2026.10.0-0c73235a`（`/` 剩余 `4.36 GiB`；因未删历史目录，当前绑定 U 盘共留存 8 个目录，剩余 `283 MiB`）。当前停在 `R8V13-11`（恢复 / 真实故障 fault injection）之前，进入前需明确 USB 空间处理方式（换更大 U 盘或授权清理已归档非用户测试目录）及 `R8V13-11` 方案授权。
+`R8V13-11`（恢复 / 真实故障 fault injection）与 `R8V13-12`（完整 `U13B_ROLLED_BACK` 验收）已双双正式 **CLOSED_PASS** 并分别归档：在 `ha-recovery.pyz=26afb32e...`（零产品改动）下，通过 `Tx D1`（`43dac755...`，`ba333090...`）实机证明了停服前与释放后 1-byte archive drift fail-closed 及自动重载 `2026.10.0` 到 `U13B_ROLLED_BACK`；通过 `Tx D2`（`ce8133db...`，`f78fdb0c...`）实机穿越 `U11 WRITES_POSSIBLE`、写入目标期 canary、停止服务与辅助 IPC、验证 boot guard 拦阻、自然耗尽 3 次验收后由产品自主完成目标镜像释放（`2026.10.4 NOT_FOUND`）、受保护数据 ext4 原子目录交换回滚（`inode 73 -> 92`，canary 彻底清除，`PROTECTED_DATA_COMPARE=PASS`）、exact `2026.10.0` 重载、恢复健康 pending 跨 tick 复检（2 次）并提交持久化 `U13B_ROLLED_BACK`。当前备用 T1 健康运行 exact `2026.10.0-0c73235a`（新实机 `launch_sha256=fd2122b0...`，`SELF_TEST=PASS`，`BOOT_GUARD_RC=0`，绑定 U 盘剩余 `12.46 GiB`，`/` 剩余 `4.36 GiB`）。当前停在 **`R8V13-13`（关键中断 / 断电续办验收）** 之前，需另行方案审阅与显式授权。
 

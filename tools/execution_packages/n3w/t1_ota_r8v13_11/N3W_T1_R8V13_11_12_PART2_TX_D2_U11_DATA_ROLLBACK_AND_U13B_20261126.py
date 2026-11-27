@@ -141,6 +141,7 @@ expected_broker_ref = sys.argv[6]
 expected_launch_sha = sys.argv[7]
 expected_usb_uuid = sys.argv[8]
 baseline_sample_json = sys.argv[9]
+published_journal_json = sys.argv[10] if len(sys.argv) > 10 else ""
 
 sys.path.insert(0, live_pyz)
 from n3w_t1_core_updater_ha_recovery_startup import (
@@ -150,7 +151,8 @@ from n3w_t1_core_updater_ha_recovery_startup import (
 from n3w_t1_portable_image_identity import observe_docker_image
 
 runtime = LocalHaPredecessorRuntime()
-binding, origins = runtime._restart_binding()
+published = json.loads(published_journal_json) if published_journal_json else None
+binding, origins = runtime._restart_binding(published=published)
 if binding["launch_sha256"] != expected_launch_sha:
     raise SystemExit(f"live_launch_sha_drift:{binding['launch_sha256']}")
 for comp, ref in (
@@ -381,8 +383,13 @@ def _verify_host_fingerprint(paths: RemotePaths) -> str:
     return tokens[1]
 
 
-def _probe_runtime(paths: RemotePaths, baseline_sample: dict[str, Any] | None = None) -> dict[str, Any]:
+def _probe_runtime(
+    paths: RemotePaths,
+    baseline_sample: dict[str, Any] | None = None,
+    published_journal: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     sample_arg = json.dumps(baseline_sample, sort_keys=True) if baseline_sample is not None else ""
+    published_arg = json.dumps(published_journal, sort_keys=True) if published_journal is not None else ""
     res = run_cmd(
         (
             "/usr/bin/python3",
@@ -398,6 +405,7 @@ def _probe_runtime(paths: RemotePaths, baseline_sample: dict[str, Any] | None = 
             EXPECTED_LAUNCH_SHA256,
             EXPECTED_USB_UUID,
             sample_arg,
+            published_arg,
         ),
         timeout=180,
     )
@@ -811,7 +819,7 @@ def run_remote_part2_tx_d2(
         shutil.rmtree(paths.stage_dir, ignore_errors=True)
 
     print("PHASE=FINAL_VERIFY", flush=True)
-    final_probe = _probe_runtime(paths, baseline_sample=baseline_sample)
+    final_probe = _probe_runtime(paths, baseline_sample=baseline_sample, published_journal=d2_restore)
     ipc_final = _ipc_status(paths)
     if (
         ipc_final.get("phase") != "ROLLED_BACK"
