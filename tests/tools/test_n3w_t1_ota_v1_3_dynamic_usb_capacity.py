@@ -795,3 +795,154 @@ def test_install_recovery_point_preserves_protected_data_backup_usb_capacity_eve
             "protected_data_backup",
         ]
 
+
+def test_u1_prepare_with_qualified_16gb_usb_and_low_free_space_reaches_u3_target_capacity_block(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """KF-158: U1->U2 must enforce Layer-1 14GiB media qualification only so U3 records target_archive capacity block."""
+    from n3w_t1_core_updater_ha_usb_state import replaceable_capacity_blocked_preparation
+
+    uuid = "12345678-1234-5678-1234-567812345678"
+    tx = request_prepare(new_transaction(
+        current_image_ref="local/n3w-homeassistant:2026.10.4-test",
+        current_image_identity={
+            "runtime_image_id": "sha256:" + "e" * 64,
+            "platform": "linux/arm64",
+        },
+        target_manifest_identity={"release_identity": "homeassistant-test"},
+        target_image_ref="local/n3w-homeassistant:2026.10.0-test",
+        target_archive_sha256="a" * 64,
+        target_archive_size=10_000,
+    ))
+    store = HaUsbStateStore(tmp_path / "state")
+    store.write(tx)
+
+    grant = {
+        "schema": startup.PREPARE_AUTHORITY_SCHEMA,
+        "transaction_id_sha256": tx["transaction_id_sha256"],
+        "usb_filesystem_uuid": uuid,
+        "target_source": str(tmp_path / "target.tar"),
+        "launch_sha256": "d" * 64,
+        "expires_at_unix": 0x7FFFFFFF,
+    }
+    binding = {
+        "launch_sha256": grant["launch_sha256"],
+        "images": {
+            "homeassistant": {
+                "reference": tx["current_image_ref"],
+                "runtime_id": "sha256:" + "e" * 64,
+            }
+        },
+    }
+
+    runtime = object.__new__(startup.LocalHaPredecessorRuntime)
+    monkeypatch.setattr(startup, "_read_prepare_authority", lambda *_args: dict(grant))
+    monkeypatch.setattr(runtime, "capture_start_binding", lambda _document: binding)
+    monkeypatch.setattr(runtime, "_original_mountpoint", lambda _uuid: tmp_path / "usb")
+
+    def fake_measure(_mount, _internal, _uuid, required: int) -> UsbCapacityReport:
+        available = 4096  # < target_archive_size (10_000), on a qualified 16GB+ USB
+        usable = USB_MEASURED_USABLE_CAPACITY_MIN_BYTES + 1024**3
+        enough = available >= required
+        return UsbCapacityReport(
+            measured_usable_bytes=usable,
+            required_bytes=required,
+            measured_floor_bytes=USB_MEASURED_USABLE_CAPACITY_MIN_BYTES,
+            measured_floor_pass=True,
+            transaction_formula_pass=enough,
+            capacity_pass=enough,
+        )
+
+    monkeypatch.setattr(startup, "measure_preparation_capacity", fake_measure)
+
+    def fake_prepare_archives(
+        _mount, _internal, _doc, *, capacity_admit, **_kwargs
+    ):
+        capacity_admit("target_archive", 16384, 4096, False)
+        raise UpdaterV2Error("ha_usb_target_space_insufficient")
+
+    monkeypatch.setattr(startup, "prepare_mounted_archives", fake_prepare_archives)
+
+    with pytest.raises(UpdaterV2Error, match="ha_usb_target_space_insufficient"):
+        runtime.prepare_requested(store)
+
+    persisted = store.read()
+    assert persisted is not None
+    assert persisted["status"] == "ACTIVE"
+    assert persisted["phase"] == "U3_TARGET_DOWNLOADING_VERIFYING"
+    assert persisted["failure_code"] == "ha_usb_target_space_insufficient"
+    assert persisted["usb_capacity_events"] == [{
+        "operation": "target_archive",
+        "required_bytes": 16384,
+        "available_bytes_before": 4096,
+        "capacity_pass": False,
+        "actual_written_bytes": None,
+        "available_bytes_after": None,
+    }]
+    assert replaceable_capacity_blocked_preparation(persisted) is True
+    assert startup._dispatch_pending_candidate(store, runtime) == "PREPARE_WAITING_FOR_USB_SPACE"
+
+
+def test_u1_prepare_with_sub_14gib_usb_still_fails_closed_at_u1_media_qualification(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Layer-1 14GiB floor must still reject under-sized USB media in U1 before binding."""
+    uuid = "12345678-1234-5678-1234-567812345678"
+    tx = request_prepare(new_transaction(
+        current_image_ref="local/n3w-homeassistant:2026.10.4-test",
+        current_image_identity={
+            "runtime_image_id": "sha256:" + "e" * 64,
+            "platform": "linux/arm64",
+        },
+        target_manifest_identity={"release_identity": "homeassistant-test"},
+        target_image_ref="local/n3w-homeassistant:2026.10.0-test",
+        target_archive_sha256="a" * 64,
+        target_archive_size=10_000,
+    ))
+    store = HaUsbStateStore(tmp_path / "state")
+    store.write(tx)
+
+    grant = {
+        "schema": startup.PREPARE_AUTHORITY_SCHEMA,
+        "transaction_id_sha256": tx["transaction_id_sha256"],
+        "usb_filesystem_uuid": uuid,
+        "target_source": str(tmp_path / "target.tar"),
+        "launch_sha256": "d" * 64,
+        "expires_at_unix": 0x7FFFFFFF,
+    }
+    binding = {
+        "launch_sha256": grant["launch_sha256"],
+        "images": {
+            "homeassistant": {
+                "reference": tx["current_image_ref"],
+                "runtime_id": "sha256:" + "e" * 64,
+            }
+        },
+    }
+
+    runtime = object.__new__(startup.LocalHaPredecessorRuntime)
+    monkeypatch.setattr(startup, "_read_prepare_authority", lambda *_args: dict(grant))
+    monkeypatch.setattr(runtime, "capture_start_binding", lambda _document: binding)
+    monkeypatch.setattr(runtime, "_original_mountpoint", lambda _uuid: tmp_path / "usb")
+    monkeypatch.setattr(
+        startup,
+        "measure_preparation_capacity",
+        lambda _m, _i, _u, required: UsbCapacityReport(
+            measured_usable_bytes=USB_MEASURED_USABLE_CAPACITY_MIN_BYTES - 4096,
+            required_bytes=required,
+            measured_floor_bytes=USB_MEASURED_USABLE_CAPACITY_MIN_BYTES,
+            measured_floor_pass=False,
+            transaction_formula_pass=True,
+            capacity_pass=False,
+        ),
+    )
+
+    with pytest.raises(UpdaterV2Error, match="ha_usb_capacity_not_verified"):
+        runtime.prepare_requested(store)
+
+    persisted = store.read()
+    assert persisted is not None
+    assert persisted["phase"] == "U1_PREPARE_REQUESTED"
+    assert persisted["usb_filesystem_uuid"] is None
+
+

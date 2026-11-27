@@ -412,7 +412,7 @@ class LocalHaPredecessorRuntime(LocalHost):
                 mountpoint = self._original_mountpoint(uuid)
                 if document["phase"] == U1:
                     measure_preparation_capacity(
-                        mountpoint, store.root, uuid, document["target_archive_size"],
+                        mountpoint, store.root, uuid, 0,
                     )
                 with self._open_target_source(Path(grant["target_source"]), document["target_archive_size"]) as archive:
                     if hashlib.file_digest(archive, "sha256").hexdigest() != document["target_archive_sha256"]:
@@ -462,7 +462,7 @@ class LocalHaPredecessorRuntime(LocalHost):
             mountpoint = self._original_mountpoint(uuid)
             if document["phase"] == U1:
                 capacity = measure_preparation_capacity(
-                    mountpoint, store.root, uuid, document["target_archive_size"],
+                    mountpoint, store.root, uuid, 0,
                 )
                 document = record_existing_media_bound(document, filesystem_uuid=uuid, capacity_report=capacity)
                 store.write(document)
