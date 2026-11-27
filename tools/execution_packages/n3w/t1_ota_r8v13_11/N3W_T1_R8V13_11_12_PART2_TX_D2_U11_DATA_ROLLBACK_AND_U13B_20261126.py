@@ -533,6 +533,11 @@ def _issue_install_authority(paths: RemotePaths, tx_id: str, label: str) -> str:
     return sha256_bytes(auth_id.encode("utf-8"))
 
 
+EXPECTED_EXISTING_TX_D2_ID = (
+    "ce8133db68c57058166e84983dca53b21cd7842f5b5f8fc380bacfd5349106e2"
+)
+
+
 def _trigger_product_retry_and_wait_tx(
     paths: RemotePaths,
     tx_id: str,
@@ -541,8 +546,8 @@ def _trigger_product_retry_and_wait_tx(
     timeout_seconds: int = 1800,
     poll_interval: float = 10.0,
 ) -> dict[str, Any]:
-    _wait_retry_service_idle(timeout_seconds=600)
-    run_cmd(("systemctl", "start", "--no-block", RETRY_SERVICE), timeout=60)
+    if _systemd_state(RETRY_SERVICE) in {"inactive", "failed"}:
+        run_cmd(("systemctl", "start", "--no-block", RETRY_SERVICE), timeout=60)
     deadline = time.monotonic() + timeout_seconds
     last_summary = ""
     while time.monotonic() < deadline:
@@ -571,25 +576,38 @@ def run_remote_part2_tx_d2(
     fingerprint = _verify_host_fingerprint(paths)
     if sha256_file(paths.live_pyz) != EXPECTED_LIVE_PYZ_SHA256:
         raise GateError("live_pyz_digest_drift")
-    if sha256_file(paths.tx_file) != EXPECTED_TX_D1_FILE_SHA256:
-        raise GateError("prior_tx_d1_file_sha256_drift")
     if _systemd_state(RETRY_TIMER) != "active" or _systemd_state(IPC_SOCKET_UNIT) != "active":
         raise GateError("updater_control_plane_not_active")
-    _wait_retry_service_idle(timeout_seconds=120)
 
     staged_manifest = paths.stage_dir / "approved-manifest.json"
     if not staged_manifest.is_file() or sha256_file(staged_manifest) != manifest_sha256:
         raise GateError("staged_manifest_drift")
 
     print("PHASE=PRECHECK_TX_D2", flush=True)
-    _, tx_d1 = _validate_tx_doc(paths)
-    if (
-        tx_d1.get("transaction_id_sha256") != EXPECTED_TX_D1_ID
-        or tx_d1.get("status") != "ROLLED_BACK"
-        or tx_d1.get("phase") != "U13B_ROLLED_BACK"
-        or tx_d1.get("recovery_required") is not False
-    ):
-        raise GateError("tx_d1_not_terminal_u13b")
+    cur_sha, cur_tx = _validate_tx_doc(paths)
+    resuming_d2 = (
+        cur_tx.get("transaction_id_sha256") == EXPECTED_EXISTING_TX_D2_ID
+        and cur_tx.get("status") == "ACTIVE"
+        and cur_tx.get("phase")
+        in {
+            "U1_PREPARE_REQUESTED",
+            "U2_MEDIA_BOUND",
+            "U3_TARGET_DOWNLOADING_VERIFYING",
+            "U4_READY_TO_INSTALL",
+        }
+        and cur_tx.get("recovery_required") is False
+        and cur_tx.get("authorization_claimed") is False
+    )
+    if not resuming_d2:
+        if (
+            cur_sha != EXPECTED_TX_D1_FILE_SHA256
+            or cur_tx.get("transaction_id_sha256") != EXPECTED_TX_D1_ID
+            or cur_tx.get("status") != "ROLLED_BACK"
+            or cur_tx.get("phase") != "U13B_ROLLED_BACK"
+            or cur_tx.get("recovery_required") is not False
+        ):
+            raise GateError("tx_d1_not_terminal_u13b")
+        _wait_retry_service_idle(timeout_seconds=120)
 
     probe = _probe_runtime(paths)
     usb_mount = Path(probe["usb_mount"])
@@ -613,40 +631,55 @@ def run_remote_part2_tx_d2(
     print(f"HOST_ED25519_FINGERPRINT={fingerprint}")
     print(f"LIVE_RECOVERY_PYZ_SHA256={EXPECTED_LIVE_PYZ_SHA256}")
     print(f"HA_DATA_ROOT={ha_data_root}")
+    print(f"RESUMING_EXISTING_TX_D2={str(resuming_d2).lower()}")
     print(f"PRECHECK_USB_AVAILABLE_BYTES={probe['usb_available_bytes']}")
     print(f"PRECHECK_ROOT_AVAILABLE_BYTES={probe['root_available_bytes']}", flush=True)
 
     ipc_stopped = False
     try:
-        # ---- Step 1: Prepare fresh Tx D2 to U4 ----
+        # ---- Step 1: Prepare or resume fresh Tx D2 to U4 ----
         print("PHASE=TX_D2_PREPARE_TO_U4", flush=True)
-        target_source = _materialize_candidate(paths, staged_manifest, manifest_sha256, source_tar)
-        run_cmd(
-            (
-                "/usr/bin/python3",
-                "-I",
-                str(paths.live_pyz),
-                "--maintenance-submit-approved-release",
-                "PREPARE",
-                "--release-identity",
-                RELEASE_IDENTITY,
-            ),
-            timeout=120,
-        )
-        tx_d2_id = _read_tx(paths)["transaction_id_sha256"]
-        if tx_d2_id in {EXPECTED_TX_B2_ID, EXPECTED_TX_D1_ID}:
-            raise GateError("tx_d2_reused_historical_id")
-        print(f"TX_D2_ID={tx_d2_id}", flush=True)
-        _issue_prepare_authority(paths, tx_d2_id, target_source, "tx-d2")
-        _trigger_product_retry_and_wait_tx(
-            paths,
-            tx_d2_id,
-            lambda d: d.get("status") == "ACTIVE"
-            and d.get("phase") == "U4_READY_TO_INSTALL"
-            and d.get("failure_code") is None,
-            timeout_seconds=1800,
-            poll_interval=10.0,
-        )
+        if resuming_d2:
+            tx_d2_id = EXPECTED_EXISTING_TX_D2_ID
+            print(f"TX_D2_ID={tx_d2_id}", flush=True)
+            if _read_tx(paths).get("phase") != "U4_READY_TO_INSTALL" or _systemd_state(RETRY_SERVICE) not in {"inactive", "failed"}:
+                _trigger_product_retry_and_wait_tx(
+                    paths,
+                    tx_d2_id,
+                    lambda d: d.get("status") == "ACTIVE"
+                    and d.get("phase") == "U4_READY_TO_INSTALL"
+                    and d.get("failure_code") is None,
+                    timeout_seconds=1800,
+                    poll_interval=10.0,
+                )
+        else:
+            target_source = _materialize_candidate(paths, staged_manifest, manifest_sha256, source_tar)
+            run_cmd(
+                (
+                    "/usr/bin/python3",
+                    "-I",
+                    str(paths.live_pyz),
+                    "--maintenance-submit-approved-release",
+                    "PREPARE",
+                    "--release-identity",
+                    RELEASE_IDENTITY,
+                ),
+                timeout=120,
+            )
+            tx_d2_id = _read_tx(paths)["transaction_id_sha256"]
+            if tx_d2_id in {EXPECTED_TX_B2_ID, EXPECTED_TX_D1_ID}:
+                raise GateError("tx_d2_reused_historical_id")
+            print(f"TX_D2_ID={tx_d2_id}", flush=True)
+            _issue_prepare_authority(paths, tx_d2_id, target_source, "tx-d2")
+            _trigger_product_retry_and_wait_tx(
+                paths,
+                tx_d2_id,
+                lambda d: d.get("status") == "ACTIVE"
+                and d.get("phase") == "U4_READY_TO_INSTALL"
+                and d.get("failure_code") is None,
+                timeout_seconds=1800,
+                poll_interval=10.0,
+            )
         print("TX_D2_U4_READY_PASS=true", flush=True)
 
         # ---- Step 2: Real cutover -> U11 fault + canary write + IPC outage isolation -> full U13B ----
