@@ -500,6 +500,11 @@ def _issue_prepare_authority(
     )
 
 
+def _build_install_authorization_id(label: str) -> str:
+    safe = "".join(ch if ch.isalnum() or ch in "_-" else "_" for ch in label.upper())
+    return f"N3W_T1_CORE_UPDATER_R8V13_10_{safe}_{secrets.token_hex(8)}"
+
+
 def _issue_install_authority(paths: RemotePaths, tx_id: str, label: str) -> str:
     binding_cmd = (
         "import json, sys; sys.path.insert(0, sys.argv[1]); "
@@ -511,7 +516,7 @@ def _issue_install_authority(paths: RemotePaths, tx_id: str, label: str) -> str:
         .stdout.decode("utf-8", "replace")
         .strip()
     )
-    auth_id = f"r8v13-10-{label}-{secrets.token_hex(16)}"
+    auth_id = _build_install_authorization_id(label)
     req_path = paths.stage_dir / f"install-authority-{label}.json"
     _write_private_json(
         req_path,
@@ -603,7 +608,10 @@ def run_remote_full(
             raise GateError(f"unexpected_active_tx:{tx_c1.get('transaction_id_sha256')}")
         if tx_c1.get("status") != "ACTIVE":
             raise GateError(f"tx_c1_not_active:{tx_c1.get('status')}:{tx_c1.get('phase')}")
-        if tx_c1.get("phase") != "U4_READY_TO_INSTALL":
+        if tx_c1.get("phase") not in {
+            "U4_READY_TO_INSTALL",
+            "U5_INSTALL_REQUESTED_REVALIDATING",
+        }:
             tx_c1 = _trigger_product_retry_and_wait_tx(
                 paths,
                 EXPECTED_TX_C1_ID,
@@ -613,6 +621,8 @@ def run_remote_full(
                 timeout_seconds=900,
                 poll_interval=5.0,
             )
+        if "predecessor_start" in tx_c1 or tx_c1.get("authorization_claimed") is not False:
+            raise GateError("tx_c1_already_past_u5_pre_stop_boundary")
         _wait_retry_service_idle(timeout_seconds=120)
         c1_events = tx_c1.get("usb_capacity_events") or []
         c1_ops = [(e["operation"], e["capacity_pass"], e["actual_written_bytes"] is not None) for e in c1_events]
@@ -623,9 +633,10 @@ def run_remote_full(
         ):
             raise GateError(f"tx_c1_u4_capacity_events_unexpected:{c1_ops}")
         print(f"TX_C1_ID={EXPECTED_TX_C1_ID}")
+        print(f"TX_C1_RESUMED_PHASE={tx_c1.get('phase')}")
         print("TX_C1_TARGET_BLOCK_AND_SAME_TX_CONTINUE_U4_PASS=true", flush=True)
 
-        # ---- Part B: Tx C1 non-blocked U4 reject replace + pre-stop '/' shortage ----
+        # ---- Part B: Tx C1 non-blocked U4/U5 reject replace + pre-stop '/' shortage ----
         print("PHASE=TX_C1_NON_REPLACEABLE_U4_AND_PRESTOP_ROOT_SHORTAGE", flush=True)
         replace_u4 = run_cmd(
             (
@@ -650,18 +661,19 @@ def run_remote_full(
         rb_pre = _set_root_balloon(paths.root_balloon, ROOT_BALLOON_ALLOC_BYTES)
         print(f"TX_C1_PRESTOP_ROOT_BALLOON={json.dumps(rb_pre, sort_keys=True)}", flush=True)
         try:
-            run_cmd(
-                (
-                    "/usr/bin/python3",
-                    "-I",
-                    str(paths.live_pyz),
-                    "--maintenance-submit-approved-release",
-                    "INSTALL",
-                    "--release-identity",
-                    RELEASE_IDENTITY,
-                ),
-                timeout=120,
-            )
+            if _read_tx(paths).get("phase") == "U4_READY_TO_INSTALL":
+                run_cmd(
+                    (
+                        "/usr/bin/python3",
+                        "-I",
+                        str(paths.live_pyz),
+                        "--maintenance-submit-approved-release",
+                        "INSTALL",
+                        "--release-identity",
+                        RELEASE_IDENTITY,
+                    ),
+                    timeout=120,
+                )
             _issue_install_authority(paths, EXPECTED_TX_C1_ID, "tx-c1-prestop")
             tx_c1_prestop = _trigger_product_retry_and_wait_tx(
                 paths,

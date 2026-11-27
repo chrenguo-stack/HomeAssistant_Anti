@@ -105,6 +105,13 @@ def test_full_closure_embedded_scripts_compile_and_ipc_status_executes_against_r
 
 def test_full_closure_manifest_and_approval_gate(monkeypatch) -> None:
     mod = _load_module()
+    sys.path.insert(0, str(REPO / "tools"))
+    from n3w_t1_core_updater_v2_common import AUTHORIZATION_ID
+
+    for label in ("tx-c1-prestop", "tx-c1-backup-short", "tx-c3-poststop-root"):
+        auth_id = mod._build_install_authorization_id(label)
+        assert AUTHORIZATION_ID.fullmatch(auth_id) is not None
+
     raw, digest = mod.build_approved_manifest_bytes(REPO)
     assert len(digest) == 64
     assert b'"target_archive_size_bytes":2448553472' in raw
