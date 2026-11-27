@@ -178,8 +178,8 @@ R8V13-01 V1.3 exact CI/package closure
 → R8V13-14 R8 V1.3 最终验收结论
 
 INITIAL_TASK=R8V13-01
-CURRENT_TASK=R8V13-10
-NEXT_TASK=R8V13-11
+CURRENT_TASK=R8V13-11
+NEXT_TASK=R8V13-12
 ```
 
 > 事务 A 和事务 B 是两个独立、fresh 的产品事务。任何 terminal transaction 都不得被复活以替代后续 fresh transaction。
@@ -390,10 +390,35 @@ GOAL=证明 V1.3 不依赖固定 reserve，并在每个大文件动作前按真�
 PRECONDITIONS=R8V13-09 正常成功路径已建立基线；fault injection 方案和授权明确
 ACTIONS=分别覆盖 target、predecessor export、protected-data backup；覆盖停服后内部空间不足；验证允许的同事务继续/必须 fresh PREPARE 的边界
 EXIT_CRITERIA=不足空间不会越过对应写入/加载边界；已停服务自动恢复健康前代；无伪成功
-EVIDENCE=capacity measurement records；transaction / runtime / USB evidence
+EVIDENCE=docs/development/N3W_T1_OTA_V1_3_R8V13_10_DYNAMIC_CAPACITY_FAULT_INJECTION_CLOSURE_20261126.md
 NEXT_TASK=R8V13-11
 STOP_BOUNDARY=不得通过删除用户 USB 历史数据或复活 terminal transaction 制造空间
-STATUS=NOT_STARTED
+STATUS=PASS
+CURRENT_SUBSTATE=CLOSED_PASS
+KF_158_SOURCE_REPAIR_HEAD=ac2b183bc7fea636e5f65a2cd53d6d5971805e43
+LIVE_RECOVERY_PYZ_SHA256=26afb32ebc02d929818f2263d7b624f294c892692913f2de8cf732980911d3dd
+TX_C1_ID=454288a11c9c86a0db0528435d6f42343d25e3db0ae996b814c3f6eee0d18065
+TX_C1_TERMINAL_FILE_SHA256=bc72906bfed83e808b78c2e1f5a83a522435ca3981f0b34b97e52f37d1b6ceba
+TX_C2_ID=639141c68ae19180352ab26d7c9bb27d3a544ba264b9e19e5e16d5dd253b458e
+TX_C3_ID=70f017c9f0a1ed4a3ae159f719660be7d76251dc2a0238dc32ee35b7de13b2c5
+TX_C3_TERMINAL_FILE_SHA256=97d484b88d5c5c44f10b6f0e894daf444aef1d5b148d12bbcffc39342305ab45
+TX_C4_ID=e32c73efe2d8cba2f4339b552eedbfa1a3d0592a0eb21a8e1a4565b139598a86
+TX_C4_TERMINAL_FILE_SHA256=49bad2b25fea9368feb47ced862156916adb326d401de37ddbe5cc644f4c855d
+TX_C4_FAILURE_CODE=ha_usb_install_materials_unavailable
+TX_C4_PRE_CUTOVER_RESTORED=true
+HA_RUNNING_REF=local/n3w-homeassistant:2026.10.0-0c73235a
+HA_RUNNING_ID=sha256:c261fa53f30508951833492ba2a19af6cfbb6aa8f2806b531d8f5c6599265306
+FINAL_LAUNCH_SHA256=6df314ff886a9960c1ee9c52928391d4d36cc288242425bccb16ad1c00c8209d
+FINAL_SELF_TEST_SHA256=a33018658ec00b45b22beb93a802acad1d70f21700ba7552c150548cc440343d
+BOOT_GUARD_CHECK=PASS
+BALLOONS_ABSENT=true
+HISTORICAL_USB_DIRS_COUNT=8
+HISTORICAL_USB_DELETED=false
+USB_AVAILABLE_BYTES_AFTER=297136128
+ROOT_AVAILABLE_BYTES_AFTER=4681990144
+KF_158_STATUS=GUARDED
+R8V13_11_BLOCKED=false
+R8V13_11_AUTO_ADVANCE=false
 ```
 
 ### R8V13-11 — 恢复 / 真实故障 fault injection
@@ -481,11 +506,11 @@ STAGE_EXIT_CRITERIA=
 ```text
 MASTER_TASK_DOCUMENT=docs/development/templates/STAGE_EXECUTION_PLAN_TEMPLATE.md
 ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_3_R8_PHYSICAL_ACCEPTANCE
-CURRENT_TASK_ID=R8V13-10
-NEXT_TASK_ID=R8V13-11
+CURRENT_TASK_ID=R8V13-11
+NEXT_TASK_ID=R8V13-12
 TASK_CHAIN_STATUS=ALIGNED
 TASK_CHAIN_MUTATION_ALLOWED=false
 ```
 
-`R8V13-09`（事务 B fresh R8：`2026.10.0 → 2026.10.4` 正常成功路径）已正式 **CLOSED_PASS**：全新事务 B Attempt 02（`f16cc8ee...`，终态 `TX_FILE_SHA256=24008b66...`）在部署 `KF-156 / KF-157` 修复版 `ha-recovery.pyz`（`0357cdd2...`）后，PREPARE 用时 `1061s`、产品 `n3w-t1-ha-recovery-retry.service` 托管 INSTALL/cutover/U11 自然 3 次 timer 重入验收全程仅用时 `1470s` 即稳定收口至 `COMMITTED / U13A_COMMITTED`（`KF-156=GUARDED`、`KF-157=GUARDED`，三条 V1.3 `usb_capacity_events` 完整留存，HA 现健康运行 exact `2026.10.4-5881590f`，旧 `2026.10.0` 镜像已清理，受保护数据/自检/监听/boot guard 全部 PASS，历史 U 盘目录完整保留，U 盘剩余 `10.96 GiB`，`/` 剩余 `4.36 GiB`）。当前停在 `R8V13-10`（动态容量不足 fault injection）之前，进入 `R8V13-10` 需经单独设计与显式授权。
+`R8V13-10`（动态容量不足 fault injection）已正式 **CLOSED_PASS**：修复并部署 `KF-158`（`ha-recovery.pyz=26afb32e...`）后，在不删除任何历史 U 盘目录、不复活终态事务的前提下，通过可逆 `fallocate` 占位完整通过全部 6 项动态容量不足验收（`target_archive` 不足 + IPC + `PREPARE_WAITING_FOR_USB_SPACE` + 换盘 fresh PREPARE 替换；非阻塞 `U4` 拒替换；`predecessor_archive` 不足 + 同事务复用 `target.tar` 续办；停服后 `protected_data_backup` USB 不足自动恢复；停服前与停服后 `U7` 内部 `/` 不足 fail-closed 并自动恢复健康 `2026.10.0`），`KF-158=GUARDED`，临时占位全部清零，备用 T1 健康运行 exact `2026.10.0-0c73235a`（`/` 剩余 `4.36 GiB`；因未删历史目录，当前绑定 U 盘共留存 8 个目录，剩余 `283 MiB`）。当前停在 `R8V13-11`（恢复 / 真实故障 fault injection）之前，进入前需明确 USB 空间处理方式（换更大 U 盘或授权清理已归档非用户测试目录）及 `R8V13-11` 方案授权。
 

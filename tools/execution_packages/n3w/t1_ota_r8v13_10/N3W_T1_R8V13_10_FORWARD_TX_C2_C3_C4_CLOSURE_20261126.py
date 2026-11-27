@@ -950,7 +950,7 @@ def run_remote_forward_closure(
         if (
             c4_term.get("status") != "ROLLED_BACK"
             or c4_term.get("phase") != "U7_HA_QUIESCED_DATA_BACKUP_PREPARING"
-            or c4_term.get("failure_code") != "ha_usb_capacity_not_verified"
+            or c4_term.get("failure_code") != "ha_usb_install_materials_unavailable"
             or c4_term.get("pre_cutover_predecessor_restored") is not True
             or c4_term.get("recovery_required") is not False
             or c4_term.get("authorization_claimed") is not False
