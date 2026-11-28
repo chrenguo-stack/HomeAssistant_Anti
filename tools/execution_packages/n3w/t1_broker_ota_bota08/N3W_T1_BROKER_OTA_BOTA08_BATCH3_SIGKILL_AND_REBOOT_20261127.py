@@ -82,6 +82,13 @@ COMPAT_REVIEW_SHA256 = (
 BROKER_214_REF = "local/n3w-mosquitto:2.1.4-5d96ab48"
 BROKER_212_REF = "local/n3w-mosquitto:2.1.2-3184566d"
 
+PHASE_B3 = "B3_READY_TO_INSTALL"
+PHASE_B5 = "B5_BROKER_QUIESCED_DATA_BACKUP"
+PHASE_B7 = "B7_TARGET_STARTED"
+PHASE_B9 = "B9_ROLLING_BACK"
+PHASE_B10A = "B10A_COMMITTED"
+PHASE_B10B = "B10B_ROLLED_BACK"
+
 CANARY_B9_FILE = ".bota08_batch3_b9_canary"
 CANARY_B9_ROLE = "bota08-batch3-b9-canary-role"
 CANARY_B7_FILE = ".bota08_batch3_b7_reboot_canary"
@@ -460,12 +467,18 @@ def run_remote_phase_a(
     broker_tx_path = paths.state_root / "broker-upgrade.json"
     if not broker_tx_path.is_file():
         raise GateError("broker_tx_missing")
-    pre_tx = json.loads(broker_tx_path.read_text(encoding="utf-8"))
-    if (
-        pre_tx.get("status") not in {"COMMITTED", "ROLLED_BACK"}
-        or pre_tx.get("recovery_required") is not False
-    ):
-        raise GateError(f"pre_batch3_tx_non_terminal:{pre_tx.get('phase')}")
+    t_pre = time.monotonic()
+    while True:
+        pre_tx = json.loads(broker_tx_path.read_text(encoding="utf-8"))
+        if (
+            pre_tx.get("status") in {"COMMITTED", "ROLLED_BACK"}
+            and pre_tx.get("recovery_required") is False
+        ):
+            break
+        if time.monotonic() - t_pre > 180:
+            raise GateError(f"pre_batch3_tx_non_terminal:{pre_tx.get('phase')}")
+        _log(f"Phase A preflight: waiting for prior recovery ({pre_tx.get('phase')}) to converge...")
+        time.sleep(3)
 
     dynsec_path = paths.broker_data_dir / "dynamic-security.json"
     if sha256_file(dynsec_path) != EXPECTED_DYNSEC_FILE_SHA256:
@@ -486,6 +499,7 @@ def run_remote_phase_a(
     real_host = mod["LocalHost"]()
     parse_dynsec_summary = mod["parse_dynsec_summary"]
 
+    real_host.wait_services(timeout=180)
     pre_snap = real_host.inspect_v2()
     if pre_snap["image_bindings"]["broker"] != BROKER_214_REF:
         raise GateError(f"pre_batch3_broker_drift:{pre_snap['image_bindings']['broker']}")
@@ -528,7 +542,7 @@ def run_remote_phase_a(
         tx1_mid = json.loads(broker_tx_path.read_text(encoding="utf-8"))
         guards1_mid = _check_guards(paths.live_pyz)
         if (
-            tx1_mid.get("phase") != "B5_BACKUP_BROKER_DATA"
+            tx1_mid.get("phase") != PHASE_B5
             or tx1_mid.get("recovery_required") is not True
             or tx1_mid.get("target_writes_possible") is not False
             or any(code == 0 for code in guards1_mid.values())
@@ -673,9 +687,9 @@ def run_remote_phase_a(
         _log(f"Phase A / Test 2 PASS (tx={test2_evidence['tx_id'][:12]}..., duplicate_overwrite_skipped=True)")
 
         # ------------------------------------------------------------------
-        # TEST 3 SETUP: B7_STARTING_TARGET SIGKILL + canary -> real reboot #1
+        # TEST 3 SETUP: B7_TARGET_STARTED SIGKILL + canary -> real reboot #1
         # ------------------------------------------------------------------
-        _log("Phase A / Test 3 setup: triggering B7_STARTING_TARGET SIGKILL before real reboot #1...")
+        _log("Phase A / Test 3 setup: triggering B7_TARGET_STARTED SIGKILL before real reboot #1...")
         pre_b7_inode = paths.broker_data_dir.stat().st_ino
         child3 = run_cmd(
             (
@@ -703,7 +717,7 @@ def run_remote_phase_a(
             timeout=30,
         ).returncode
         if (
-            tx3_mid.get("phase") != "B7_STARTING_TARGET"
+            tx3_mid.get("phase") != PHASE_B7
             or tx3_mid.get("recovery_required") is not True
             or tx3_mid.get("target_writes_possible") is not True
             or real_host.component_binding_v2("broker") != BROKER_212_REF

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from n3w_t1_core_updater_broker_state import B3, B5, B7, B9, B10A, B10B
 from n3w_t1_core_updater_v2_common import A1_CLASSIFICATION_SHA256, ComponentTarget
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +31,13 @@ def _load_module():
 
 def test_build_212_target_and_ssh_host_extraction() -> None:
     mod = _load_module()
+    assert mod.PHASE_B3 == B3
+    assert mod.PHASE_B5 == B5
+    assert mod.PHASE_B7 == B7
+    assert mod.PHASE_B9 == B9
+    assert mod.PHASE_B10A == B10A
+    assert mod.PHASE_B10B == B10B
+
     target = mod._build_212_target(
         tar_sha256="b" * 64,
         target_cls=ComponentTarget,
