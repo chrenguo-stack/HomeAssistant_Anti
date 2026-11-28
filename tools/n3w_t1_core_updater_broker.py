@@ -418,8 +418,9 @@ class BrokerOtaEngine:
             tx = self.store.write(tx)
             return self._run_acceptance_or_rollback(tx, operation="install")
         except Exception as error:
+            clean_tx = self.store.read() or tx
             return self._execute_rollback(
-                tx,
+                clean_tx,
                 failure_code=f"broker_install_error:{safe_error_code(error)}",
             )
 

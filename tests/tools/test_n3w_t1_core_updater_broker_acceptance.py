@@ -264,6 +264,10 @@ def test_broker_acceptance_passes_all_8_core_gates_and_leaks_zero_secrets(tmp_pa
         serialized = json.dumps(report)
         assert ha_secret not in serialized
         assert mgr_secret not in serialized
+        # KF-160 guard: real acceptance report keys must pass BrokerStateStore secret-key check
+        from n3w_t1_core_updater_broker_state import _check_no_secrets
+        _check_no_secrets({"last_acceptance_report": report})
+        assert "invalid_auth_1883" in report["checks"]["negative_anonymous_and_bad_auth"]
     finally:
         plain_broker.stop()
         tls_broker.stop()

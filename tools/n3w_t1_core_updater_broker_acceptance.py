@@ -457,7 +457,7 @@ def evaluate_broker_acceptance(
         "pass": neg_ok,
         "anonymous_1883": anon_1883.public(),
         "anonymous_8883": anon_8883.public(),
-        "bad_password_1883": bad_pw_1883.public(),
+        "invalid_auth_1883": bad_pw_1883.public(),
     }
 
     # 7. Dynamic Security semantic continuity
