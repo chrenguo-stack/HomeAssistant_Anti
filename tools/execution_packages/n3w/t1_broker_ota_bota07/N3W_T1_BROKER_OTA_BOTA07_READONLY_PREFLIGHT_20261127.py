@@ -91,7 +91,7 @@ SYSTEMD_UNITS = (
     "n3wfc4-broker-certificate-lifecycle.service",
     "n3wfc4-broker-certificate-lifecycle.timer",
     "n3wfc4-provision-resume.service",
-    "n3wfc4-registration-guard.service",
+    "n3wfc4-registration-ingress-guard.service",
     "n3w-t1-ha-recovery-startup.service",
     "n3w-t1-ha-recovery-retry.timer",
     "n3w-t1-ha-ota-ipc.socket",
@@ -116,9 +116,7 @@ class GateError(RuntimeError):
 class RemotePaths:
     host_ed25519_pub: Path = Path("/etc/ssh/ssh_host_ed25519_key.pub")
     compose_env: Path = Path("/etc/n3wfc4/docker-compose.env")
-    compose_file: Path = Path(
-        "/opt/HomeAssistant/infra/n3w-t1/production/docker-compose.fresh.yml"
-    )
+    compose_file: Path = Path("/etc/n3wfc4/docker-compose.yml")
     candidate_compose: Path = Path(
         "/opt/n3w-t1-core-updater/ha-ota-candidate.compose.yml"
     )
