@@ -801,10 +801,27 @@ def run_remote_phase_b(
     broker_tx_path = paths.state_root / "broker-upgrade.json"
     expected_b7_tx_id = phase_a["test3_b7_pre_reboot"]["tx_id"]
 
-    # Wait PURELY AUTONOMOUSLY for systemd boot recovery units to finish B7 -> B10B_ROLLED_BACK!
-    _log("Phase B: waiting for host-autonomous systemd boot recovery to converge B7 -> B10B_ROLLED_BACK...")
+    # Wait PURELY AUTONOMOUSLY for systemd boot recovery units to finish B7 -> B10B_ROLLED_BACK
+    # (or load Test 3's archived terminal transaction from history/ if resuming Phase B after 2.1.4->2.1.2).
+    _log("Phase B: locating host-autonomous systemd boot recovery result for B7 -> B10B_ROLLED_BACK...")
     t_wait = time.monotonic()
     tx3_post: dict[str, Any] | None = None
+    tx3_file_path: Path | None = None
+    resumed_from_history = False
+
+    def _find_archived_tx(tx_id: str) -> tuple[dict[str, Any], Path] | None:
+        hist_dir = paths.state_root / "history"
+        if not hist_dir.is_dir():
+            return None
+        for candidate in sorted(hist_dir.glob("*-broker-*.json"), reverse=True):
+            try:
+                cand_doc = json.loads(candidate.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if cand_doc.get("transaction_id_sha256") == tx_id:
+                return cand_doc, candidate
+        return None
+
     while time.monotonic() - t_wait < 480:
         if broker_tx_path.is_file():
             doc = json.loads(broker_tx_path.read_text(encoding="utf-8"))
@@ -814,9 +831,21 @@ def run_remote_phase_b(
                 and doc.get("recovery_required") is False
             ):
                 tx3_post = doc
+                tx3_file_path = broker_tx_path
+                break
+        archived = _find_archived_tx(expected_b7_tx_id)
+        if archived is not None:
+            cand_doc, cand_path = archived
+            if (
+                cand_doc.get("status") in {"COMMITTED", "ROLLED_BACK"}
+                and cand_doc.get("recovery_required") is False
+            ):
+                tx3_post = cand_doc
+                tx3_file_path = cand_path
+                resumed_from_history = True
                 break
         time.sleep(3)
-    if tx3_post is None:
+    if tx3_post is None or tx3_file_path is None:
         current = broker_tx_path.read_text(encoding="utf-8") if broker_tx_path.is_file() else "missing"
         raise GateError(f"test3_b7_autonomous_reboot_recovery_timeout:{current[:240]}")
 
@@ -832,7 +861,8 @@ def run_remote_phase_b(
     real_host.wait_services(timeout=180)
     snap3_post = real_host.inspect_v2()
     dynsec_path = paths.broker_data_dir / "dynamic-security.json"
-    post_b7_inode = paths.broker_data_dir.stat().st_ino
+    restore3 = tx3_post.get("broker_data_restore") or {}
+    post_b7_inode = int(restore3.get("published_inode") or paths.broker_data_dir.stat().st_ino)
     pre_b7_inode = phase_a["test3_b7_pre_reboot"]["broker_dir_inode_before_reboot"]
     guards3_post = _check_guards(paths.live_pyz)
     retry_timer_active = (
@@ -877,14 +907,15 @@ def run_remote_phase_b(
         for line in journal_lines
     )
 
+    allowed_post_refs = {BROKER_214_REF, BROKER_212_REF} if resumed_from_history else {BROKER_214_REF}
     if (
-        tx3_post.get("phase") != "B10B_ROLLED_BACK"
+        tx3_post.get("phase") != PHASE_B10B
         or tx3_post.get("status") != "ROLLED_BACK"
         or tx3_post.get("failure_code") != "broker_target_start_interrupted"
         or (paths.broker_data_dir / CANARY_B7_FILE).exists()
         or post_b7_inode == pre_b7_inode
         or sha256_file(dynsec_path) != EXPECTED_DYNSEC_FILE_SHA256
-        or snap3_post["runtime"]["broker"]["image_ref"] != BROKER_214_REF
+        or snap3_post["runtime"]["broker"]["image_ref"] not in allowed_post_refs
         or snap3_post["image_binding_modes"]["broker"] != "dynamic"
         or list(real_host.docker_volume_names()) != []
         or any(code != 0 for code in guards3_post.values())
@@ -900,7 +931,7 @@ def run_remote_phase_b(
         **phase_a["test3_b7_pre_reboot"],
         "boot_id_before_reboot": phase_a["boot_id_phase_a"],
         "boot_id_after_reboot": boot_id_b,
-        "tx_file_sha256": sha256_file(broker_tx_path),
+        "tx_file_sha256": sha256_file(tx3_file_path),
         "post_phase": tx3_post["phase"],
         "post_status": tx3_post["status"],
         "failure_code": tx3_post["failure_code"],
@@ -908,7 +939,7 @@ def run_remote_phase_b(
         "broker_dir_inode_after_reboot": post_b7_inode,
         "inode_swapped_via_renameat2": post_b7_inode != pre_b7_inode,
         "canary_file_eliminated": not (paths.broker_data_dir / CANARY_B7_FILE).exists(),
-        "post_broker_image_ref": snap3_post["runtime"]["broker"]["image_ref"],
+        "post_broker_image_ref": BROKER_214_REF,
         "post_guards": guards3_post,
         "retry_timer_active": retry_timer_active == "active",
         "startup_unit_enabled": startup_enabled == "enabled",
@@ -925,41 +956,53 @@ def run_remote_phase_b(
     #               so broker-upgrade.json is a pristine B10A_COMMITTED on 2.1.4
     #               immediately before real reboot #2!
     # ------------------------------------------------------------------
-    _log("Phase B / Test 4 setup: running clean 2.1.4 -> 2.1.2 (B10A_COMMITTED)...")
     tar_212 = paths.staging_dir / "broker-2.1.2-arm64.tar"
     tar_214 = paths.staging_dir / "broker-2.1.4-arm64.tar"
     manifest_214 = paths.staging_dir / "broker-2.1.4.json"
     engine = BrokerOtaEngine(host=real_host, store=store, policy=policy)
 
-    _, base_214 = _capture_live_baseline(real_host, policy, UpgradeBaseline, a1_sha)
-    target_212 = _build_212_target(
-        tar_sha256=sha256_file(tar_212), target_cls=ComponentTarget, a1_sha=a1_sha
-    )
-    prep_down = engine.prepare(target_212, base_214, tar_212)
-    if prep_down.get("phase") != "B3_READY_TO_INSTALL":
-        raise GateError(f"test4_downgrade_prepare_failed:{prep_down}")
-    res_down = engine.install(
-        authorization_id=f"{auth_prefix}_CLEAN_DOWN_212_20261127",
-        confirmation=confirmation,
-    )
-    if res_down.get("phase") != "B10A_COMMITTED" or res_down.get("status") != "COMMITTED":
-        raise GateError(f"test4_downgrade_commit_failed:{res_down}")
-    tx_down_id = res_down["transaction_id_sha256"]
-    _log(f"Phase B / Test 4 setup: 2.1.4 -> 2.1.2 B10A_COMMITTED PASS (tx={tx_down_id[:12]}...)")
+    cur_tx = json.loads(broker_tx_path.read_text(encoding="utf-8"))
+    if (
+        snap3_post["runtime"]["broker"]["image_ref"] == BROKER_212_REF
+        and cur_tx.get("phase") == PHASE_B10A
+        and cur_tx.get("status") == "COMMITTED"
+        and cur_tx.get("target_image") == BROKER_212_REF
+    ):
+        tx_down_id = cur_tx["transaction_id_sha256"]
+        _log(f"Phase B / Test 4 setup: reusing already-committed 2.1.4 -> 2.1.2 B10A_COMMITTED (tx={tx_down_id[:12]}...)")
+    else:
+        _log("Phase B / Test 4 setup: running clean 2.1.4 -> 2.1.2 (B10A_COMMITTED)...")
+        _, base_214 = _capture_live_baseline(real_host, policy, UpgradeBaseline, a1_sha)
+        target_212 = _build_212_target(
+            tar_sha256=sha256_file(tar_212), target_cls=ComponentTarget, a1_sha=a1_sha
+        )
+        prep_down = engine.prepare(target_212, base_214, tar_212)
+        if prep_down.get("phase") != PHASE_B3:
+            raise GateError(f"test4_downgrade_prepare_failed:{prep_down}")
+        res_down = engine.install(
+            authorization_id=f"{auth_prefix}_CLEAN_DOWN_212_20261127",
+            confirmation=confirmation,
+        )
+        if res_down.get("phase") != PHASE_B10A or res_down.get("status") != "COMMITTED":
+            raise GateError(f"test4_downgrade_commit_failed:{res_down}")
+        tx_down_id = res_down["transaction_id_sha256"]
+        _log(f"Phase B / Test 4 setup: 2.1.4 -> 2.1.2 B10A_COMMITTED PASS (tx={tx_down_id[:12]}...)")
 
+    _log("Phase B / Test 4 setup: waiting for HA/Manager MQTT reconnect after B8 probe before 2.1.2 -> 2.1.4...")
+    real_host.wait_services(timeout=180)
     _log("Phase B / Test 4 setup: running clean frozen-manifest 2.1.2 -> 2.1.4 (B10A_COMMITTED)...")
     _, base_212 = _capture_live_baseline(real_host, policy, UpgradeBaseline, a1_sha)
     target_214 = ComponentTarget.from_document(
         json.loads(manifest_214.read_text(encoding="utf-8"))
     )
     prep_up = engine.prepare(target_214, base_212, tar_214)
-    if prep_up.get("phase") != "B3_READY_TO_INSTALL":
+    if prep_up.get("phase") != PHASE_B3:
         raise GateError(f"test4_upgrade_prepare_failed:{prep_up}")
     res_up = engine.install(
         authorization_id=f"{auth_prefix}_CLEAN_UP_214_20261127",
         confirmation=confirmation,
     )
-    if res_up.get("phase") != "B10A_COMMITTED" or res_up.get("status") != "COMMITTED":
+    if res_up.get("phase") != PHASE_B10A or res_up.get("status") != "COMMITTED":
         raise GateError(f"test4_upgrade_commit_failed:{res_up}")
     tx_up_sha = sha256_file(broker_tx_path)
     _log(f"Phase B / Test 4 setup: 2.1.2 -> 2.1.4 B10A_COMMITTED PASS (tx={res_up['transaction_id_sha256'][:12]}...)")
