@@ -1,0 +1,707 @@
+from __future__ import annotations
+
+import copy
+import os
+import time
+from collections.abc import Callable
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+from n3w_t1_core_updater_a1_policy import A1Policy, LocalA1Policy
+from n3w_t1_core_updater_broker_acceptance import (
+    DEFAULT_BROKER_CA_FILE,
+    DEFAULT_BROKER_TLS_SERVER_NAME,
+    MqttCredentials,
+    evaluate_broker_acceptance,
+    load_ha_mqtt_credentials,
+    load_manager_mqtt_credentials,
+)
+from n3w_t1_core_updater_broker_backup import (
+    DEFAULT_BROKER_DATA_DIR,
+    DEFAULT_BROKER_OWNER,
+    create_broker_backup,
+    measure_broker_data,
+    required_bytes_for_backup,
+    required_bytes_for_target_load,
+    restore_broker_backup,
+    verify_broker_backup,
+)
+from n3w_t1_core_updater_broker_state import (
+    B1,
+    B2,
+    B3,
+    B4,
+    B5,
+    B6,
+    B7,
+    B8,
+    B9,
+    B10A,
+    B10B,
+    BOOT_GUARD_PHASES,
+    BROKER_TERMINAL_STATUSES,
+    CERT_LIFECYCLE_BLOCK_PHASES,
+    PRE_TARGET_WRITE_STOPPED_PHASES,
+    BrokerStateStore,
+    new_broker_transaction,
+    record_capacity_event,
+)
+from n3w_t1_core_updater_components import adapter_for
+from n3w_t1_core_updater_host import LocalHost
+from n3w_t1_core_updater_v2_common import (
+    APPLY_CONFIRMATION_V2,
+    AUTHORIZATION_ID,
+    STATUS_SCHEMA_V2,
+    ComponentTarget,
+    UpgradeBaseline,
+    UpdaterV2Error,
+    canonical,
+    safe_error_code,
+    sha256_bytes,
+    sha256_file,
+    validate_component_candidate,
+)
+
+
+DEFAULT_VOLATILE_RUN_DIR = Path("/run/n3w-t1-core-updater")
+START_TOKEN_FILENAME = "allow-broker-start.token"
+BROKER_STATUS_SCHEMA = "gh.n3w-t1-core-updater-broker-status/1"
+
+AcceptanceFn = Callable[..., dict[str, Any]]
+CredentialsFn = Callable[[], tuple[MqttCredentials, MqttCredentials]]
+
+
+def _default_credentials_loader() -> tuple[MqttCredentials, MqttCredentials]:
+    return (load_ha_mqtt_credentials(), load_manager_mqtt_credentials())
+
+
+class BrokerOtaEngine:
+    """V1.3 host-autonomous Broker (Mosquitto) single-component OTA engine."""
+
+    def __init__(
+        self,
+        host: Any | None = None,
+        store: BrokerStateStore | None = None,
+        policy: A1Policy | None = None,
+        *,
+        broker_data_dir: Path = DEFAULT_BROKER_DATA_DIR,
+        expected_broker_owner: tuple[int, int] | None = DEFAULT_BROKER_OWNER,
+        volatile_run_dir: Path = DEFAULT_VOLATILE_RUN_DIR,
+        acceptance_fn: AcceptanceFn = evaluate_broker_acceptance,
+        credentials_loader: CredentialsFn = _default_credentials_loader,
+        ca_file: Path = DEFAULT_BROKER_CA_FILE,
+        tls_server_name: str = DEFAULT_BROKER_TLS_SERVER_NAME,
+        require_root: bool = True,
+    ) -> None:
+        self.host = host if host is not None else LocalHost()
+        self.store = store if store is not None else BrokerStateStore()
+        self.policy = policy if policy is not None else LocalA1Policy()
+        self.broker_data_dir = broker_data_dir
+        self.expected_broker_owner = expected_broker_owner
+        self.volatile_run_dir = volatile_run_dir
+        self.acceptance_fn = acceptance_fn
+        self.credentials_loader = credentials_loader
+        self.ca_file = ca_file
+        self.tls_server_name = tls_server_name
+        self.require_root = require_root
+
+    def _require_root_if_enforced(self) -> None:
+        if self.require_root and os.geteuid() != 0:
+            raise UpdaterV2Error("root_required")
+
+    @property
+    def _start_token_path(self) -> Path:
+        return self.volatile_run_dir / START_TOKEN_FILENAME
+
+    @contextmanager
+    def _controlled_broker_start_window(self, tx_id: str) -> Iterator[None]:
+        """Write a volatile /run token that automatically disappears across real reboot."""
+        self.volatile_run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        token_path = self._start_token_path
+        token_path.write_text(tx_id + "\n", encoding="utf-8")
+        os.chmod(token_path, 0o600)
+        try:
+            yield
+        finally:
+            token_path.unlink(missing_ok=True)
+
+    def _has_valid_start_token(self, tx_id: str) -> bool:
+        path = self._start_token_path
+        if path.is_symlink() or not path.is_file():
+            return False
+        try:
+            return path.read_text(encoding="utf-8").strip() == tx_id
+        except OSError:
+            return False
+
+    def check_broker_start(self) -> bool:
+        """Systemd ExecCondition boot-guard for n3wfc4-broker-activation.service."""
+        tx = self.store.read()
+        if tx is None:
+            return True
+        if tx["status"] in BROKER_TERMINAL_STATUSES:
+            return True
+        if tx["phase"] not in BOOT_GUARD_PHASES:
+            return True
+        return self._has_valid_start_token(tx["transaction_id_sha256"])
+
+    def check_cert_lifecycle_allowed(self) -> bool:
+        """Systemd ExecCondition mutual-exclusion guard for broker-certificate-lifecycle."""
+        tx = self.store.read()
+        if tx is None or tx["status"] in BROKER_TERMINAL_STATUSES:
+            return True
+        return tx["phase"] not in CERT_LIFECYCLE_BLOCK_PHASES
+
+    def _validate_baseline(
+        self,
+        baseline: UpgradeBaseline,
+        snapshot: dict[str, Any],
+        policy_doc: dict[str, Any],
+    ) -> None:
+        if baseline.stack_images != snapshot["image_bindings"]:
+            raise UpdaterV2Error("baseline_stack_image_drift")
+        if baseline.image_binding_modes != snapshot["image_binding_modes"]:
+            raise UpdaterV2Error("baseline_image_binding_mode_drift")
+        current_platforms = {
+            name: snapshot["runtime"][name].get("platform")
+            for name in ("manager", "homeassistant", "broker")
+        }
+        if baseline.platforms != current_platforms:
+            raise UpdaterV2Error("baseline_platform_drift")
+        for name, expected in baseline.runtime_contract_sha256.items():
+            if snapshot["runtime"][name].get("runtime_contract_sha256") != expected:
+                raise UpdaterV2Error(f"baseline_runtime_contract_drift:{name}")
+        self.policy.validate_baseline("broker", policy_doc, baseline.a1_hard_authority)
+
+    def prepare(
+        self,
+        target: ComponentTarget,
+        baseline: UpgradeBaseline,
+        tar_path: Path,
+        *,
+        max_acceptance_attempts: int = 3,
+    ) -> dict[str, Any]:
+        """Online preparation (B1 -> B2 -> B3): zero service stop, dynamic / capacity check."""
+        self._require_root_if_enforced()
+        if target.component != "broker":
+            raise UpdaterV2Error("broker_component_required")
+        if tar_path.is_symlink() or not tar_path.is_file():
+            raise UpdaterV2Error("broker_target_tar_invalid")
+
+        with self.store.lock():
+            self.store.prepare_new()
+            adapter = adapter_for("broker")
+            pre = self.host.inspect_v2()
+            self.host.assert_mutation_safe("broker")
+            self.host.assert_component_upgradeable("broker")
+            pre_policy = self.policy.capture()
+            self.policy.validate_pre("broker", pre_policy)
+            self._validate_baseline(baseline, pre, pre_policy)
+
+            predecessor = adapter.current_binding(pre)
+            if predecessor != target.expected_predecessor_image_ref:
+                raise UpdaterV2Error("target_predecessor_mismatch")
+            predecessor_id = self.host.image_id(predecessor)
+            if predecessor_id != pre["runtime"]["broker"]["image_id"]:
+                raise UpdaterV2Error("predecessor_image_authority_drift")
+
+            pre_volumes = list(self.host.docker_volume_names())
+            tx = new_broker_transaction(
+                predecessor_image=predecessor,
+                predecessor_image_id=predecessor_id,
+                predecessor_runtime_contract_sha256=pre["runtime"]["broker"][
+                    "runtime_contract_sha256"
+                ],
+                predecessor_network_mode=pre["runtime"]["broker"]["network_mode"],
+                pre_peer_runtime=adapter.peer_runtime_authority(pre),
+                pre_docker_volumes=pre_volumes,
+                target_document=target.public(),
+                baseline_sha256=sha256_bytes(canonical(baseline.public())),
+                max_acceptance_attempts=max_acceptance_attempts,
+            )
+            tx = self.store.write(tx)
+
+            # B2: verify tar, check dynamic / capacity, load target (keeping predecessor!)
+            tx["phase"] = B2
+            tx = self.store.write(tx)
+
+            actual_tar_sha = sha256_file(tar_path)
+            if actual_tar_sha != target.target_archive_sha256:
+                return self._finalize_pre_stop_failure(
+                    tx, "broker_target_archive_sha256_mismatch"
+                )
+
+            tar_size = tar_path.stat().st_size
+            required = required_bytes_for_target_load(tar_size)
+            available_before = self.host.root_available_bytes()
+            if available_before < required:
+                record_capacity_event(
+                    tx,
+                    operation="target_image_load",
+                    required_bytes=required,
+                    available_bytes_before=available_before,
+                    capacity_pass=False,
+                    actual_written_bytes=0,
+                    available_bytes_after=available_before,
+                )
+                return self._finalize_pre_stop_failure(
+                    tx, "broker_internal_target_space_insufficient"
+                )
+
+            target_prestate = self.host.image_id(target.target_image_ref)
+            if target_prestate is None:
+                self.host.load_image(tar_path)
+            target_runtime_id = self.host.verify_image_archive(
+                target.target_image_ref,
+                tar_path,
+                target.target_archive_sha256,
+            )
+            available_after = self.host.root_available_bytes()
+            record_capacity_event(
+                tx,
+                operation="target_image_load",
+                required_bytes=required,
+                available_bytes_before=available_before,
+                capacity_pass=True,
+                actual_written_bytes=0 if target_prestate is not None else tar_size,
+                available_bytes_after=available_after,
+            )
+            tx["target_runtime_image_id"] = target_runtime_id
+            tx["phase"] = B3
+            tx = self.store.write(tx)
+            return self._public_result("prepare", tx)
+
+    def _finalize_pre_stop_failure(
+        self, tx: dict[str, Any], failure_code: str
+    ) -> dict[str, Any]:
+        tx["phase"] = B10B
+        tx["status"] = "ROLLED_BACK"
+        tx["recovery_required"] = False
+        tx["failure_code"] = failure_code
+        tx["rolled_back_at_unix"] = int(time.time())
+        tx = self.store.write(tx)
+        return self._public_result("prepare", tx)
+
+    def install(
+        self,
+        *,
+        authorization_id: str,
+        confirmation: str,
+    ) -> dict[str, Any]:
+        """Install prepared Broker (B3 -> B4 -> B5 -> B6 -> B7 -> B8 -> B10A/B10B)."""
+        self._require_root_if_enforced()
+        if confirmation != APPLY_CONFIRMATION_V2:
+            raise UpdaterV2Error("apply_confirmation_missing")
+        if AUTHORIZATION_ID.fullmatch(authorization_id) is None:
+            raise UpdaterV2Error("authorization_id_invalid")
+
+        with self.store.lock():
+            tx = self.store.read()
+            if tx is None or tx["phase"] != B3 or tx["status"] != "ACTIVE":
+                raise UpdaterV2Error("broker_ready_to_install_required")
+            if tx["authorization_consumed"] or tx["authorization_claimed"]:
+                raise UpdaterV2Error("broker_authorization_already_used")
+
+            try:
+                return self._install_locked(tx, authorization_id=authorization_id)
+            finally:
+                self.host.release_component_guard()
+
+    def _install_locked(
+        self,
+        tx: dict[str, Any],
+        *,
+        authorization_id: str,
+    ) -> dict[str, Any]:
+        # B4: re-validate pre-stop health & safety before claiming authority
+        self.host.assert_mutation_safe("broker")
+        self.host.assert_component_upgradeable("broker")
+        pre = self.host.inspect_v2()
+        adapter = adapter_for("broker")
+        if adapter.current_binding(pre) != tx["predecessor_image"]:
+            raise UpdaterV2Error("broker_predecessor_drift")
+        if self.host.image_id(tx["predecessor_image"]) != tx["predecessor_image_id"]:
+            raise UpdaterV2Error("broker_predecessor_image_missing")
+        if self.host.image_id(tx["target_image"]) != tx["target_runtime_image_id"]:
+            raise UpdaterV2Error("broker_target_image_missing")
+
+        tx["authorization_claimed"] = True
+        tx["authorization_consumed"] = True
+        tx["authorization_id_sha256"] = sha256_bytes(authorization_id.encode("utf-8"))
+        tx["phase"] = B4
+        tx = self.store.write(tx)
+
+        # B5: First stop! Quiesce services + broker, measure & backup /var/lib/n3wfc4-broker
+        tx["phase"] = B5
+        tx["recovery_required"] = True
+        tx = self.store.write(tx)
+
+        before_render = pre["compose_render"]
+        try:
+            self.host.quiesce_component("broker")
+            measured = measure_broker_data(
+                self.broker_data_dir,
+                expected_owner=self.expected_broker_owner,
+            )
+            required = required_bytes_for_backup(measured["total_bytes"])
+            available_before = self.host.root_available_bytes(self.store.root)
+            if available_before < required:
+                record_capacity_event(
+                    tx,
+                    operation="broker_data_backup",
+                    required_bytes=required,
+                    available_bytes_before=available_before,
+                    capacity_pass=False,
+                    actual_written_bytes=0,
+                    available_bytes_after=available_before,
+                )
+                tx = self.store.write(tx)
+                return self._execute_rollback(
+                    tx, failure_code="broker_internal_backup_space_insufficient"
+                )
+
+            backup_dir = self.store.backup_dir_for(tx["transaction_id_sha256"])
+            backup_meta = create_broker_backup(
+                self.broker_data_dir,
+                backup_dir,
+                expected_owner=self.expected_broker_owner,
+                available_bytes=available_before,
+            )
+            cap = backup_meta["capacity_event"]
+            record_capacity_event(
+                tx,
+                operation=cap["operation"],
+                required_bytes=cap["required_bytes"],
+                available_bytes_before=cap["available_bytes_before"],
+                capacity_pass=cap["capacity_pass"],
+                actual_written_bytes=cap["actual_written_bytes"],
+                available_bytes_after=cap["available_bytes_after"],
+            )
+            tx["broker_backup"] = {
+                "backup_dir": backup_meta["backup_dir"],
+                "manifest_sha256": backup_meta["manifest_sha256"],
+                "total_bytes": backup_meta["total_bytes"],
+                "file_count": backup_meta["file_count"],
+                "dynsec_summary": backup_meta["dynsec_summary"],
+            }
+            tx = self.store.write(tx)
+
+            # B6: Atomically rewrite GH_BROKER_IMAGE and validate target-only compose delta
+            self.host.rewrite_component_image(
+                "broker",
+                tx["predecessor_image"],
+                tx["target_image"],
+            )
+            after_render = self.host.render_compose()
+            validate_component_candidate(
+                before_render,
+                after_render,
+                "broker",
+                tx["predecessor_image"],
+                tx["target_image"],
+            )
+            tx["phase"] = B6
+            tx = self.store.write(tx)
+
+            # B7: Mark target_writes_possible=True BEFORE starting target Broker!
+            tx["target_writes_possible"] = True
+            tx["phase"] = B7
+            tx = self.store.write(tx)
+
+            with self._controlled_broker_start_window(tx["transaction_id_sha256"]):
+                self.host.activate_component("broker")
+
+            # B8: Run V1.3 Section 6 Broker acceptance & negative security boundary checks
+            tx["phase"] = B8
+            tx = self.store.write(tx)
+            return self._run_acceptance_or_rollback(tx, operation="install")
+        except Exception as error:
+            return self._execute_rollback(
+                tx,
+                failure_code=f"broker_install_error:{safe_error_code(error)}",
+            )
+
+    def _run_acceptance_or_rollback(
+        self,
+        tx: dict[str, Any],
+        *,
+        operation: str,
+    ) -> dict[str, Any]:
+        max_attempts = int(tx.get("max_acceptance_attempts", 3))
+        while tx["acceptance_attempts"] < max_attempts:
+            tx["acceptance_attempts"] = int(tx["acceptance_attempts"]) + 1
+            report = self._evaluate_target_acceptance(tx)
+            tx["last_acceptance_report"] = report
+            if report["verdict"] == "PASS":
+                tx["phase"] = B10A
+                tx["status"] = "COMMITTED"
+                tx["recovery_required"] = False
+                tx["failure_code"] = None
+                tx["committed_at_unix"] = int(time.time())
+                tx = self.store.write(tx)
+                return self._public_result(operation, tx)
+            tx["status"] = "RECOVERING"
+            tx["recovery_required"] = True
+            tx = self.store.write(tx)
+            # In recovery timer ticks, allow bounded tick-by-tick retries; in install loop, retry up to max_attempts
+            if operation == "recover":
+                if tx["acceptance_attempts"] < max_attempts:
+                    return self._public_result(operation, tx)
+                break
+
+        failed_checks = (
+            tx.get("last_acceptance_report", {}).get("failed_checks") or ["unknown"]
+        )
+        return self._execute_rollback(
+            tx,
+            failure_code="broker_target_acceptance_failed:" + ",".join(failed_checks[:4]),
+        )
+
+    def _evaluate_target_acceptance(self, tx: dict[str, Any]) -> dict[str, Any]:
+        try:
+            snapshot = self.host.observe_v2()
+        except Exception as error:
+            return {
+                "verdict": "FAIL",
+                "failed_checks": [f"observe_v2:{safe_error_code(error)}"],
+                "checks": {},
+            }
+        try:
+            ha_creds, mgr_creds = self.credentials_loader()
+        except Exception as error:
+            return {
+                "verdict": "FAIL",
+                "failed_checks": [f"credentials_unavailable:{safe_error_code(error)}"],
+                "checks": {},
+            }
+        return self.acceptance_fn(
+            snapshot=snapshot,
+            expected_image_ref=tx["target_image"],
+            expected_image_id=tx["target_runtime_image_id"],
+            expected_runtime_contract_sha256=tx["predecessor_runtime_contract_sha256"],
+            expected_peer_runtime=tx["pre_peer_runtime"],
+            expected_docker_volumes=tx["pre_docker_volumes"],
+            observed_docker_volumes=self.host.docker_volume_names(),
+            broker_residue_containers=self.host.component_container_residue("broker"),
+            port_1883_endpoints=self.host.broker_listener_endpoints(1883),
+            ingress_guard_active=self.host.broker_ingress_guard_active(),
+            expected_dynsec_summary=tx["broker_backup"]["dynsec_summary"],
+            broker_data_dir=self.broker_data_dir,
+            expected_owner=self.expected_broker_owner,
+            ha_credentials=ha_creds,
+            manager_credentials=mgr_creds,
+            ca_file=self.ca_file,
+            tls_server_name=self.tls_server_name,
+        )
+
+    def _execute_rollback(
+        self,
+        tx: dict[str, Any],
+        *,
+        failure_code: str,
+    ) -> dict[str, Any]:
+        """Idempotent autonomous rollback to healthy predecessor Broker + Services."""
+        tx["phase"] = B9
+        tx["status"] = "RECOVERING"
+        tx["recovery_required"] = True
+        if not tx.get("failure_code"):
+            tx["failure_code"] = failure_code
+        tx = self.store.write(tx)
+
+        # Step 1: Stop services + broker safely
+        tx["rollback_step"] = "STOPPING_SERVICES_AND_BROKER"
+        tx = self.store.write(tx)
+        self.host.quiesce_component("broker")
+
+        # Step 2: Restore /var/lib/n3wfc4-broker ONLY if target_writes_possible is True
+        if tx["target_writes_possible"]:
+            backup_info = tx.get("broker_backup")
+            if not isinstance(backup_info, dict) or not backup_info.get("backup_dir"):
+                raise UpdaterV2Error("broker_rollback_backup_missing")
+            backup_dir = Path(backup_info["backup_dir"])
+            existing_restore = tx.get("broker_data_restore")
+            # Only verify backup if we haven't already PUBLISHED the restore
+            if not (
+                isinstance(existing_restore, dict)
+                and existing_restore.get("step") in {"PUBLISHED", "CLEANED"}
+            ):
+                verify_broker_backup(backup_dir)
+
+            tx["rollback_step"] = "RESTORING_BROKER_DATA"
+            tx = self.store.write(tx)
+
+            def _record_step(step_state: dict[str, Any]) -> None:
+                tx["broker_data_restore"] = copy.deepcopy(step_state)
+                self.store.write(tx)
+
+            final_restore = restore_broker_backup(
+                backup_dir,
+                self.broker_data_dir,
+                tx_id=tx["transaction_id_sha256"],
+                expected_owner=self.expected_broker_owner,
+                existing_restore_state=existing_restore,
+                on_step=_record_step,
+            )
+            tx["broker_data_restore"] = final_restore
+            tx = self.store.write(tx)
+
+        # Step 3: Restore GH_BROKER_IMAGE to predecessor if currently on target
+        tx["rollback_step"] = "RESTORING_PREDECESSOR_BINDING"
+        tx = self.store.write(tx)
+        current_binding = self.host.component_binding_v2("broker")
+        if current_binding == tx["target_image"]:
+            before_render = self.host.render_compose()
+            self.host.rewrite_component_image(
+                "broker",
+                tx["target_image"],
+                tx["predecessor_image"],
+            )
+            after_render = self.host.render_compose()
+            validate_component_candidate(
+                before_render,
+                after_render,
+                "broker",
+                tx["target_image"],
+                tx["predecessor_image"],
+            )
+        elif current_binding != tx["predecessor_image"]:
+            raise UpdaterV2Error("broker_rollback_binding_unknown")
+
+        # Step 4: Start predecessor Broker + Services under controlled volatile start token
+        tx["rollback_step"] = "STARTING_PREDECESSOR"
+        tx = self.store.write(tx)
+        with self._controlled_broker_start_window(tx["transaction_id_sha256"]):
+            self.host.activate_component("broker")
+
+        # Step 5: Verify predecessor Broker + Services healthy
+        tx["rollback_step"] = "VERIFYING_PREDECESSOR"
+        tx = self.store.write(tx)
+        post = self.host.inspect_v2()
+        adapter = adapter_for("broker")
+        if (
+            adapter.current_binding(post) != tx["predecessor_image"]
+            or post["runtime"]["broker"]["image_ref"] != tx["predecessor_image"]
+            or post["runtime"]["broker"]["image_id"] != tx["predecessor_image_id"]
+            or post["runtime"]["broker"]["runtime_contract_sha256"]
+            != tx["predecessor_runtime_contract_sha256"]
+        ):
+            raise UpdaterV2Error("broker_rollback_predecessor_identity_mismatch")
+        adapter.verify_peer_runtime(post, tx["pre_peer_runtime"])
+
+        tx["rollback_step"] = "COMPLETED"
+        tx["phase"] = B10B
+        tx["status"] = "ROLLED_BACK"
+        tx["recovery_required"] = False
+        tx["rolled_back_at_unix"] = int(time.time())
+        tx = self.store.write(tx)
+        return self._public_result("rollback", tx)
+
+    def advance_or_recover(self, *, pending_only: bool = False) -> dict[str, Any]:
+        """Host-autonomous startup/timer recovery entrypoint (V1.3 two-terminal-state)."""
+        with self.store.lock():
+            tx = self.store.read()
+            if tx is None or tx["status"] in BROKER_TERMINAL_STATUSES:
+                return {
+                    "schema": BROKER_STATUS_SCHEMA,
+                    "status": "NO_PENDING_RECOVERY",
+                    "component": "broker",
+                    "transaction_status": tx["status"] if tx else None,
+                    "phase": tx["phase"] if tx else None,
+                }
+
+            phase = tx["phase"]
+            if phase in {B1, B2}:
+                return self._finalize_pre_stop_failure(
+                    tx, "broker_pre_stop_interrupted"
+                )
+            if phase == B3:
+                return {
+                    "schema": BROKER_STATUS_SCHEMA,
+                    "status": "NO_PENDING_RECOVERY" if pending_only else "READY_TO_INSTALL",
+                    "component": "broker",
+                    "transaction_status": tx["status"],
+                    "phase": phase,
+                }
+
+            try:
+                if phase == B4:
+                    # Stopped or not stopped yet? Check safely; no target writes occurred
+                    observed = self.host.observe_state_v2()
+                    if observed.get("application_state") == "running" and (
+                        observed["image_bindings"].get("broker") == tx["predecessor_image"]
+                    ):
+                        return self._finalize_pre_stop_failure(
+                            tx, "broker_revalidation_interrupted"
+                        )
+                    return self._execute_rollback(
+                        tx, failure_code="broker_pre_cutover_interrupted"
+                    )
+
+                if phase in PRE_TARGET_WRITE_STOPPED_PHASES:
+                    return self._execute_rollback(
+                        tx, failure_code="broker_pre_cutover_interrupted"
+                    )
+
+                if phase == B7:
+                    # Interrupted while starting target (or rebooted with boot-guard blocking).
+                    # Per V1.3 Section 5, take the provably safe predecessor rollback path!
+                    return self._execute_rollback(
+                        tx, failure_code="broker_target_start_interrupted"
+                    )
+
+                if phase == B8:
+                    observed = self.host.observe_state_v2()
+                    if (
+                        observed.get("application_state") == "running"
+                        and observed["image_bindings"].get("broker") == tx["target_image"]
+                        and int(tx.get("acceptance_attempts", 0))
+                        < int(tx.get("max_acceptance_attempts", 3))
+                    ):
+                        return self._run_acceptance_or_rollback(tx, operation="recover")
+                    return self._execute_rollback(
+                        tx, failure_code="broker_acceptance_interrupted"
+                    )
+
+                if phase == B9:
+                    return self._execute_rollback(
+                        tx,
+                        failure_code=tx.get("failure_code") or "broker_rollback_resumed",
+                    )
+
+                raise UpdaterV2Error(f"broker_unhandled_phase:{phase}")
+            finally:
+                self.host.release_component_guard()
+
+    def status(self) -> dict[str, Any]:
+        tx = self.store.read()
+        if tx is None:
+            return {
+                "schema": BROKER_STATUS_SCHEMA,
+                "component": "broker",
+                "status": "IDLE",
+                "phase": None,
+                "recovery_required": False,
+                "error_code": None,
+                "transaction_id_sha256": None,
+            }
+        return self._public_result("status", tx)
+
+    @staticmethod
+    def _public_result(operation: str, tx: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "schema": BROKER_STATUS_SCHEMA,
+            "operation": operation,
+            "component": "broker",
+            "status": tx["status"],
+            "phase": tx["phase"],
+            "recovery_required": tx["recovery_required"],
+            "error_code": tx.get("failure_code"),
+            "transaction_id_sha256": tx["transaction_id_sha256"],
+            "predecessor_image": tx["predecessor_image"],
+            "target_image": tx["target_image"],
+            "acceptance_attempts": tx["acceptance_attempts"],
+            "rollback_step": tx.get("rollback_step"),
+            "broker_data_restore": tx.get("broker_data_restore"),
+            "capacity_events": tx.get("capacity_events", []),
+        }

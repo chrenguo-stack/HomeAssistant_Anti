@@ -79,7 +79,13 @@ DESTINATIONS = {
 }
 MODULES = (
     "n3w_t1_core_stack_release",
+    "n3w_t1_core_updater_a1_policy",
+    "n3w_t1_core_updater_broker",
+    "n3w_t1_core_updater_broker_acceptance",
+    "n3w_t1_core_updater_broker_backup",
+    "n3w_t1_core_updater_broker_state",
     "n3w_t1_core_updater_common",
+    "n3w_t1_core_updater_components",
     "n3w_t1_core_updater_ha_acceptance",
     "n3w_t1_core_updater_ha_backup",
     "n3w_t1_core_updater_ha_data_evidence",

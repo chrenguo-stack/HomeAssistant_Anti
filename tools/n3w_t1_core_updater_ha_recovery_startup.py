@@ -1534,12 +1534,23 @@ def maintenance_submit_approved_release(
 def main(
     *, application_condition: bool = False, pending_only: bool = False,
     install_requested: bool = False, serve_ipc: bool = False,
+    broker_condition: bool = False, broker_cert_condition: bool = False,
 ) -> int:
     store = HaUsbStateStore()
     runtime = LocalHaPredecessorRuntime()
     try:
+        if broker_condition or broker_cert_condition:
+            from n3w_t1_core_updater_broker import BrokerOtaEngine
+            broker_engine = BrokerOtaEngine(host=runtime)
+            if broker_condition:
+                return 0 if broker_engine.check_broker_start() else 1
+            return 0 if broker_engine.check_cert_lifecycle_allowed() else 1
         if application_condition:
-            return check_application_start(store, runtime)
+            rc = check_application_start(store, runtime)
+            if rc != 0:
+                return rc
+            from n3w_t1_core_updater_broker import BrokerOtaEngine
+            return 0 if BrokerOtaEngine(host=runtime).check_broker_start() else 1
         if serve_ipc:
             serve_activated_ha_ipc(store, lambda: runtime._runtime("homeassistant"))
             return 0
@@ -1564,6 +1575,13 @@ def main(
             )
         if pending_only and status == "NO_PENDING_RECOVERY":
             status = _dispatch_pending_candidate(store, runtime)
+        if status == "NO_PENDING_RECOVERY":
+            from n3w_t1_core_updater_broker import BrokerOtaEngine
+            broker_result = BrokerOtaEngine(host=runtime).advance_or_recover(
+                pending_only=pending_only
+            )
+            if broker_result.get("status") != "NO_PENDING_RECOVERY":
+                status = f"BROKER_{broker_result.get('status')}"
     except HaRecoveryMediaRequired:
         print(json.dumps({"status": "RECOVERY_MEDIA_REQUIRED"}))
         return 0
@@ -1585,7 +1603,7 @@ def main(
             print(json.dumps({"status": status}))
             # Never expose subprocess output, paths, or arbitrary exception text.
             code = str(error) if isinstance(error, (UpdaterError, UpdaterV2Error)) else ""
-            if re.fullmatch(r"ha_[a-z0-9_]{1,190}", code) is None:
+            if re.fullmatch(r"(?:ha|broker)_[a-z0-9_]{1,190}", code) is None:
                 code = type(error).__name__
             print(json.dumps({"failure_reason": code}), file=sys.stderr)
         return 1
@@ -1598,6 +1616,8 @@ def cli(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--check-application-start", action="store_true")
+    action.add_argument("--check-broker-start", action="store_true")
+    action.add_argument("--check-broker-cert-lifecycle", action="store_true")
     action.add_argument("--resume-pending", action="store_true")
     action.add_argument("--install-requested", action="store_true")
     action.add_argument("--serve-ipc", action="store_true")
@@ -1669,8 +1689,12 @@ def cli(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"status": status}))
         return 0
     return main(
-        application_condition=args.check_application_start, pending_only=args.resume_pending,
-        install_requested=args.install_requested, serve_ipc=args.serve_ipc,
+        application_condition=args.check_application_start,
+        pending_only=args.resume_pending,
+        install_requested=args.install_requested,
+        serve_ipc=args.serve_ipc,
+        broker_condition=args.check_broker_start,
+        broker_cert_condition=args.check_broker_cert_lifecycle,
     )
 
 

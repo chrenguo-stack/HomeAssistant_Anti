@@ -1,0 +1,563 @@
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import n3w_t1_core_updater as updater_cli
+import n3w_t1_core_updater_ha_recovery_startup as recovery_startup
+from n3w_t1_core_updater_broker import BrokerOtaEngine
+from n3w_t1_core_updater_broker_acceptance import MqttCredentials
+from n3w_t1_core_updater_broker_backup import DYNSEC_FILENAME, parse_dynsec_summary
+from n3w_t1_core_updater_broker_state import (
+    B2,
+    B3,
+    B4,
+    B5,
+    B6,
+    B7,
+    B8,
+    B9,
+    B10A,
+    B10B,
+    BrokerStateStore,
+)
+from n3w_t1_core_updater_host import EXPECTED_LISTENERS
+from n3w_t1_core_updater_v2_common import (
+    A1_CLASSIFICATION_SHA256,
+    APPLY_CONFIRMATION_V2,
+    BASELINE_SCHEMA_V1,
+    TARGET_SCHEMA_V2,
+    ComponentTarget,
+    UpgradeBaseline,
+    UpdaterV2Error,
+    sha256_file,
+)
+
+
+PRED_IMAGE = "local/n3w-mosquitto:2.1.2-3184566d"
+PRED_ID = "sha256:" + "a" * 64
+TARGET_IMAGE = "local/n3w-mosquitto:2.1.4-abcdef01"
+TARGET_ID = "sha256:" + "b" * 64
+MGR_IMAGE = "local/greenhouse-manager:fresh-5b32e1ae8210"
+HA_IMAGE = "local/n3w-homeassistant:2026.10.4-5881590f"
+CONTRACT_SHA = {
+    "manager": "1" * 64,
+    "homeassistant": "2" * 64,
+    "broker": "3" * 64,
+}
+
+
+class _FakePolicy:
+    def capture(self) -> dict[str, Any]:
+        return {"hard": "ok"}
+
+    def hard_authority(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        return {"hard": "ok"}
+
+    def validate_baseline(self, component: str, snapshot: dict[str, Any], expected: dict[str, Any]) -> None:
+        assert snapshot == expected
+
+    def validate_pre(self, component: str, snapshot: dict[str, Any]) -> None:
+        return None
+
+    def validate_post(self, component: str, before: dict[str, Any], after: dict[str, Any]) -> None:
+        return None
+
+
+class _FakeBrokerHost:
+    def __init__(self, data_dir: Path, *, root_free_bytes: int = 4_000_000_000) -> None:
+        self.data_dir = data_dir
+        self.root_free_bytes = root_free_bytes
+        self.binding = PRED_IMAGE
+        self.images: dict[str, str] = {PRED_IMAGE: PRED_ID}
+        self.running = True
+        self.broker_running = True
+        self.volumes = ("vol_a", "vol_b")
+        self.quiesce_calls = 0
+        self.activate_calls = 0
+        self.guard_released = 0
+        self.mutate_on_target_start = False
+
+    def _compose(self) -> dict[str, Any]:
+        return {
+            "services": {
+                "manager": {"image": MGR_IMAGE, "network_mode": "host", "pull_policy": "never"},
+                "homeassistant": {"image": HA_IMAGE, "network_mode": "host", "pull_policy": "never"},
+                "broker": {"image": self.binding, "pull_policy": "never"},
+            }
+        }
+
+    def render_compose(self) -> dict[str, Any]:
+        return copy.deepcopy(self._compose())
+
+    def inspect_v2(self) -> dict[str, Any]:
+        assert self.running and self.broker_running
+        return self.observe_v2()
+
+    def observe_v2(self) -> dict[str, Any]:
+        broker_id = self.images[self.binding]
+        return {
+            "image_bindings": {
+                "manager": MGR_IMAGE,
+                "homeassistant": HA_IMAGE,
+                "broker": self.binding,
+            },
+            "image_binding_modes": {
+                "manager": "dynamic",
+                "homeassistant": "dynamic",
+                "broker": "dynamic",
+            },
+            "compose_render": self.render_compose(),
+            "compose_env_sha256": "e" * 64,
+            "compose_render_sha256": "f" * 64,
+            "services_unit": {"execstart_sha256": "4" * 64, "execstop_sha256": "5" * 64},
+            "listeners": dict(EXPECTED_LISTENERS),
+            "mqtt_authenticated": {"manager": True, "homeassistant": True},
+            "homeassistant_http_status": 401,
+            "runtime": {
+                "manager": {
+                    "image_ref": MGR_IMAGE,
+                    "image_id": "sha256:" + "8" * 64,
+                    "network_mode": "host",
+                    "platform": "linux/arm64",
+                    "runtime_contract_sha256": CONTRACT_SHA["manager"],
+                },
+                "homeassistant": {
+                    "image_ref": HA_IMAGE,
+                    "image_id": "sha256:" + "9" * 64,
+                    "network_mode": "host",
+                    "platform": "linux/arm64",
+                    "runtime_contract_sha256": CONTRACT_SHA["homeassistant"],
+                },
+                "broker": {
+                    "image_ref": self.binding,
+                    "image_id": broker_id,
+                    "network_mode": "default",
+                    "platform": "linux/arm64",
+                    "runtime_contract_sha256": CONTRACT_SHA["broker"],
+                },
+            },
+        }
+
+    def observe_state_v2(self) -> dict[str, Any]:
+        if not self.running and not self.broker_running:
+            return {
+                "application_state": "broker_and_services_stopped",
+                "health_state": "NOT_RUNNING",
+                "image_bindings": {"broker": self.binding, "manager": MGR_IMAGE, "homeassistant": HA_IMAGE},
+                "image_binding_modes": {"broker": "dynamic", "manager": "dynamic", "homeassistant": "dynamic"},
+            }
+        snap = self.observe_v2()
+        return {
+            "application_state": "running",
+            "health_state": "HEALTHY",
+            "image_bindings": snap["image_bindings"],
+            "image_binding_modes": snap["image_binding_modes"],
+            "snapshot": snap,
+        }
+
+    def assert_mutation_safe(self, component: str) -> None:
+        return None
+
+    def assert_component_upgradeable(self, component: str) -> None:
+        return None
+
+    def image_id(self, reference: str) -> str | None:
+        return self.images.get(reference)
+
+    def load_image(self, tar_path: Path) -> None:
+        self.images[TARGET_IMAGE] = TARGET_ID
+
+    def verify_image_archive(self, reference: str, tar_path: Path, expected_sha256: str) -> str:
+        assert sha256_file(tar_path) == expected_sha256
+        return self.images[reference]
+
+    def component_binding_v2(self, component: str) -> str:
+        assert component == "broker"
+        return self.binding
+
+    def rewrite_component_image(self, component: str, expected: str, replacement: str) -> str:
+        assert component == "broker"
+        assert self.binding == expected
+        self.binding = replacement
+        return "0" * 64
+
+    def quiesce_component(self, component: str) -> None:
+        assert component == "broker"
+        self.quiesce_calls += 1
+        self.running = False
+        self.broker_running = False
+
+    def activate_component(self, component: str) -> None:
+        assert component == "broker"
+        self.activate_calls += 1
+        self.broker_running = True
+        self.running = True
+        if self.binding == TARGET_IMAGE and self.mutate_on_target_start:
+            (self.data_dir / "target-canary.txt").write_text("target-wrote", encoding="utf-8")
+            dynsec = json.loads((self.data_dir / DYNSEC_FILENAME).read_text(encoding="utf-8"))
+            dynsec["clients"].append({"username": "target_mutated", "roles": []})
+            (self.data_dir / DYNSEC_FILENAME).write_text(json.dumps(dynsec), encoding="utf-8")
+
+    def release_component_guard(self) -> None:
+        self.guard_released += 1
+
+    def docker_volume_names(self) -> tuple[str, ...]:
+        return self.volumes
+
+    def root_available_bytes(self, path: Path = Path("/var/lib")) -> int:
+        return self.root_free_bytes
+
+    def component_container_residue(self, component: str) -> list[dict[str, Any]]:
+        return []
+
+    def broker_listener_endpoints(self, port: int) -> tuple[str, ...]:
+        return (f"127.0.0.1:{port}",)
+
+    def broker_ingress_guard_active(self) -> bool:
+        return True
+
+
+def _setup_fixture(tmp_path: Path, *, root_free_bytes: int = 4_000_000_000) -> tuple[
+    _FakeBrokerHost, BrokerStateStore, Path, ComponentTarget, UpgradeBaseline, Path, Path
+]:
+    data_dir = tmp_path / "n3wfc4-broker"
+    data_dir.mkdir(parents=True, mode=0o700)
+    dynsec = {
+        "clients": [
+            {"username": "manager", "clientid": "mgr", "roles": [{"rolename": "mgr"}]},
+            {"username": "homeassistant", "clientid": "ha", "roles": [{"rolename": "ha"}]},
+        ],
+        "roles": [{"rolename": "mgr", "acls": []}, {"rolename": "ha", "acls": []}],
+        "groups": [],
+        "defaultACLAccess": {"publishClientSend": False},
+    }
+    dynsec_path = data_dir / DYNSEC_FILENAME
+    dynsec_path.write_text(json.dumps(dynsec), encoding="utf-8")
+    os.chmod(dynsec_path, 0o600)
+    (data_dir / "mosquitto.db").write_bytes(b"MOSQDB\x00original")
+    os.chmod(data_dir / "mosquitto.db", 0o600)
+
+    tar_path = tmp_path / "broker-2.1.4.tar"
+    tar_path.write_bytes(b"MOCK_BROKER_TAR" * 1024)
+    tar_sha = sha256_file(tar_path)
+
+    target = ComponentTarget.from_document(
+        {
+            "schema": TARGET_SCHEMA_V2,
+            "component": "broker",
+            "mutation_profile": "IMAGE_ONLY_V1",
+            "target_image_ref": TARGET_IMAGE,
+            "target_platform": "linux/arm64",
+            "target_archive_sha256": tar_sha,
+            "artifact_identity": {
+                "artifact_id": 202,
+                "artifact_digest_sha256": "7" * 64,
+                "artifact_name": "n3w-t1-broker-2.1.4-arm64",
+            },
+            "expected_predecessor_image_ref": PRED_IMAGE,
+            "rollback_compatible": True,
+            "compatibility_evidence": {
+                "schema": "gh.n3w-t1-core-updater-compatibility/1",
+                "mutation_profile": "IMAGE_ONLY_V1",
+                "peer_contracts_compatible": True,
+                "persistent_schema_compatible": True,
+                "review_evidence_sha256": "6" * 64,
+            },
+            "a1_classification_sha256": A1_CLASSIFICATION_SHA256,
+        }
+    )
+    baseline = UpgradeBaseline(
+        stack_images={"manager": MGR_IMAGE, "homeassistant": HA_IMAGE, "broker": PRED_IMAGE},
+        image_binding_modes={"manager": "dynamic", "homeassistant": "dynamic", "broker": "dynamic"},
+        platforms={"manager": "linux/arm64", "homeassistant": "linux/arm64", "broker": "linux/arm64"},
+        runtime_contract_sha256=dict(CONTRACT_SHA),
+        a1_hard_authority={"hard": "ok"},
+        a1_classification_sha256=A1_CLASSIFICATION_SHA256,
+    )
+    host = _FakeBrokerHost(data_dir, root_free_bytes=root_free_bytes)
+    store = BrokerStateStore(tmp_path / "state")
+    run_dir = tmp_path / "run"
+    return host, store, data_dir, target, baseline, tar_path, run_dir
+
+
+def _pass_acceptance(**kwargs: Any) -> dict[str, Any]:
+    return {"verdict": "PASS", "failed_checks": [], "checks": {"all": {"pass": True}}}
+
+
+def _fail_acceptance(**kwargs: Any) -> dict[str, Any]:
+    return {
+        "verdict": "FAIL",
+        "failed_checks": ["negative_anonymous_and_bad_auth"],
+        "checks": {"negative_anonymous_and_bad_auth": {"pass": False}},
+    }
+
+
+def _dummy_creds() -> tuple[MqttCredentials, MqttCredentials]:
+    return (
+        MqttCredentials("homeassistant", "p1", "c1"),
+        MqttCredentials("manager", "p2", "c2"),
+    )
+
+
+def test_broker_normal_commit_and_postcommit_reboot_immutability(tmp_path: Path) -> None:
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(
+        host=host,
+        store=store,
+        policy=_FakePolicy(),
+        broker_data_dir=data_dir,
+        expected_broker_owner=None,
+        volatile_run_dir=run_dir,
+        acceptance_fn=_pass_acceptance,
+        credentials_loader=_dummy_creds,
+        require_root=False,
+    )
+
+    prep = engine.prepare(target, baseline, tar_path)
+    assert prep["phase"] == B3
+    assert prep["status"] == "ACTIVE"
+    assert host.quiesce_calls == 0
+    assert PRED_IMAGE in host.images and TARGET_IMAGE in host.images
+
+    res = engine.install(
+        authorization_id="N3W_T1_CORE_UPDATER_BROKER_TEST_01",
+        confirmation=APPLY_CONFIRMATION_V2,
+    )
+    assert res["phase"] == B10A
+    assert res["status"] == "COMMITTED"
+    assert res["recovery_required"] is False
+    assert host.binding == TARGET_IMAGE
+    assert PRED_IMAGE in host.images  # Predecessor preserved locally!
+    assert len(res["capacity_events"]) == 2
+    assert engine.check_broker_start() is True
+    assert engine.check_cert_lifecycle_allowed() is True
+
+    # Simulated real reboot: /run wiped; terminal COMMITTED tx is immutable & never replayed
+    tx_before = store.path.read_bytes()
+    rec = engine.advance_or_recover()
+    assert rec["status"] == "NO_PENDING_RECOVERY"
+    assert store.path.read_bytes() == tx_before
+
+    with pytest.raises(UpdaterV2Error, match="broker_ready_to_install_required"):
+        engine.install(
+            authorization_id="N3W_T1_CORE_UPDATER_BROKER_TEST_02",
+            confirmation=APPLY_CONFIRMATION_V2,
+        )
+
+
+def test_broker_dynamic_capacity_prestop_and_poststop_fail_closed(tmp_path: Path) -> None:
+    # 1. Pre-stop shortage in B2: fails closed without stopping services
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(
+        tmp_path / "pre", root_free_bytes=1024
+    )
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
+        expected_broker_owner=None, volatile_run_dir=run_dir,
+        acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    prep = engine.prepare(target, baseline, tar_path)
+    assert prep["phase"] == B10B
+    assert prep["status"] == "ROLLED_BACK"
+    assert prep["error_code"] == "broker_internal_target_space_insufficient"
+    assert host.quiesce_calls == 0
+
+    # 2. Post-first-stop shortage in B5: restores healthy predecessor before reporting failure!
+    host2, store2, data_dir2, target2, baseline2, tar_path2, run_dir2 = _setup_fixture(
+        tmp_path / "post", root_free_bytes=500_000_000
+    )
+    engine2 = BrokerOtaEngine(
+        host=host2, store=store2, policy=_FakePolicy(), broker_data_dir=data_dir2,
+        expected_broker_owner=None, volatile_run_dir=run_dir2,
+        acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    assert engine2.prepare(target2, baseline2, tar_path2)["phase"] == B3
+    host2.root_free_bytes = 1024  # Disk fills up right before B5 backup!
+    res = engine2.install(
+        authorization_id="N3W_T1_CORE_UPDATER_BROKER_TEST_03",
+        confirmation=APPLY_CONFIRMATION_V2,
+    )
+    assert res["phase"] == B10B
+    assert res["status"] == "ROLLED_BACK"
+    assert res["error_code"] == "broker_internal_backup_space_insufficient"
+    assert host2.running is True and host2.broker_running is True
+    assert host2.binding == PRED_IMAGE
+
+
+def test_broker_acceptance_failure_rolls_back_and_eliminates_data_canary(tmp_path: Path) -> None:
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    host.mutate_on_target_start = True
+    orig_dynsec = parse_dynsec_summary(data_dir / DYNSEC_FILENAME)
+
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
+        expected_broker_owner=None, volatile_run_dir=run_dir,
+        acceptance_fn=_fail_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    assert engine.prepare(target, baseline, tar_path)["phase"] == B3
+    res = engine.install(
+        authorization_id="N3W_T1_CORE_UPDATER_BROKER_TEST_04",
+        confirmation=APPLY_CONFIRMATION_V2,
+    )
+    assert res["phase"] == B10B
+    assert res["status"] == "ROLLED_BACK"
+    assert res["recovery_required"] is False
+    assert host.binding == PRED_IMAGE
+    assert host.running and host.broker_running
+    assert not (data_dir / "target-canary.txt").exists()
+    assert parse_dynsec_summary(data_dir / DYNSEC_FILENAME) == orig_dynsec
+    assert res["broker_data_restore"]["step"] == "CLEANED"
+
+
+def test_broker_reboot_in_b7_boot_guard_blocks_and_autonomous_recovery_restores(tmp_path: Path) -> None:
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    orig_dynsec = parse_dynsec_summary(data_dir / DYNSEC_FILENAME)
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
+        expected_broker_owner=None, volatile_run_dir=run_dir,
+        acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    assert engine.prepare(target, baseline, tar_path)["phase"] == B3
+
+    # Manually advance state to B7 with backup + target binding + target canary + reboot (stopped, empty /run)
+    tx = store.read()
+    assert tx is not None
+    backup_dir = store.backup_dir_for(tx["transaction_id_sha256"])
+    from n3w_t1_core_updater_broker_backup import create_broker_backup
+    meta = create_broker_backup(data_dir, backup_dir, expected_owner=None)
+    for phase in (B4, B5, B6):
+        tx["phase"] = phase
+        store.write(tx)
+    tx["broker_backup"] = {
+        "backup_dir": meta["backup_dir"],
+        "manifest_sha256": meta["manifest_sha256"],
+        "total_bytes": meta["total_bytes"],
+        "file_count": meta["file_count"],
+        "dynsec_summary": meta["dynsec_summary"],
+    }
+    tx["phase"] = B7
+    tx["target_writes_possible"] = True
+    tx["recovery_required"] = True
+    store.write(tx)
+    host.binding = TARGET_IMAGE
+    host.running = False
+    host.broker_running = False
+    (data_dir / "target-canary.txt").write_text("canary-before-reboot", encoding="utf-8")
+
+    # On boot: /run is empty -> boot-guard MUST block broker start AND cert lifecycle!
+    assert engine.check_broker_start() is False
+    assert engine.check_cert_lifecycle_allowed() is False
+
+    # Startup/retry recovery autonomously rolls back to predecessor + restores data
+    rec = engine.advance_or_recover()
+    assert rec["phase"] == B10B
+    assert rec["status"] == "ROLLED_BACK"
+    assert host.binding == PRED_IMAGE
+    assert host.running and host.broker_running
+    assert not (data_dir / "target-canary.txt").exists()
+    assert parse_dynsec_summary(data_dir / DYNSEC_FILENAME) == orig_dynsec
+    assert engine.check_broker_start() is True
+    assert engine.check_cert_lifecycle_allowed() is True
+
+
+def test_broker_b9_secondary_sigkill_after_published_never_overwrites_twice(tmp_path: Path) -> None:
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
+        expected_broker_owner=None, volatile_run_dir=run_dir,
+        acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    assert engine.prepare(target, baseline, tar_path)["phase"] == B3
+    tx = store.read()
+    assert tx is not None
+    backup_dir = store.backup_dir_for(tx["transaction_id_sha256"])
+    from n3w_t1_core_updater_broker_backup import create_broker_backup
+    meta = create_broker_backup(data_dir, backup_dir, expected_owner=None)
+    for phase in (B4, B5, B6, B7, B9):
+        tx["phase"] = phase
+        store.write(tx)
+    live_inode = data_dir.stat().st_ino
+    post_pub_marker = data_dir / "post-published-marker.txt"
+    post_pub_marker.write_text("must-survive", encoding="utf-8")
+
+    tx["status"] = "RECOVERING"
+    tx["recovery_required"] = True
+    tx["target_writes_possible"] = True
+    tx["broker_backup"] = {"backup_dir": meta["backup_dir"], "dynsec_summary": meta["dynsec_summary"]}
+    tx["broker_data_restore"] = {
+        "step": "PUBLISHED",
+        "original_inode": live_inode - 1,
+        "staged_inode": live_inode,
+        "published_inode": live_inode,
+        "manifest_sha256": meta["manifest_sha256"],
+    }
+    store.write(tx)
+    host.binding = TARGET_IMAGE
+    host.running = False
+    host.broker_running = False
+
+    rec = engine.advance_or_recover()
+    assert rec["phase"] == B10B
+    assert rec["status"] == "ROLLED_BACK"
+    assert rec["broker_data_restore"]["duplicate_overwrite_skipped"] is True
+    assert data_dir.stat().st_ino == live_inode
+    assert post_pub_marker.exists()
+    assert host.binding == PRED_IMAGE
+    assert host.running and host.broker_running
+
+
+def test_broker_b8_transient_retry_recovers_to_committed(tmp_path: Path) -> None:
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    calls = {"n": 0}
+
+    def flaky_acceptance(**kwargs: Any) -> dict[str, Any]:
+        calls["n"] += 1
+        return _fail_acceptance() if calls["n"] == 1 else _pass_acceptance()
+
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
+        expected_broker_owner=None, volatile_run_dir=run_dir,
+        acceptance_fn=flaky_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    assert engine.prepare(target, baseline, tar_path)["phase"] == B3
+    tx = store.read()
+    assert tx is not None
+    backup_dir = store.backup_dir_for(tx["transaction_id_sha256"])
+    from n3w_t1_core_updater_broker_backup import create_broker_backup
+    meta = create_broker_backup(data_dir, backup_dir, expected_owner=None)
+    for phase in (B4, B5, B6, B7, B8):
+        tx["phase"] = phase
+        store.write(tx)
+    tx["target_writes_possible"] = True
+    tx["recovery_required"] = True
+    tx["broker_backup"] = {"backup_dir": meta["backup_dir"], "dynsec_summary": meta["dynsec_summary"]}
+    store.write(tx)
+    host.binding = TARGET_IMAGE
+
+    tick1 = engine.advance_or_recover(pending_only=True)
+    assert tick1["phase"] == B8
+    assert tick1["status"] == "RECOVERING"
+    assert tick1["acceptance_attempts"] == 1
+
+    tick2 = engine.advance_or_recover(pending_only=True)
+    assert tick2["phase"] == B10A
+    assert tick2["status"] == "COMMITTED"
+    assert tick2["acceptance_attempts"] == 2
+
+
+def test_broker_cli_and_recovery_startup_entrypoints_are_wired(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    store = BrokerStateStore(tmp_path / "state")
+    monkeypatch.setattr(updater_cli, "BrokerOtaEngine", lambda host=None: BrokerOtaEngine(store=store, require_root=False))
+    assert updater_cli.main(["broker-status"]) == 0
+    assert updater_cli.main(["broker-check-start"]) == 0
+    assert updater_cli.main(["broker-check-cert-lifecycle"]) == 0
+
+    import n3w_t1_core_updater_broker as broker_mod
+    monkeypatch.setattr(broker_mod, "BrokerOtaEngine", lambda host=None: BrokerOtaEngine(store=store, require_root=False))
+    assert recovery_startup.cli(["--check-broker-start"]) == 0
+    assert recovery_startup.cli(["--check-broker-cert-lifecycle"]) == 0
