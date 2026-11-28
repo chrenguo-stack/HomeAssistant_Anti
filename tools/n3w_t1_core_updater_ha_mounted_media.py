@@ -731,13 +731,15 @@ class HaMountedBackupProvider:
         ))
         return record
 
-    def verify_backup(self, record: HaDataBackupRecord) -> HaDataBackupRecord:
+    def verify_backup(
+        self, record: HaDataBackupRecord, *, allow_read_only: bool = False,
+    ) -> HaDataBackupRecord:
         current = self._document()
         if current["phase"] == U7:
             self._require_stopped(current)
         elif current.get("install_recovery_materials", {}).get("backup") != record.public():
             raise UpdaterV2Error("ha_data_backup_record_unbound")
-        with self._backup_directory(current) as directory:
+        with self._backup_directory(current, allow_read_only=allow_read_only) as directory:
             return self.backup.verify(directory, current["transaction_id_sha256"], record)
 
     def verify_rollback_materials(self, *, data_restore: bool) -> None:
@@ -750,7 +752,7 @@ class HaMountedBackupProvider:
             _verify_archive(directory, "predecessor.tar", predecessor)
         if data_restore:
             record = backup_record_from_document(current["install_recovery_materials"]["backup"])
-            if self.verify_backup(record) != record:
+            if self.verify_backup(record, allow_read_only=True) != record:
                 raise UpdaterV2Error("ha_usb_rollback_data_backup_identity_drift")
         if self._document() != current:
             raise UpdaterV2Error("ha_usb_rollback_material_transaction_changed")
