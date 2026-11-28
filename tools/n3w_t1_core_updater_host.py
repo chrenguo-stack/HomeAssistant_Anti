@@ -790,6 +790,7 @@ class LocalHost:
 
     def observe_state_v2(self) -> dict[str, Any]:
         owner_state = self._systemctl("is-active", SERVICES_UNIT)
+        broker_owner_state = self._systemctl("is-active", BROKER_UNIT)
         counts = {
             name: self._running_count(name)
             for name in ("manager", "homeassistant", "broker")
@@ -797,6 +798,7 @@ class LocalHost:
         bindings, binding_modes = self._image_binding_authority_v2()
         base = {
             "services_owner_state": owner_state,
+            "broker_owner_state": broker_owner_state,
             "running_counts": counts,
             "image_bindings": bindings,
             "image_binding_modes": binding_modes,
@@ -811,6 +813,17 @@ class LocalHost:
             return {
                 **base,
                 "application_state": "stopped",
+                "snapshot": None,
+                "health_state": "NOT_RUNNING",
+            }
+        if (
+            owner_state in {"inactive", "failed"}
+            and broker_owner_state in {"inactive", "failed"}
+            and counts == {"manager": 0, "homeassistant": 0, "broker": 0}
+        ):
+            return {
+                **base,
+                "application_state": "broker_and_services_stopped",
                 "snapshot": None,
                 "health_state": "NOT_RUNNING",
             }
@@ -835,6 +848,35 @@ class LocalHost:
             "snapshot": None,
             "health_state": "FAILED",
         }
+
+    def docker_volume_names(self) -> tuple[str, ...]:
+        raw = self._run(
+            ("docker", "volume", "ls", "--format", "{{.Name}}"),
+            timeout=30,
+        ).stdout.decode()
+        return tuple(sorted(line.strip() for line in raw.splitlines() if line.strip()))
+
+    def root_available_bytes(self, path: Path = Path("/var/lib")) -> int:
+        stats = os.statvfs(path)
+        return int(stats.f_bavail * stats.f_frsize)
+
+    def broker_listener_endpoints(self, port: int) -> tuple[str, ...]:
+        raw = self._run(
+            ("ss", "-H", "-ltn", "sport", "=", f":{port}"),
+            timeout=15,
+        ).stdout.decode()
+        endpoints: list[str] = []
+        for line in raw.splitlines():
+            parts = line.split()
+            if len(parts) >= 4:
+                endpoints.append(parts[3])
+        return tuple(sorted(endpoints))
+
+    def broker_ingress_guard_active(self) -> bool:
+        return self._systemctl("is-active", BROKER_INGRESS_GUARD_UNIT) == "active"
+
+    def broker_cert_lifecycle_active(self) -> bool:
+        return self._systemctl("is-active", CERT_LIFECYCLE_UNIT) == "active"
 
     def inspect_v2(self) -> dict[str, Any]:
         snapshot = self.observe_v2()
