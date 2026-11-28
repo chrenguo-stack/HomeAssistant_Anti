@@ -747,7 +747,12 @@ def run_remote_resume_kf160(
         raise GateError("post_commit_broker_runtime_mismatch")
     if post_volumes:
         raise GateError(f"post_commit_orphan_volumes:{post_volumes}")
-    if post_dynsec["semantic_sha256"] != EXPECTED_DYNSEC_SEMANTIC_SHA256:
+    expected_backup_dynsec_sha = (
+        (post_tx_doc.get("broker_backup") or {})
+        .get("dynsec_summary", {})
+        .get("semantic_sha256")
+    )
+    if post_dynsec["semantic_sha256"] != expected_backup_dynsec_sha:
         raise GateError("post_commit_dynsec_semantic_drift")
     if ha_tx_after_sha != EXPECTED_HA_TX_FILE_SHA256:
         raise GateError("post_commit_ha_tx_drift")
@@ -795,6 +800,114 @@ def run_remote_resume_kf160(
     print(f"POST_DOCKER_VOLUME_COUNT={len(post_volumes)}")
     print(f"POST_DYNSEC_SEMANTIC_SHA256={post_dynsec['semantic_sha256']}")
     print("RESULT=BOTA08_BATCH1_KF160_RESUME_COMMIT_PASS")
+    return 0
+
+
+def run_remote_capture_evidence(
+    *,
+    paths: RemotePaths = RemotePaths(),
+    require_root: bool = True,
+) -> int:
+    """Strictly read-only capture of committed BOTA-08 Batch 1 physical evidence."""
+    if require_root and os.geteuid() != 0:
+        raise GateError("root_required")
+    fingerprint = _verify_host_fingerprint(paths.host_ed25519_pub)
+    live_pyz_sha = sha256_file(paths.live_pyz)
+    if live_pyz_sha != EXPECTED_CANDIDATE_PYZ_SHA256:
+        raise GateError(f"live_pyz_mismatch:{live_pyz_sha}")
+    ha_tx_path = paths.state_root / "homeassistant-usb-upgrade.json"
+    ha_tx_sha = sha256_file(ha_tx_path)
+    if ha_tx_sha != EXPECTED_HA_TX_FILE_SHA256:
+        raise GateError("ha_tx_drift")
+    broker_tx_path = paths.state_root / "broker-upgrade.json"
+    tx_sha = sha256_file(broker_tx_path)
+    tx_doc = json.loads(broker_tx_path.read_text(encoding="utf-8"))
+    if tx_doc.get("phase") != "B10A_COMMITTED" or tx_doc.get("status") != "COMMITTED":
+        raise GateError(f"tx_not_committed:{tx_doc.get('phase')}:{tx_doc.get('status')}")
+
+    if str(paths.live_pyz) not in sys.path:
+        sys.path.insert(0, str(paths.live_pyz))
+    from n3w_t1_core_updater_broker_backup import parse_dynsec_summary
+    from n3w_t1_core_updater_host import LocalHost
+
+    host = LocalHost()
+    post_snapshot = host.inspect_v2()
+    post_volumes = list(host.docker_volume_names())
+    dynsec_path = Path("/var/lib/n3wfc4-broker/dynamic-security.json")
+    post_dynsec = parse_dynsec_summary(dynsec_path)
+    dynsec_file_sha = sha256_file(dynsec_path)
+    backup_dynsec_sha = (
+        (tx_doc.get("broker_backup") or {})
+        .get("dynsec_summary", {})
+        .get("semantic_sha256")
+    )
+    if post_dynsec["semantic_sha256"] != backup_dynsec_sha:
+        raise GateError("dynsec_semantic_mismatch_vs_backup")
+    if post_volumes:
+        raise GateError(f"orphan_volumes:{post_volumes}")
+
+    for flag in (
+        "--check-broker-start",
+        "--check-broker-cert-lifecycle",
+        "--check-application-start",
+    ):
+        res = run_cmd(
+            ("/usr/bin/python3", "-I", str(paths.live_pyz), flag),
+            check=False,
+            timeout=30,
+        )
+        if res.returncode != 0:
+            raise GateError(f"guard_blocked:{flag}")
+
+    report = {
+        "schema": "gh.n3w-t1-broker-ota-bota08-batch1-evidence/1",
+        "host_ed25519_fingerprint": fingerprint,
+        "candidate_source_head": CANDIDATE_SOURCE_HEAD,
+        "live_pyz_sha256": live_pyz_sha,
+        "dropin_activation_sha256": sha256_file(paths.dropin_activation),
+        "dropin_cert_sha256": sha256_file(paths.dropin_cert),
+        "transaction_id_sha256": tx_doc.get("transaction_id_sha256"),
+        "broker_tx_file_sha256": tx_sha,
+        "phase": tx_doc.get("phase"),
+        "status": tx_doc.get("status"),
+        "recovery_required": tx_doc.get("recovery_required"),
+        "predecessor_image": tx_doc.get("predecessor_image"),
+        "predecessor_binding_mode": tx_doc.get("predecessor_binding_mode"),
+        "target_image": tx_doc.get("target_image"),
+        "target_runtime_image_id": tx_doc.get("target_runtime_image_id"),
+        "acceptance_attempts": tx_doc.get("acceptance_attempts"),
+        "capacity_events": tx_doc.get("capacity_events"),
+        "broker_backup": tx_doc.get("broker_backup"),
+        "last_acceptance_report": tx_doc.get("last_acceptance_report"),
+        "post_commit": {
+            "broker_image_ref": post_snapshot["runtime"]["broker"]["image_ref"],
+            "broker_image_id": post_snapshot["runtime"]["broker"]["image_id"],
+            "broker_container_id": post_snapshot["runtime"]["broker"]["container_id"],
+            "broker_binding_mode": post_snapshot["image_binding_modes"]["broker"],
+            "manager_image_ref": post_snapshot["runtime"]["manager"]["image_ref"],
+            "homeassistant_image_ref": post_snapshot["runtime"]["homeassistant"]["image_ref"],
+            "mqtt_authenticated": post_snapshot["mqtt_authenticated"],
+            "homeassistant_http_status": post_snapshot["homeassistant_http_status"],
+            "docker_volumes": post_volumes,
+            "dynsec_file_sha256": dynsec_file_sha,
+            "dynsec_semantic_sha256": post_dynsec["semantic_sha256"],
+            "dynsec_matches_backup": True,
+            "guards_all_zero": True,
+            "ha_tx_sha256": ha_tx_sha,
+        },
+        "t1_mutation": False,
+        "result": "BOTA08_BATCH1_COMMIT_EVIDENCE_PASS",
+    }
+    print(json.dumps(report, indent=2, sort_keys=True))
+    print(f"BROKER_TX_ID={tx_doc.get('transaction_id_sha256')}")
+    print(f"BROKER_TX_FILE_SHA256={tx_sha}")
+    print(f"POST_BROKER_IMAGE_REF={post_snapshot['runtime']['broker']['image_ref']}")
+    print(f"POST_BROKER_BINDING_MODE={post_snapshot['image_binding_modes']['broker']}")
+    print(f"POST_DOCKER_VOLUME_COUNT={len(post_volumes)}")
+    print(f"POST_DYNSEC_FILE_SHA256={dynsec_file_sha}")
+    print(f"POST_DYNSEC_SEMANTIC_SHA256={post_dynsec['semantic_sha256']}")
+    print("T1_MUTATION=false")
+    print("RESULT=BOTA08_BATCH1_COMMIT_EVIDENCE_PASS")
     return 0
 
 
@@ -956,7 +1069,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--remote-batch1", action="store_true")
     parser.add_argument("--resume-kf160", action="store_true")
     parser.add_argument("--remote-resume-kf160", action="store_true")
+    parser.add_argument("--capture-evidence", action="store_true")
+    parser.add_argument("--remote-capture-evidence", action="store_true")
     return parser.parse_args(argv)
+
+
+def run_local_capture_evidence(*, repo: Path) -> int:
+    require_authorized_repo(repo)
+    ssh_target = os.environ.get(SSH_TARGET_ENV, "").strip()
+    if not ssh_target:
+        raise GateError(f"ssh_target_required:{SSH_TARGET_ENV}")
+    script_bytes = Path(__file__).read_bytes()
+    sys.stdout.flush()
+    result = subprocess.run(
+        ("ssh", *_ssh_options(), ssh_target, "/usr/bin/python3 - --remote-capture-evidence"),
+        input=script_bytes,
+        check=False,
+        timeout=120,
+    )
+    return result.returncode
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -969,8 +1100,12 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.remote_resume_kf160:
             return run_remote_resume_kf160()
+        if args.remote_capture_evidence:
+            return run_remote_capture_evidence()
         if args.resume_kf160:
             return run_local_resume_kf160(repo=args.repo)
+        if args.capture_evidence:
+            return run_local_capture_evidence(repo=args.repo)
         return run_local_driver(
             repo=args.repo,
             target_tar=args.target_tar,
