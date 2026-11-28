@@ -69,7 +69,7 @@ If switching to a fresh conversation for spare-T1 physical preflight (`BOTA-07`)
 >
 > 请进入 **`BOTA-07`（备用 T1 只读预检）**：
 > 1. 先准备受控只读预检脚本（核查备用 T1 实时 `GH_BROKER_IMAGE`、运行中的 `local/n3w-mosquitto:2.1.2-3184566d`、`/var/lib/n3wfc4-broker` 大小与权限、`/` 剩余空间、`n3wfc4-broker-ingress-guard.service`、`n3wfc4-broker-certificate-lifecycle`、Docker volumes 及 `ha-recovery.pyz` 现状），并在 Mac 上获取真实 ARM64 `eclipse-mosquitto:2.1.4-alpine` 导出包以冻结 `infra/n3w-t1/upgrades/broker-2.1.4.json`；
-> 2. 提醒：我的 Mac 使用 zsh（命令中禁止包含 `#` 注释行，连接备用 T1 `root@192.168.68.195` 使用交互式密码登录；如遇 GitHub HTTP/2 断连则用 `git -c http.version=HTTP/1.1 pull`）；在 VM 中跑 pytest 需使用 `/dev/shm` 作为 `TMPDIR`/`--basetemp`。
+> 2. 提醒：我的 Mac 使用 zsh（命令中禁止包含 `#` 注释行，连接备用 T1 `<SPARE_T1_SSH_TARGET>` 使用交互式密码登录；如遇 GitHub HTTP/2 断连则用 `git -c http.version=HTTP/1.1 pull`）；在 VM 中跑 pytest 需使用 `/dev/shm` 作为 `TMPDIR`/`--basetemp`。
 > 3. 完成 `BOTA-07` 并归档前不得自动进入 `BOTA-08` 实机写入。
 
 ---
