@@ -1,0 +1,199 @@
+# N3-W T1 Core Stack OTA V1.3 — Broker OTA 阶段执行计划 (2026-11-27)
+
+> 本计划遵循 `docs/development/STAGE_EXECUTION_PLAN_STANDARD.md` 与 `docs/development/templates/STAGE_EXECUTION_PLAN_TEMPLATE.md` 规范。
+> 产品架构上位权威：`docs/development/N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.3_20261123.md`。
+> 技术详细设计权威：`docs/development/N3W_T1_BROKER_OTA_V1_3_ARCHITECTURE_AND_DESIGN_20261127.md`。
+
+---
+
+## 1. 计划身份
+
+```text
+PLAN_ID=N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA_PLAN_20261127
+PLAN_VERSION=1.0
+PLAN_STATUS=DRAFT_AWAITING_USER_APPROVAL
+
+LONG_TERM_GOAL=完成 T1_Core_Stack OTA V1.3 全栈四组件（Manager、HomeAssistant、Broker、Updater）及多组件整套提交的产品级交付
+STAGE_GOAL=完成 Broker（Mosquitto）单组件 OTA 的设计、源码实现、确定性模拟与 Docker 隔离验证、备用 T1 实机物理验收及闭环归档，同时保证已验收的 Home Assistant V1.3 与 Manager Generic V2 路径零回归
+
+TARGET_REPOSITORY=chrenguo-stack/HomeAssistant_Anti
+BRANCH=feat/t1-broker-ota-v1-3-20261127
+BASE_LOCKED_HA_V1_3_HEAD=676985216d6b653ff790d9f1109d0bc48ef15bf2
+TASK_CHAIN_MUTATION_ALLOWED=false
+```
+
+- 上位路线 / 产品 authority：`docs/development/N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.3_20261123.md`
+- 技术设计 authority：`docs/development/N3W_T1_BROKER_OTA_V1_3_ARCHITECTURE_AND_DESIGN_20261127.md`
+- 创建原因：HA 单组件 OTA R8 物理验收已 `CLOSED_PASS`（`UNARCHIVED_CRITICAL_RESULT_COUNT=0`）且 A2 本地全量等价 CI 验证全绿，按 V1.3 附录 A 顺序正式开启 Broker OTA 首次设计、开发与测试阶段。
+- 适用范围：斐讯 T1 上 `local/n3w-mosquitto:*`（`linux/arm64`）单组件 OTA 及其宿主恢复引擎、数据备份/原子恢复与安全边界验收。
+
+---
+
+## 2. 范围
+
+### IN_SCOPE
+- Broker 单组件 OTA 状态机（`B0`–`B10A`/`B10B`）、宿主事务锁与 HA/Manager 事务互斥。
+- `/var/lib/n3wfc4-broker`（`dynamic-security.json` + `mosquitto.db`）静止快照、动态 `/` 容量准入与幂等原子恢复（无需 U 盘）。
+- `LocalHost.observe_state_v2()` 对 Broker 停服态的精确分类，以及 `n3wfc4-broker-activation.service` boot-guard 与证书生命周期定时任务互斥。
+- V1.3 第 6 节 Broker 业务验收与负向安全边界校验（TLS 8883 + SNI、匿名/错密码拒绝、1883/8883 认证连接、DynSec 语义连续性、ingress guard、零多余匿名 volume、Manager/HA 应用收敛）。
+- 完整单元测试、中断/重启确定性模拟、本地 Docker 真实 Mosquitto 容器隔离验证。
+- （经独立授权后）备用 T1 只读预检与实机物理验收（正常提交、真实故障注入自动回滚、`SIGKILL` 与真实 `reboot` 断电续办）。
+
+### OUT_OF_SCOPE
+- 修改已闭环的 Home Assistant OTA V1.3 行为或破坏 Manager Generic V2 既有测试。
+- 多组件组合整套提交（`Broker + Manager` / `Broker + HA`）— 列为本阶段闭环后的下一独立阶段。
+- `T1_Core_Updater` 自身签名自更新交付链路 — 列为独立后续阶段。
+- R9 普通用户 UI 端到端验收、R10 合并至正式主仓库 `chrenguo-stack/HomeAssistant`、打正式发布标签或生产 T1 推送。
+
+---
+
+## 3. 完整任务链
+
+```text
+TASK_CHAIN=
+BOTA-01 (架构与详细设计 + 阶段执行计划)
+→ BOTA-02 (Broker 目标镜像候选冻结 & 持久数据前后向兼容性 Docker 实验室验证)
+→ BOTA-03 (宿主状态分类修复 + /var/lib/n3wfc4-broker 备份/原子恢复 + 动态 / 容量准入)
+→ BOTA-04 (Broker 验收与负向安全边界校验器实现 + Docker 真实 Mosquitto 集成测试)
+→ BOTA-05 (Broker 自治事务与断电/重启恢复引擎 + Boot-Guard/证书互斥 + 全中断模拟矩阵)
+→ BOTA-06 (本地全量等价 CI + 独立源码复核 + 确定性部署候选包构建)
+→ BOTA-07 (备用 T1 只读预检 — 需单独明确授权)
+→ BOTA-08 (备用 T1 Broker OTA 实机物理验收 — 需单独明确授权)
+→ BOTA-09 (Broker OTA 最终验收结论与归档闭环)
+
+INITIAL_TASK=BOTA-01
+```
+
+---
+
+## 4. 任务节点
+
+### BOTA-01 — 架构与详细设计 + 阶段执行计划
+```text
+TASK_ID=BOTA-01
+GOAL=完成现有 Broker 运行基线与 Generic V2 源码只读审计，输出可落地的 Broker OTA 详细设计与完整阶段执行计划
+PRECONDITIONS=HA V1.3 R8 CLOSED_PASS (UNARCHIVED_CRITICAL_RESULT_COUNT=0) 且 A2 本地全量等价 CI PASS
+ACTIONS=1. 只读审计 Broker 运行配置、systemd、证书生命周期、ingress guard 与 Generic V2 源码 6 处缺口；2. 编写设计文档与阶段执行计划并推送至 HomeAssistant_Anti 分支；3. 提交用户审阅确认设计决策
+EXIT_CRITERIA=设计文档与阶段计划归档入仓、安全扫描 PASS、用户确认进入实现阶段
+EVIDENCE=N3W_T1_BROKER_OTA_V1_3_ARCHITECTURE_AND_DESIGN_20261127.md + 本计划文档
+NEXT_TASK=BOTA-02
+STOP_BOUNDARY=等待用户审阅设计方案并确认启动 BOTA-02（不修改任何产品源码、不触碰 T1）
+```
+
+### BOTA-02 — Broker 目标镜像候选冻结 & 兼容性验证
+```text
+TASK_ID=BOTA-02
+GOAL=确定备用 T1 实机验收使用的真实 ARM64 Mosquitto 前代/目标版本对，并在本地 Docker 隔离环境中证明配置、DynSec 与 mosquitto.db 前后向兼容
+PRECONDITIONS=BOTA-01 通过用户确认
+ACTIONS=1. 核查官方 eclipse-mosquitto ARM64 可用版本（对比当前 2.1.2-3184566d）；2. 在本地隔离 Docker 中验证目标镜像加载 mosquitto.conf、dynamic-security.json、TLS 8883、mosquitto.db 升降级读写兼容且零多余匿名 volume；3. 冻结 target manifest 与 compatibility review JSON
+EXIT_CRITERIA=目标版本对、兼容证明与 target manifest 冻结入仓，测试全绿
+EVIDENCE=infra/n3w-t1/upgrades/broker-*.json + 隔离兼容性验证测试与记录
+NEXT_TASK=BOTA-03
+STOP_BOUNDARY=仅本地与仓库文档/manifest/测试，不触碰 T1
+```
+
+### BOTA-03 — 宿主状态分类、数据备份/原子恢复与动态容量准入
+```text
+TASK_ID=BOTA-03
+GOAL=修复 observe_state_v2() 在 Broker 停服时的 UNRESOLVED 缺陷，实现 /var/lib/n3wfc4-broker 静止快照、动态 / 容量准入与幂等原子恢复
+PRECONDITIONS=BOTA-02 PASS
+ACTIONS=1. 扩展 tools/n3w_t1_core_updater_host.py 支持 Broker 停服/单活态精确分类与 Docker volume 集合盘点；2. 实现 tools/n3w_t1_core_updater_broker_state.py 与 tools/n3w_t1_core_updater_broker_backup.py（含 1883:1883 权限保护、SHA256 清单、DynSec 语义摘要、STAGING->PUBLISHED->CLEANED 原子交换）；3. 补齐 V2StateStore 互斥守卫与 RED->GREEN 单元测试
+EXIT_CRITERIA=Broker 备份/恢复/容量/停服分类单测全绿，且既有 408+ HA/V2 回归测试零失败
+EVIDENCE=对应源码 + tests/tools/test_n3w_t1_core_updater_broker_*.py 全绿输出
+NEXT_TASK=BOTA-04
+STOP_BOUNDARY=不触碰 T1
+```
+
+### BOTA-04 — Broker 验收与负向安全边界校验器
+```text
+TASK_ID=BOTA-04
+GOAL=实现符合 V1.3 第 6 节的 Broker 业务验收与负向安全边界校验器，并在本地真实 Docker Mosquitto 容器中通过正反对照测试
+PRECONDITIONS=BOTA-03 PASS
+ACTIONS=1. 实现 tools/n3w_t1_core_updater_broker_acceptance.py：实时 TLS 1.2+ armbian:8883 握手、1883/8883 匿名拒绝、错密码拒绝、HA(1883)/Manager(8883) 认证连接、DynSec 成员语义一致、loopback-1883 与 ingress-guard 检查、零多余 Docker volume 检查；2. 编写基于真实 Docker Mosquitto 容器的正反对照集成测试（验证放开匿名/坏证书/缺角色均能被拦截）
+EXIT_CRITERIA=单测与本地 Docker 真实 Mosquitto 正反对照集成测试全部 PASS
+EVIDENCE=tools/n3w_t1_core_updater_broker_acceptance.py + 单元与 Docker 集成测试全绿输出
+NEXT_TASK=BOTA-05
+STOP_BOUNDARY=仅本地 Docker 测试，不触碰 T1
+```
+
+### BOTA-05 — Broker 自治事务引擎、Boot-Guard 与中断/重启模拟矩阵
+```text
+TASK_ID=BOTA-05
+GOAL=实现完整 B0-B10A/B10B 事务引擎，接入现有宿主 startup/retry 恢复循环、Broker boot-guard 与证书生命周期互斥，完成全边界崩溃/重启模拟验证
+PRECONDITIONS=BOTA-04 PASS
+ACTIONS=1. 实现 tools/n3w_t1_core_updater_broker.py 并接入 t1-core-updater CLI 与宿主 recovery startup/retry 循环；2. 添加 n3wfc4-broker-activation.service.d/ota-broker-recovery.conf boot-guard 与证书生命周期活跃事务互斥；3. 编写确定性模拟测试覆盖 B1-B10 全阶段中断、SIGKILL、重启、DATA_RESTORE PUBLISHED 后二次中断、动态 / 容量不足与终态不可重放
+EXIT_CRITERIA=全边界中断/重启模拟矩阵 PASS，终态严格仅 COMMITTED 或 ROLLED_BACK，无孤立模块
+EVIDENCE=对应源码 + systemd drop-in + 全中断模拟测试集全绿输出
+NEXT_TASK=BOTA-06
+STOP_BOUNDARY=不触碰 T1
+```
+
+### BOTA-06 — 本地全量等价 CI、独立源码复核与确定性候选包
+```text
+TASK_ID=BOTA-06
+GOAL=完成收敛后代码头的全量等价 CI 验证、独立安全/架构源码复核、systemd-analyze verify 及确定性宿主安装包构建
+PRECONDITIONS=BOTA-05 PASS
+ACTIONS=1. 运行全量 pytest（含既有 408+ HA/Manager 测试 + 全部新增 Broker 测试 + Docker 真实 Mosquitto 集成测试）；2. 运行 public-repository-safety 全仓扫描；3. 构建确定性部署候选包并记录 exact SHA256 与 manifest；4. 归档复核报告
+EXIT_CRITERIA=全量测试 0 失败、公开安全扫描 PASS、systemd verify PASS、候选包摘要锁定
+EVIDENCE=BOTA-06 复核与构建归档文档 + 候选包 SHA256
+NEXT_TASK=BOTA-07
+STOP_BOUNDARY=在进入备用 T1 只读预检前必须停止并请求用户明确授权
+```
+
+### BOTA-07 — 备用 T1 只读预检（需单独授权）
+```text
+TASK_ID=BOTA-07
+GOAL=零写入核查备用 T1 实时 Broker 镜像、GH_BROKER_IMAGE 动态绑定、/var/lib/n3wfc4-broker 大小与权限、/ 可用空间、证书生命周期与 ingress guard 基线
+PRECONDITIONS=BOTA-06 CLOSED_PASS 且获得用户明确只读预检授权
+ACTIONS=在备用 T1 上运行受控只读预检脚本并归档完整基线证据
+EXIT_CRITERIA=备用 T1 基线满足全部 Broker OTA 准入条件且 LIVE_T1_MUTATION=false
+EVIDENCE=BOTA-07 只读预检归档报告
+NEXT_TASK=BOTA-08
+STOP_BOUNDARY=预检 PASS 不构成写入授权；进入 BOTA-08 前必须停止并请求实机写入授权
+```
+
+### BOTA-08 — 备用 T1 Broker OTA 实机物理验收（需单独授权）
+```text
+TASK_ID=BOTA-08
+GOAL=在备用 T1 真实硬件上完成 Broker OTA 正常升级提交、真实故障自动回滚（含 /var/lib/n3wfc4-broker 数据金丝雀恢复）、容量不足拦截及 SIGKILL + 真实整机 reboot 中断续办验收
+PRECONDITIONS=BOTA-07 CLOSED_PASS 且获得用户明确实机写入/重启授权
+ACTIONS=分批执行：1. 正常 B10A 提交 + 正负向安全边界实测；2. 真实故障注入 B10B 回滚（含 /var/lib/n3wfc4-broker 金丝雀消除与原版还原）；3. B5 停服 SIGKILL、B7 真实 reboot、B9 PUBLISHED 二次中断、B10A 提交后真实 reboot 不变性验证
+EXIT_CRITERIA=全部实机验收场景 PASS，系统健康收敛，无孤立容器/匿名 volume 泄漏，所有实机证据归档入仓
+EVIDENCE=BOTA-08 实机验收归档报告与全部终态事务 SHA256
+NEXT_TASK=BOTA-09
+STOP_BOUNDARY=实机全部证据归档后方可进入 BOTA-09
+```
+
+### BOTA-09 — Broker OTA 最终验收结论与阶段闭环
+```text
+TASK_ID=BOTA-09
+GOAL=完成源码、候选包、测试与实机事务的独立追溯审计，输出 Broker OTA 最终验收结论并关闭本阶段
+PRECONDITIONS=BOTA-08 CLOSED_PASS 且 UNARCHIVED_CRITICAL_RESULT_COUNT=0
+ACTIONS=独立核对源码头、部署包 SHA256、已知故障防护与实机终态事务；更新 N3W_CURRENT_STATE.md 与本计划状态为 CLOSED
+EXIT_CRITERIA=所有 STAGE_EXIT_CRITERIA 满足，UNARCHIVED_CRITICAL_RESULT_COUNT=0
+EVIDENCE=Broker OTA 最终验收结论文档 + N3W_CURRENT_STATE.md 同步提交
+NEXT_TASK=STAGE_CLOSED (下游独立授权：多组件整套提交 / Updater 自更新 / R9 / R10)
+STOP_BOUNDARY=阶段闭环停止，不自动开启多组件组合、Updater 自更新、R9 或 R10
+```
+
+---
+
+## 5. 阶段完成条件
+
+```text
+STAGE_EXIT_CRITERIA=
+- Broker 单组件 OTA 详细设计与 B0-B10A/B10B 事务实现严格满足 V1.3 产品架构与 module-lifecycle-rules.md
+- 已验收的 Home Assistant OTA V1.3 与 Manager Generic V2 全量回归测试零退化
+- 本地 Docker 真实 Mosquitto 集成测试证明 TLS 8883+SNI、匿名/错密码拒绝、DynSec 语义连续性与零多余匿名 volume
+- 备用 T1 实机验收通过正常 B10A 提交、真实故障 B10B 回滚（含 /var/lib/n3wfc4-broker 原子恢复）、动态 / 容量拦截及 SIGKILL / 真实 reboot 中断续办
+- 用户侧终态合同严格仅两种（COMMITTED / ROLLED_BACK），无 FAILED_EMERGENCY 暴露
+- 源码、测试、确定性候选包、实机事务与归档记录相互绑定，UNARCHIVED_CRITICAL_RESULT_COUNT=0
+```
+
+---
+
+## 6. 任务链变更记录
+
+| Revision | Commit | Change | Reason | Current State synchronized |
+|---|---|---|---|---|
+| v1.0 | pending | 初始 Broker OTA V1.3 阶段执行计划（`BOTA-01`–`BOTA-09`） | HA OTA V1.3 R8 闭环 + A2 全量校验 PASS 后正式启动 Broker OTA 设计阶段 | 待 `BOTA-01` 审阅确认后激活同步 |
