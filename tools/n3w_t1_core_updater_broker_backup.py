@@ -101,27 +101,49 @@ def parse_dynsec_summary(path: Path) -> dict[str, Any]:
     roles_raw = doc.get("roles")
     groups_raw = doc.get("groups", [])
     default_acl = doc.get("defaultACLAccess")
+    anonymous_group = doc.get("anonymousGroup")
 
     if not isinstance(clients_raw, list) or not isinstance(roles_raw, list):
         raise UpdaterV2Error("broker_dynsec_structure_invalid")
     if not isinstance(groups_raw, list):
         raise UpdaterV2Error("broker_dynsec_groups_invalid")
 
+    def _priority_sort_key(value: Any) -> tuple[int, str]:
+        return (0, str(value)) if value is not None else (1, "")
+
     clients: list[dict[str, Any]] = []
     for entry in clients_raw:
         if not isinstance(entry, dict) or not isinstance(entry.get("username"), str):
             raise UpdaterV2Error("broker_dynsec_client_entry_invalid")
-        role_names = sorted(
-            str(role["rolename"])
-            for role in (entry.get("roles") or [])
-            if isinstance(role, dict) and isinstance(role.get("rolename"), str)
+        client_roles = sorted(
+            (
+                {
+                    "rolename": str(role["rolename"]),
+                    "priority": role.get("priority"),
+                }
+                for role in (entry.get("roles") or [])
+                if isinstance(role, dict) and isinstance(role.get("rolename"), str)
+            ),
+            key=lambda item: (item["rolename"], _priority_sort_key(item["priority"])),
+        )
+        client_groups = sorted(
+            (
+                {
+                    "groupname": str(group["groupname"]),
+                    "priority": group.get("priority"),
+                }
+                for group in (entry.get("groups") or [])
+                if isinstance(group, dict) and isinstance(group.get("groupname"), str)
+            ),
+            key=lambda item: (item["groupname"], _priority_sort_key(item["priority"])),
         )
         clients.append(
             {
                 "username": entry["username"],
                 "clientid": entry.get("clientid"),
                 "disabled": bool(entry.get("disabled", False)),
-                "roles": role_names,
+                "roles": client_roles,
+                "groups": client_groups,
             }
         )
     clients.sort(key=lambda item: item["username"])
@@ -136,11 +158,17 @@ def parse_dynsec_summary(path: Path) -> dict[str, Any]:
                     "acltype": acl.get("acltype"),
                     "topic": acl.get("topic"),
                     "allow": acl.get("allow"),
+                    "priority": acl.get("priority"),
                 }
                 for acl in (entry.get("acls") or [])
                 if isinstance(acl, dict)
             ),
-            key=lambda a: (str(a["acltype"]), str(a["topic"]), str(a["allow"])),
+            key=lambda a: (
+                str(a["acltype"]),
+                str(a["topic"]),
+                str(a["allow"]),
+                _priority_sort_key(a["priority"]),
+            ),
         )
         roles.append({"rolename": entry["rolename"], "acls": acls})
     roles.sort(key=lambda item: item["rolename"])
@@ -149,14 +177,33 @@ def parse_dynsec_summary(path: Path) -> dict[str, Any]:
     for entry in groups_raw:
         if not isinstance(entry, dict) or not isinstance(entry.get("groupname"), str):
             raise UpdaterV2Error("broker_dynsec_group_entry_invalid")
+        group_roles = sorted(
+            (
+                {
+                    "rolename": str(r["rolename"]),
+                    "priority": r.get("priority"),
+                }
+                for r in (entry.get("roles") or [])
+                if isinstance(r, dict) and isinstance(r.get("rolename"), str)
+            ),
+            key=lambda item: (item["rolename"], _priority_sort_key(item["priority"])),
+        )
+        group_clients = sorted(
+            (
+                {
+                    "username": str(c["username"]),
+                    "priority": c.get("priority"),
+                }
+                for c in (entry.get("clients") or [])
+                if isinstance(c, dict) and isinstance(c.get("username"), str)
+            ),
+            key=lambda item: (item["username"], _priority_sort_key(item["priority"])),
+        )
         groups.append(
             {
                 "groupname": entry["groupname"],
-                "roles": sorted(
-                    str(r["rolename"])
-                    for r in (entry.get("roles") or [])
-                    if isinstance(r, dict) and isinstance(r.get("rolename"), str)
-                ),
+                "roles": group_roles,
+                "clients": group_clients,
             }
         )
     groups.sort(key=lambda item: item["groupname"])
@@ -166,6 +213,7 @@ def parse_dynsec_summary(path: Path) -> dict[str, Any]:
         "roles": roles,
         "groups": groups,
         "defaultACLAccess": default_acl,
+        "anonymousGroup": anonymous_group,
     }
     return {
         "client_count": len(clients),
@@ -435,29 +483,58 @@ def restore_broker_backup(
     staged_name = f".{live_data_dir.name}.restore.{tx_id[:16]}"
     staged_dir = parent / staged_name
 
-    # Idempotent resume after PUBLISHED: never swap or overwrite a second time!
-    if isinstance(existing_restore_state, dict) and existing_restore_state.get("step") in {
-        "PUBLISHED",
-        "CLEANED",
-    }:
-        live_dev, live_ino = _directory_inode(live_data_dir)
-        expected_ino = existing_restore_state.get("published_inode")
-        if expected_ino is not None and live_ino != expected_ino:
-            raise UpdaterV2Error("broker_restore_published_inode_drift")
-        parse_dynsec_summary(live_data_dir / DYNSEC_FILENAME)
-        if staged_dir.exists() and not staged_dir.is_symlink():
-            shutil.rmtree(staged_dir)
-            _fsync_dir(parent)
-        final_state = {
-            **existing_restore_state,
-            "step": "CLEANED",
-            "live_dev": live_dev,
-            "live_inode": live_ino,
-            "duplicate_overwrite_skipped": True,
-        }
-        if on_step is not None:
-            on_step(final_state)
-        return final_state
+    # Idempotent resume after PUBLISHED (or after RENAME_EXCHANGE completed before PUBLISHED persisted):
+    # never swap or overwrite live_data_dir a second time!
+    if isinstance(existing_restore_state, dict):
+        prev_step = existing_restore_state.get("step")
+        if prev_step in {"PUBLISHED", "CLEANED"}:
+            live_dev, live_ino = _directory_inode(live_data_dir)
+            expected_ino = existing_restore_state.get("published_inode")
+            if expected_ino is not None and live_ino != expected_ino:
+                raise UpdaterV2Error("broker_restore_published_inode_drift")
+            parse_dynsec_summary(live_data_dir / DYNSEC_FILENAME)
+            if staged_dir.exists() and not staged_dir.is_symlink():
+                shutil.rmtree(staged_dir)
+                _fsync_dir(parent)
+            final_state = {
+                **existing_restore_state,
+                "step": "CLEANED",
+                "live_dev": live_dev,
+                "live_inode": live_ino,
+                "duplicate_overwrite_skipped": True,
+            }
+            if on_step is not None:
+                on_step(final_state)
+            return final_state
+
+        if prev_step == "STAGING":
+            live_dev, live_ino = _directory_inode(live_data_dir)
+            staged_ino_recorded = existing_restore_state.get("staged_inode")
+            if (
+                type(staged_ino_recorded) is int
+                and live_ino == staged_ino_recorded
+            ):
+                parse_dynsec_summary(live_data_dir / DYNSEC_FILENAME)
+                published_state = {
+                    **existing_restore_state,
+                    "step": "PUBLISHED",
+                    "published_inode": live_ino,
+                }
+                if on_step is not None:
+                    on_step(published_state)
+                if staged_dir.exists() and not staged_dir.is_symlink():
+                    shutil.rmtree(staged_dir)
+                    _fsync_dir(parent)
+                final_state = {
+                    **published_state,
+                    "step": "CLEANED",
+                    "live_dev": live_dev,
+                    "live_inode": live_ino,
+                    "duplicate_overwrite_skipped": True,
+                }
+                if on_step is not None:
+                    on_step(final_state)
+                return final_state
 
     manifest = verify_broker_backup(backup_dir)
     orig_dev, orig_ino = _directory_inode(live_data_dir)

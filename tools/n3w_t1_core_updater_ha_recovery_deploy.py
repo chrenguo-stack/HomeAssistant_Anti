@@ -48,6 +48,12 @@ SCHEMA = "gh.n3w-t1-ha-recovery-install/1"
 MANIFEST = "manifest.json"
 ARCHIVE = "ha-recovery.pyz"
 GUARD = "ota-ha-recovery.conf"
+BROKER_ACTIVATION_UNIT = "n3wfc4-broker-activation.service"
+BROKER_CERT_LIFECYCLE_UNIT = "n3wfc4-broker-certificate-lifecycle.service"
+BROKER_GUARD_FILENAME = "ota-broker-recovery.conf"
+BROKER_ACTIVATION_GUARD = "ota-broker-activation-recovery.conf"
+BROKER_CERT_LIFECYCLE_GUARD = "ota-broker-cert-lifecycle-recovery.conf"
+GUARDS = (GUARD, BROKER_ACTIVATION_GUARD, BROKER_CERT_LIFECYCLE_GUARD)
 CANDIDATE_COMPOSE = "ha-ota-candidate.compose.yml"
 MONITORING_CONFIG = "ha-ota-monitoring.configuration.yaml"
 MONITORING_MODULE = "ha-ota-monitoring.py"
@@ -72,6 +78,8 @@ DESTINATIONS = {
     IPC_SOCKET_UNIT: f"etc/systemd/system/{IPC_SOCKET_UNIT}",
     IPC_SERVICE_UNIT: f"etc/systemd/system/{IPC_SERVICE_UNIT}",
     GUARD: f"etc/systemd/system/{SERVICES_UNIT}.d/{GUARD}",
+    BROKER_ACTIVATION_GUARD: f"etc/systemd/system/{BROKER_ACTIVATION_UNIT}.d/{BROKER_GUARD_FILENAME}",
+    BROKER_CERT_LIFECYCLE_GUARD: f"etc/systemd/system/{BROKER_CERT_LIFECYCLE_UNIT}.d/{BROKER_GUARD_FILENAME}",
     CANDIDATE_COMPOSE: str(Path(RECOVERY_ARCHIVE).with_name(CANDIDATE_COMPOSE)).removeprefix("/"),
     MONITORING_CONFIG: str(Path(RECOVERY_ARCHIVE).with_name(MONITORING_CONFIG)).removeprefix("/"),
     MONITORING_MODULE: str(MONITORING_DESTINATION / "__init__.py").removeprefix("/"),
@@ -178,6 +186,12 @@ def build(repo: Path, source_head: str, destination: Path) -> str:
     unit_source = "infra/n3w-t1/systemd"
     payload = {unit: source(f"{unit_source}/{unit}") for unit in (*PERSISTENT_UNITS, RECOVERY_RETRY_UNIT, IPC_SERVICE_UNIT)}
     payload[GUARD] = source(f"{unit_source}/{SERVICES_UNIT}.d/{GUARD}")
+    payload[BROKER_ACTIVATION_GUARD] = source(
+        f"{unit_source}/{BROKER_ACTIVATION_UNIT}.d/{BROKER_GUARD_FILENAME}"
+    )
+    payload[BROKER_CERT_LIFECYCLE_GUARD] = source(
+        f"{unit_source}/{BROKER_CERT_LIFECYCLE_UNIT}.d/{BROKER_GUARD_FILENAME}"
+    )
     payload[CANDIDATE_COMPOSE] = _candidate_compose(source(BASE_COMPOSE))
     base_config = source(BASE_HA_CONFIG)
     if not base_config.endswith(b"\n") or b"n3w_ota_monitoring" in base_config:
@@ -573,6 +587,7 @@ def _require_idle(store: V2StateStore) -> None:
         (store.read(), TERMINAL_TX_V2),
         (store.read_legacy(), {"COMMITTED", "ROLLED_BACK"}),
         (store.read_ha_usb_guard(), {"COMMITTED", "ROLLED_BACK"}),
+        (store.read_broker_guard(), {"COMMITTED", "ROLLED_BACK"}),
     ):
         if transaction is not None and transaction.get("status") not in terminal:
             raise UpdaterError("ha_recovery_install_transaction_active")
@@ -769,7 +784,7 @@ def install(package: Path, expected: str, *, root: Path = Path("/"), systemctl=_
         enable_attempted = False
         try:
             for name, target in targets.items():
-                if name != GUARD and not existing[name]:
+                if name not in GUARDS and not existing[name]:
                     _publish(target, payload[name], created)
             for unit in PERSISTENT_UNITS:
                 state = systemctl("is-enabled", unit, check=False)
@@ -785,16 +800,18 @@ def install(package: Path, expected: str, *, root: Path = Path("/"), systemctl=_
             for directory in ENABLEMENT_DIRS:
                 _sync_directory(targets[RECOVERY_TIMER].parent / directory)
             _sync_directory(targets[RECOVERY_TIMER].parent)
-            if not existing[GUARD]:
-                _publish(targets[GUARD], payload[GUARD], created)
+            for guard_name in GUARDS:
+                if not existing[guard_name]:
+                    _publish(targets[guard_name], payload[guard_name], created)
             systemctl("daemon-reload")
             if not all(_validate_path(root, target, payload[name]) for name, target in targets.items()):
                 raise UpdaterError("ha_recovery_install_readback_failed")
         except Exception:
-            if targets[GUARD] in created:
-                targets[GUARD].unlink()
-                _sync_directory(targets[GUARD].parent)
-                created.remove(targets[GUARD])
+            for guard_name in reversed(GUARDS):
+                if targets[guard_name] in created:
+                    targets[guard_name].unlink()
+                    _sync_directory(targets[guard_name].parent)
+                    created.remove(targets[guard_name])
             if enable_attempted:
                 systemctl("--no-reload", "disable", *to_enable)
             for path in reversed(created):

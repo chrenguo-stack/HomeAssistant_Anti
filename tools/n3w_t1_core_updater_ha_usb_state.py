@@ -1042,6 +1042,7 @@ class HaUsbStateStore:
         generic = V2StateStore(self.root)
         current_generic = generic.read()
         legacy = generic.read_legacy()
+        broker = generic.read_broker_guard()
         if (
             current_generic is not None
             and current_generic.get("status") not in TERMINAL_TX_V2
@@ -1052,6 +1053,11 @@ class HaUsbStateStore:
             and legacy.get("status") not in {"COMMITTED", "ROLLED_BACK"}
         ):
             raise UpdaterV2Error("legacy_transaction_reconciliation_required")
+        if (
+            broker is not None
+            and broker.get("status") not in {"COMMITTED", "ROLLED_BACK"}
+        ):
+            raise UpdaterV2Error("broker_transaction_active")
 
         current = self.read()
         replaceable_block = (

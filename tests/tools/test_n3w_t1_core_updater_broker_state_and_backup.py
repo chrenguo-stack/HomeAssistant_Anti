@@ -306,3 +306,173 @@ def test_v2_classify_handles_broker_and_services_stopped() -> None:
         "APPLICATION_STOPPED_TARGET",
         "NOT_RUNNING",
     )
+
+
+def test_ha_usb_prepare_and_deploy_require_idle_reject_active_broker_tx(tmp_path: Path) -> None:
+    from n3w_t1_core_updater_common import UpdaterError
+    import n3w_t1_core_updater_ha_recovery_deploy as deploy
+    from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+
+    bstore = BrokerStateStore(tmp_path)
+    tx = _new_tx()
+    with bstore.lock():
+        bstore.prepare_new()
+        bstore.write(tx)
+        tx["phase"] = B2
+        bstore.write(tx)
+        tx["phase"] = B3
+        bstore.write(tx)
+
+    # While Broker is in B3 waiting for install, HA prepare and deploy _require_idle MUST fail closed
+    ha_store = HaUsbStateStore(tmp_path)
+    with pytest.raises(UpdaterV2Error, match="broker_transaction_active"):
+        ha_store.prepare_new()
+
+    v2_store = V2StateStore(tmp_path)
+    with pytest.raises(UpdaterError, match="ha_recovery_install_transaction_active"):
+        deploy._require_idle(v2_store)
+
+    # Once Broker transaction reaches terminal ROLLED_BACK, both allow proceeding
+    tx["phase"] = B10B
+    tx["status"] = "ROLLED_BACK"
+    with bstore.lock():
+        bstore.write(tx)
+    ha_store.prepare_new()
+    deploy._require_idle(v2_store)
+
+
+def test_restore_broker_backup_staging_crash_after_rename_exchange_claims_swap_idempotently(
+    tmp_path: Path,
+) -> None:
+    data_dir = _make_broker_data_dir(tmp_path)
+    backup_dir = tmp_path / "backups" / ("f" * 64)
+    backup_dir.parent.mkdir(mode=0o700)
+    create_broker_backup(data_dir, backup_dir, expected_owner=None)
+
+    canary = data_dir / "pre-crash-canary.txt"
+    canary.write_text("must-be-swapped-away", encoding="utf-8")
+    orig_inode = data_dir.stat().st_ino
+
+    staging_recorded: list[dict] = []
+
+    def _crash_before_published_write(state: dict) -> None:
+        if state["step"] == "STAGING":
+            staging_recorded.append(dict(state))
+        elif state["step"] == "PUBLISHED":
+            # RENAME_EXCHANGE already happened, simulate SIGKILL before PUBLISHED is persisted!
+            raise RuntimeError("simulated_crash_before_published_persist")
+
+    with pytest.raises(RuntimeError, match="simulated_crash_before_published_persist"):
+        restore_broker_backup(
+            backup_dir,
+            data_dir,
+            tx_id="f" * 64,
+            expected_owner=None,
+            on_step=_crash_before_published_write,
+        )
+
+    assert len(staging_recorded) == 1
+    staging_state = staging_recorded[0]
+    swapped_inode = data_dir.stat().st_ino
+    assert swapped_inode == staging_state["staged_inode"]
+    assert swapped_inode != orig_inode
+    assert not canary.exists()
+    staged_dir = data_dir.parent / f".{data_dir.name}.restore.{'f' * 16}"
+    assert staged_dir.is_dir()
+
+    # Add post-exchange marker to prove resume does NOT overwrite or swap a second time
+    post_swap_marker = data_dir / "post-swap-marker.txt"
+    post_swap_marker.write_text("must-survive-staging-resume", encoding="utf-8")
+
+    resume_steps: list[dict] = []
+    resumed = restore_broker_backup(
+        backup_dir,
+        data_dir,
+        tx_id="f" * 64,
+        expected_owner=None,
+        existing_restore_state=staging_state,
+        on_step=lambda state: resume_steps.append(dict(state)),
+    )
+    assert [s["step"] for s in resume_steps] == ["PUBLISHED", "CLEANED"]
+    assert resumed["step"] == "CLEANED"
+    assert resumed["duplicate_overwrite_skipped"] is True
+    assert resumed["live_inode"] == swapped_inode
+    assert data_dir.stat().st_ino == swapped_inode
+    assert post_swap_marker.exists()
+    assert not staged_dir.exists()
+
+
+def test_parse_dynsec_summary_captures_group_membership_priorities_and_anonymous_group(
+    tmp_path: Path,
+) -> None:
+    def _write(doc: dict) -> dict:
+        path = tmp_path / "dynamic-security.json"
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        return parse_dynsec_summary(path)
+
+    base_doc = {
+        "clients": [
+            {
+                "username": "manager",
+                "clientid": "cid-mgr",
+                "password": "hashed-password-v1",
+                "salt": "salt-v1",
+                "textdescription": "desc-v1",
+                "roles": [{"rolename": "mgr-role", "priority": 10}],
+                "groups": [{"groupname": "ops", "priority": 5}],
+            }
+        ],
+        "roles": [
+            {
+                "rolename": "mgr-role",
+                "acls": [
+                    {
+                        "acltype": "publishClientSend",
+                        "topic": "gh/#",
+                        "allow": True,
+                        "priority": 1,
+                    }
+                ],
+            }
+        ],
+        "groups": [
+            {
+                "groupname": "ops",
+                "roles": [{"rolename": "mgr-role", "priority": 2}],
+                "clients": [{"username": "manager", "priority": 5}],
+            }
+        ],
+        "defaultACLAccess": {"publishClientSend": False},
+        "anonymousGroup": "unauthenticated",
+    }
+    base_sum = _write(base_doc)
+
+    # Credential / description rotation does NOT change semantic_sha256
+    cred_changed = json.loads(json.dumps(base_doc))
+    cred_changed["clients"][0]["password"] = "hashed-password-v2"
+    cred_changed["clients"][0]["salt"] = "salt-v2"
+    cred_changed["clients"][0]["textdescription"] = "desc-v2"
+    assert _write(cred_changed)["semantic_sha256"] == base_sum["semantic_sha256"]
+
+    # Removing client group membership MUST change semantic_sha256
+    no_client_group = json.loads(json.dumps(base_doc))
+    no_client_group["clients"][0]["groups"] = []
+    assert _write(no_client_group)["semantic_sha256"] != base_sum["semantic_sha256"]
+
+    no_group_client = json.loads(json.dumps(base_doc))
+    no_group_client["groups"][0]["clients"] = []
+    assert _write(no_group_client)["semantic_sha256"] != base_sum["semantic_sha256"]
+
+    # Changing role / ACL / group priority or anonymousGroup MUST change semantic_sha256
+    role_prio = json.loads(json.dumps(base_doc))
+    role_prio["clients"][0]["roles"][0]["priority"] = 99
+    assert _write(role_prio)["semantic_sha256"] != base_sum["semantic_sha256"]
+
+    acl_prio = json.loads(json.dumps(base_doc))
+    acl_prio["roles"][0]["acls"][0]["priority"] = 99
+    assert _write(acl_prio)["semantic_sha256"] != base_sum["semantic_sha256"]
+
+    anon_changed = json.loads(json.dumps(base_doc))
+    anon_changed["anonymousGroup"] = "other-anon"
+    assert _write(anon_changed)["semantic_sha256"] != base_sum["semantic_sha256"]
+

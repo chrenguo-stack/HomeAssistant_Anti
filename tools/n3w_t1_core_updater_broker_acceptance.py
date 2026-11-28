@@ -440,18 +440,26 @@ def evaluate_broker_acceptance(
         use_tls=False,
         timeout=probe_timeout,
     )
-    # Note: reject MUST NOT be due to transport outage when auth probe already passed
+    def _is_explicit_mqtt_rejection(
+        probe: MqttProbeResult, *, require_tls: bool = False
+    ) -> bool:
+        if probe.connected is not False:
+            return False
+        if require_tls and not probe.tls_version:
+            return False
+        code = probe.error_code or ""
+        if (
+            probe.connack_reason_code is not None
+            and probe.connack_reason_code != 0
+            and code == f"mqtt_connack_rejected:{probe.connack_reason_code}"
+        ):
+            return True
+        return code == "mqtt_peer_closed"
+
     neg_ok = (
-        anon_1883.connected is False
-        and anon_1883.error_code != "connection_unavailable"
-        and anon_8883.connected is False
-        and anon_8883.error_code not in {
-            "connection_unavailable",
-            "tls_cert_verification_failed",
-            "tls_handshake_failed",
-        }
-        and bad_pw_1883.connected is False
-        and bad_pw_1883.error_code != "connection_unavailable"
+        _is_explicit_mqtt_rejection(anon_1883, require_tls=False)
+        and _is_explicit_mqtt_rejection(anon_8883, require_tls=True)
+        and _is_explicit_mqtt_rejection(bad_pw_1883, require_tls=False)
     )
     checks["negative_anonymous_and_bad_auth"] = {
         "pass": neg_ok,

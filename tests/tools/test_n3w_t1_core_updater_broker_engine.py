@@ -742,3 +742,208 @@ def test_broker_engine_legacy_static_commit_and_rollback(tmp_path: Path) -> None
     assert lhost2.binding_mode == "legacy_static"
     assert lhost2.restore_calls == [("broker", TARGET_IMAGE, PRED_IMAGE, "legacy_static")]
 
+
+def test_recovery_systemd_units_and_deploy_manifest_cover_fresh_broker_devices() -> None:
+    import n3w_t1_core_updater_ha_recovery_deploy as deploy
+
+    repo_root = Path(__file__).resolve().parents[2]
+    for unit_name in (
+        "n3w-t1-ha-recovery-startup.service",
+        "n3w-t1-ha-recovery-retry.service",
+    ):
+        text = (repo_root / "infra/n3w-t1/systemd" / unit_name).read_text(encoding="utf-8")
+        lines = [line.strip() for line in text.splitlines()]
+        assert (
+            "ConditionPathExists=|/var/lib/n3w-t1-core-updater/homeassistant-usb-upgrade.json"
+            in lines
+        )
+        assert (
+            "ConditionPathExists=|/var/lib/n3w-t1-core-updater/broker-upgrade.json"
+            in lines
+        )
+    assert deploy.BROKER_ACTIVATION_GUARD in deploy.DESTINATIONS
+    assert deploy.BROKER_CERT_LIFECYCLE_GUARD in deploy.DESTINATIONS
+    assert deploy.BROKER_ACTIVATION_GUARD in deploy.GUARDS
+    assert deploy.BROKER_CERT_LIFECYCLE_GUARD in deploy.GUARDS
+
+
+def test_b4_recovery_allows_b4_to_b9_and_requires_healthy_state(tmp_path: Path) -> None:
+    # 1. B4 interrupted while stopped -> must cleanly transition B4 -> B9 -> B10B (no transition error)
+    host1, store1, data1, target1, baseline1, tar1, run1 = _setup_fixture(tmp_path / "b4_stopped")
+    eng1 = BrokerOtaEngine(
+        host=host1, store=store1, policy=_FakePolicy(), broker_data_dir=data1,
+        expected_broker_owner=None, volatile_run_dir=run1,
+        acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    assert eng1.prepare(target1, baseline1, tar1)["phase"] == B3
+    tx1 = store1.read()
+    assert tx1 is not None
+    tx1["phase"] = B4
+    tx1["authorization_claimed"] = True
+    tx1["authorization_consumed"] = True
+    store1.write(tx1)
+    host1.broker_running = False
+    host1.running = False
+
+    res1 = eng1.advance_or_recover(pending_only=True)
+    assert res1["phase"] == B10B
+    assert res1["status"] == "ROLLED_BACK"
+    assert res1["error_code"] == "broker_pre_cutover_interrupted"
+    assert host1.broker_running is True and host1.running is True
+
+    # 2. B4 interrupted while running BUT unhealthy -> must NOT finalize without rollback
+    host2, store2, data2, target2, baseline2, tar2, run2 = _setup_fixture(tmp_path / "b4_unhealthy")
+    orig_observe = host2.observe_state_v2
+    unhealthy = {"flag": True}
+
+    def _observe_unhealthy() -> dict[str, Any]:
+        obs = orig_observe()
+        if unhealthy["flag"]:
+            obs["health_state"] = "UNHEALTHY"
+        return obs
+
+    host2.observe_state_v2 = _observe_unhealthy  # type: ignore[method-assign]
+    eng2 = BrokerOtaEngine(
+        host=host2, store=store2, policy=_FakePolicy(), broker_data_dir=data2,
+        expected_broker_owner=None, volatile_run_dir=run2,
+        acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    assert eng2.prepare(target2, baseline2, tar2)["phase"] == B3
+    tx2 = store2.read()
+    assert tx2 is not None
+    tx2["phase"] = B4
+    store2.write(tx2)
+
+    res2 = eng2.advance_or_recover(pending_only=True)
+    assert res2["phase"] == B10B
+    assert res2["error_code"] == "broker_pre_cutover_interrupted"
+    assert res2["rollback_step"] == "COMPLETED"
+
+    # 3. B4 interrupted while running AND healthy -> fast pre-stop finalize (no service restart)
+    host3, store3, data3, target3, baseline3, tar3, run3 = _setup_fixture(tmp_path / "b4_healthy")
+    orig_observe3 = host3.observe_state_v2
+
+    def _observe_healthy() -> dict[str, Any]:
+        obs = orig_observe3()
+        obs["health_state"] = "HEALTHY"
+        return obs
+
+    host3.observe_state_v2 = _observe_healthy  # type: ignore[method-assign]
+    eng3 = BrokerOtaEngine(
+        host=host3, store=store3, policy=_FakePolicy(), broker_data_dir=data3,
+        expected_broker_owner=None, volatile_run_dir=run3,
+        acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    assert eng3.prepare(target3, baseline3, tar3)["phase"] == B3
+    tx3 = store3.read()
+    assert tx3 is not None
+    tx3["phase"] = B4
+    store3.write(tx3)
+
+    res3 = eng3.advance_or_recover(pending_only=True)
+    assert res3["phase"] == B10B
+    assert res3["error_code"] == "broker_revalidation_interrupted"
+    assert res3["rollback_step"] is None
+
+
+def test_b9_legacy_static_reentry_recovers_half_written_compose_env_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from n3w_t1_core_updater_common import UpdaterError
+    import n3w_t1_core_updater_host as host_mod
+
+    # 1. Real LocalHost.restore_component_binding handles half-written state:
+    #    docker-compose.yml already restored to static PRED_IMAGE, .env still holds GH_BROKER_IMAGE=TARGET_IMAGE
+    compose_path = tmp_path / "docker-compose.yml"
+    env_path = tmp_path / ".env"
+    compose_path.write_text(
+        f"services:\n  broker:\n    image: {PRED_IMAGE}\n",
+        encoding="utf-8",
+    )
+    env_path.write_text(
+        f"GH_MANAGER_IMAGE=local/greenhouse-manager:fresh-111111111111\n"
+        f"GH_BROKER_IMAGE={TARGET_IMAGE}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(host_mod, "COMPOSE", compose_path)
+    monkeypatch.setattr(host_mod, "COMPOSE_ENV", env_path)
+    real_host = host_mod.LocalHost()
+    monkeypatch.setattr(
+        real_host,
+        "render_compose",
+        lambda: {"services": {"broker": {"image": PRED_IMAGE}}},
+    )
+    real_host.restore_component_binding("broker", TARGET_IMAGE, PRED_IMAGE, "legacy_static")
+    assert f"GH_BROKER_IMAGE=" not in env_path.read_text(encoding="utf-8")
+    assert PRED_IMAGE in compose_path.read_text(encoding="utf-8")
+
+    # 2. Engine B9 re-entry tolerates broker_compose_env_image_drift and completes rollback
+    class _HalfWrittenLegacyHost(_FakeBrokerHost):
+        def __init__(self, data_dir: Path) -> None:
+            super().__init__(data_dir)
+            self.half_written = True
+            self.binding_mode = "legacy_static"
+
+        def component_binding_v2(self, component: str) -> str:
+            if component == "broker" and self.half_written:
+                raise UpdaterError("broker_compose_env_image_drift")
+            return super().component_binding_v2(component)
+
+        def restore_component_binding(
+            self,
+            component: str,
+            expected_current: str,
+            predecessor: str,
+            predecessor_mode: str,
+        ) -> None:
+            assert component == "broker" and predecessor_mode == "legacy_static"
+            self.half_written = False
+            self.binding = predecessor
+
+        def observe_v2(self) -> dict[str, Any]:
+            snap = super().observe_v2()
+            snap["image_binding_modes"]["broker"] = self.binding_mode
+            return snap
+
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path / "eng")
+    hhost = _HalfWrittenLegacyHost(data_dir)
+    hhost.half_written = False
+    baseline = UpgradeBaseline(
+        stack_images=baseline.stack_images,
+        image_binding_modes={**baseline.image_binding_modes, "broker": "legacy_static"},
+        platforms=baseline.platforms,
+        runtime_contract_sha256=baseline.runtime_contract_sha256,
+        a1_hard_authority=baseline.a1_hard_authority,
+        a1_classification_sha256=baseline.a1_classification_sha256,
+    )
+    engine = BrokerOtaEngine(
+        host=hhost, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
+        expected_broker_owner=None, volatile_run_dir=run_dir,
+        acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    assert engine.prepare(target, baseline, tar_path)["phase"] == B3
+    tx = store.read()
+    assert tx is not None
+    tx["phase"] = B4
+    store.write(tx)
+    tx["phase"] = B5
+    tx["recovery_required"] = True
+    store.write(tx)
+    tx["phase"] = B9
+    tx["status"] = "RECOVERING"
+    tx["rollback_step"] = "RESTORING_PREDECESSOR_BINDING"
+    store.write(tx)
+
+    # Now simulate crash between compose write and .env write!
+    hhost.half_written = True
+    hhost.broker_running = False
+    hhost.running = False
+
+    res = engine.advance_or_recover(pending_only=True)
+    assert res["phase"] == B10B
+    assert res["status"] == "ROLLED_BACK"
+    assert hhost.half_written is False
+    assert hhost.binding == PRED_IMAGE
+    assert hhost.broker_running is True and hhost.running is True
+
+

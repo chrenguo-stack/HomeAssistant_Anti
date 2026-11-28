@@ -47,6 +47,7 @@ from n3w_t1_core_updater_broker_state import (
     new_broker_transaction,
     record_capacity_event,
 )
+from n3w_t1_core_updater_common import UpdaterError
 from n3w_t1_core_updater_components import adapter_for
 from n3w_t1_core_updater_host import LocalHost
 from n3w_t1_core_updater_v2_common import (
@@ -551,22 +552,28 @@ class BrokerOtaEngine:
         # Step 3: Restore Broker image binding to predecessor (preserving legacy_static if started there)
         tx["rollback_step"] = "RESTORING_PREDECESSOR_BINDING"
         tx = self.store.write(tx)
-        current_binding = self.host.component_binding_v2("broker")
-        if current_binding not in {tx["target_image"], tx["predecessor_image"]}:
-            raise UpdaterV2Error("broker_rollback_binding_unknown")
         predecessor_mode = tx.get("predecessor_binding_mode", "dynamic")
         if predecessor_mode == "legacy_static":
-            before_render = (
-                self.host.render_compose()
-                if current_binding == tx["target_image"]
-                else None
-            )
+            before_render = None
+            try:
+                current_binding = self.host.component_binding_v2("broker")
+                if current_binding not in {tx["target_image"], tx["predecessor_image"]}:
+                    raise UpdaterV2Error("broker_rollback_binding_unknown")
+                if current_binding == tx["target_image"]:
+                    before_render = self.host.render_compose()
+            except UpdaterError as error:
+                # Re-entrant recovery if a prior crash occurred between restoring
+                # docker-compose.yml (static predecessor) and removing GH_BROKER_IMAGE from .env.
+                if str(error) != "broker_compose_env_image_drift":
+                    raise
             self.host.restore_component_binding(
                 "broker",
                 tx["target_image"],
                 tx["predecessor_image"],
                 "legacy_static",
             )
+            if self.host.component_binding_v2("broker") != tx["predecessor_image"]:
+                raise UpdaterV2Error("broker_rollback_binding_restore_unverified")
             if before_render is not None:
                 after_render = self.host.render_compose()
                 validate_component_candidate(
@@ -576,21 +583,25 @@ class BrokerOtaEngine:
                     tx["target_image"],
                     tx["predecessor_image"],
                 )
-        elif current_binding == tx["target_image"]:
-            before_render = self.host.render_compose()
-            self.host.rewrite_component_image(
-                "broker",
-                tx["target_image"],
-                tx["predecessor_image"],
-            )
-            after_render = self.host.render_compose()
-            validate_component_candidate(
-                before_render,
-                after_render,
-                "broker",
-                tx["target_image"],
-                tx["predecessor_image"],
-            )
+        else:
+            current_binding = self.host.component_binding_v2("broker")
+            if current_binding not in {tx["target_image"], tx["predecessor_image"]}:
+                raise UpdaterV2Error("broker_rollback_binding_unknown")
+            if current_binding == tx["target_image"]:
+                before_render = self.host.render_compose()
+                self.host.rewrite_component_image(
+                    "broker",
+                    tx["target_image"],
+                    tx["predecessor_image"],
+                )
+                after_render = self.host.render_compose()
+                validate_component_candidate(
+                    before_render,
+                    after_render,
+                    "broker",
+                    tx["target_image"],
+                    tx["predecessor_image"],
+                )
 
         # Step 4: Start predecessor Broker + Services under controlled volatile start token
         tx["rollback_step"] = "STARTING_PREDECESSOR"
@@ -658,10 +669,12 @@ class BrokerOtaEngine:
 
             try:
                 if phase == B4:
-                    # Stopped or not stopped yet? Check safely; no target writes occurred
+                    # Stopped or unhealthy? Only skip rollback if predecessor is running AND HEALTHY
                     observed = self.host.observe_state_v2()
-                    if observed.get("application_state") == "running" and (
-                        observed["image_bindings"].get("broker") == tx["predecessor_image"]
+                    if (
+                        observed.get("application_state") == "running"
+                        and observed.get("health_state") == "HEALTHY"
+                        and observed["image_bindings"].get("broker") == tx["predecessor_image"]
                     ):
                         return self._finalize_pre_stop_failure(
                             tx, "broker_revalidation_interrupted"
