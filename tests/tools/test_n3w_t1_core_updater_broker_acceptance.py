@@ -351,3 +351,37 @@ def test_loopback_endpoint_validator() -> None:
     assert is_loopback_only_endpoints(["0.0.0.0:1883"], 1883) is False
     assert is_loopback_only_endpoints(["*:1883"], 1883) is False
     assert is_loopback_only_endpoints([], 1883) is False
+
+
+def test_credential_loaders_bind_exact_client_ids(tmp_path: Path) -> None:
+    from n3w_t1_core_updater_broker_acceptance import (
+        load_ha_mqtt_credentials,
+        load_manager_mqtt_credentials,
+    )
+
+    ha_meta = tmp_path / "mqtt-bootstrap.json"
+    ha_pw = tmp_path / "ha-password"
+    ha_meta.write_text(
+        json.dumps({"username": "ghs_sys_homeassistant", "client_id": "ghs-sys-ha-cid"}),
+        encoding="utf-8",
+    )
+    ha_pw.write_text("ha-secret\n", encoding="utf-8")
+    ha_pw.chmod(0o600)
+    ha_creds = load_ha_mqtt_credentials(ha_meta, ha_pw)
+    assert ha_creds.username == "ghs_sys_homeassistant"
+    assert ha_creds.client_id == "ghs-sys-ha-cid"
+    assert ha_creds.password == "ha-secret"
+
+    mgr_env = tmp_path / "runtime.env"
+    mgr_pw = tmp_path / "mgr-password"
+    mgr_env.write_text(
+        'GH_MQTT_USERNAME="ghs_sys_manager"\nGH_MQTT_CLIENT_ID="ghs-sys-mgr-cid"\n',
+        encoding="utf-8",
+    )
+    mgr_pw.write_text("mgr-secret\n", encoding="utf-8")
+    mgr_pw.chmod(0o600)
+    mgr_creds = load_manager_mqtt_credentials(mgr_env, mgr_pw)
+    assert mgr_creds.username == "ghs_sys_manager"
+    assert mgr_creds.client_id == "ghs-sys-mgr-cid"
+    assert mgr_creds.password == "mgr-secret"
+

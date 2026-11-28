@@ -1453,7 +1453,9 @@ class LocalHost:
             raise UpdaterError("component_invalid")
         if component == "broker":
             self.start_broker()
-            self.start_services()
+            self.start_services(
+                readiness_timeout=HOMEASSISTANT_SERVICES_READINESS_TIMEOUT_SECONDS,
+            )
             return
         if component == "homeassistant":
             self.start_services(

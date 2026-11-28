@@ -250,11 +250,14 @@ def load_ha_mqtt_credentials(
     username = doc.get("username")
     if not isinstance(username, str) or not username:
         raise UpdaterV2Error("ha_mqtt_username_invalid")
+    client_id = doc.get("client_id")
+    if not isinstance(client_id, str) or not client_id.strip():
+        client_id = "n3w-ota-broker-probe-ha"
     password = _read_private_secret(password_file, enforce_mode_600=enforce_mode_600)
     return MqttCredentials(
         username=username,
         password=password,
-        client_id="n3w-ota-broker-probe-ha",
+        client_id=client_id.strip(),
     )
 
 
@@ -272,15 +275,16 @@ def load_manager_mqtt_credentials(
             continue
         key, val = line.split("=", 1)
         if key in {"GH_MQTT_USERNAME", "GH_MQTT_CLIENT_ID"}:
-            values[key] = val.strip()
+            values[key] = val.strip().strip("'\"")
     username = values.get("GH_MQTT_USERNAME")
     if not username:
         raise UpdaterV2Error("manager_mqtt_username_invalid")
+    client_id = values.get("GH_MQTT_CLIENT_ID") or "n3w-ota-broker-probe-manager"
     password = _read_private_secret(password_file, enforce_mode_600=enforce_mode_600)
     return MqttCredentials(
         username=username,
         password=password,
-        client_id="n3w-ota-broker-probe-manager",
+        client_id=client_id,
     )
 
 

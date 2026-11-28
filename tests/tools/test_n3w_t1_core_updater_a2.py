@@ -1300,7 +1300,7 @@ def test_broker_adapter_preserves_owner_order(monkeypatch):
     monkeypatch.setattr(
         host,
         "start_services",
-        lambda: events.append("start-application"),
+        lambda **kwargs: events.append("start-application"),
     )
 
     host.quiesce_component("broker")
