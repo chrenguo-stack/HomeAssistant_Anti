@@ -104,3 +104,32 @@ Exported cleanly on Mac using the Docker-less pure-Python OCI Registry v2 puller
 4. **Install `/etc/systemd/system/n3wfc4-broker-certificate-lifecycle.service.d/ota-broker-recovery.conf`** and `systemctl daemon-reload` under explicit `BOTA-08` authorization.
 
 **STOP BOUNDARY**: `BOTA-07` is `CLOSED_PASS` with `LIVE_T1_MUTATION=false` and `UNARCHIVED_CRITICAL_RESULT_COUNT=0`. Entering `BOTA-08` live writes on spare T1 requires separate explicit user authorization.
+
+---
+
+## 4. Pre-`BOTA-08` Local Source Convergence Addendum (`broker` `legacy_static -> dynamic`)
+
+Per user confirmation of the recommended option, symmetric atomic `legacy_static -> dynamic` Broker template convergence and rollback restore were implemented purely locally (zero T1 mutation) and verified:
+
+```text
+PRE_BOTA08_CONVERGED_SOURCE_HEAD=dd683296b37f3423baed69798fe03ae32516dda0
+DETERMINISTIC_RECOVERY_PYZ_SHA256=3a9ddf6d470bafc5ae6008bf84a71715f69be904154b29088a2130b00a48b5ea
+DETERMINISTIC_RECOVERY_PYZ_SIZE=622794
+DETERMINISTIC_MANIFEST_SHA256=c66471718fcc53771215fcf8dfe5b6729caea3327109d9becf3d41ee0b87cbec
+DETERMINISTIC_REBUILD_EXACT_MATCH=true
+TEN_NON_PYZ_IDENTICAL_TO_R8V13_14=true
+LOCAL_EQUIVALENT_CI_RESULT=561_PASSED_1_SKIPPED_0_FAILED
+PUBLIC_REPO_SAFETY=PASS
+LIVE_T1_MUTATION=false
+```
+
+- **Code changes (`dd683296...`)**:
+  - `tools/n3w_t1_core_updater_v2_common.py`: added `BROKER_DYNAMIC_IMAGE_BINDING`, `converge_broker_compose`, `converge_broker_env`, `restore_broker_compose`, `restore_broker_env` (symmetric with HA; zero HA error-code or export changes).
+  - `tools/n3w_t1_core_updater_host.py`: enabled `legacy_static` Broker in `assert_component_upgradeable("broker")`, added atomic `_converge_broker_binding` in `rewrite_component_image("broker", ...)`, and added symmetric rollback restore in `restore_component_binding("broker", ..., "legacy_static")` (Manager still strictly requires `dynamic`).
+  - `tools/n3w_t1_core_updater_broker_state.py` & `tools/n3w_t1_core_updater_broker.py`: persisted `predecessor_binding_mode` in `broker-upgrade.json` and wired `B9` rollback to call `restore_component_binding(..., "legacy_static")` when a transaction started from `legacy_static`.
+  - `tools/n3w_t1_core_updater_v2.py`: emitted `converge_{component}_runtime_template` in V2 `plan`.
+- **Verification**:
+  - Core OTA + Broker + HA V1.3 + R8V13-13 + BOTA-07 suites: `365 passed, 1 skipped` + HA template/P3/target-binding `11 passed` + portable identity `40 passed` + stack/ingress/readiness `85 passed` + cert-lifecycle `60 passed` (**561 passed, 1 skipped, 0 failed**).
+  - Byte-reproducible `ha-recovery.pyz` dual-build exact match (`3a9ddf6d...`, `622,794` B), 10/10 non-pyz control-plane files byte-identical, isolated `/usr/bin/python3 -I` probes (`--check-broker-start`, `--check-broker-cert-lifecycle`, bundled symbol import) PASS.
+  - Remaining live prerequisites for `BOTA-08` (all require explicit `BOTA-08` authorization): single-file replacement of `/opt/n3w-t1-core-updater/ha-recovery.pyz` (`a9339b21...` -> `3a9ddf6d...`) + installing the 2 Broker systemd drop-ins (`ota-broker-recovery.conf`) and `systemctl daemon-reload`.
+
