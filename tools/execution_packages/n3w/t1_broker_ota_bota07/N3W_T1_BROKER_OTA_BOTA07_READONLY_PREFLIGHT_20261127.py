@@ -32,7 +32,9 @@ Uses Python 3.9+ stdlib only for remote/driver execution.
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
+import io
 import json
 import os
 import re
@@ -40,6 +42,10 @@ import socket
 import stat
 import subprocess
 import sys
+import tarfile
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -912,9 +918,317 @@ def run_remote_preflight(
     return 0 if not blockers else 3
 
 
-def _docker_save_supports_platform() -> bool:
-    res = run_cmd(("docker", "save", "--help"), check=False, timeout=30)
-    return b"--platform" in (res.stdout + res.stderr)
+OCI_INDEX_ACCEPT = ", ".join(
+    (
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    )
+)
+OCI_MANIFEST_ACCEPT = ", ".join(
+    (
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    )
+)
+
+
+class _StripAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Strip Authorization header when redirecting blobs to external CDN/S3 hosts."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            old_host = urllib.parse.urlparse(req.full_url).hostname
+            new_host = urllib.parse.urlparse(newurl).hostname
+            if old_host != new_host:
+                for key in list(redirected.headers.keys()):
+                    if key.lower() == "authorization":
+                        redirected.remove_header(key)
+                for key in list(redirected.unredirected_hdrs.keys()):
+                    if key.lower() == "authorization":
+                        redirected.unredirected_hdrs.pop(key, None)
+        return redirected
+
+
+def parse_upstream_image_ref(ref: str) -> tuple[str, str, str]:
+    """Parse an OCI/Docker image reference into (registry_host, repository, tag)."""
+    cleaned = ref.strip()
+    if not cleaned or "@" in cleaned:
+        raise GateError(f"upstream_ref_invalid:{ref}")
+    last_slash = cleaned.rfind("/")
+    last_colon = cleaned.rfind(":")
+    if last_colon <= last_slash:
+        raise GateError(f"upstream_ref_tag_required:{ref}")
+    name_part = cleaned[:last_colon]
+    tag = cleaned[last_colon + 1 :]
+    if not name_part or not tag:
+        raise GateError(f"upstream_ref_invalid:{ref}")
+    parts = name_part.split("/", 1)
+    if len(parts) == 2 and ("." in parts[0] or ":" in parts[0] or parts[0] == "localhost"):
+        registry = "registry-1.docker.io" if parts[0] == "docker.io" else parts[0]
+        repo = parts[1]
+    else:
+        registry = "registry-1.docker.io"
+        repo = name_part if "/" in name_part else f"library/{name_part}"
+    return registry, repo, tag
+
+
+def _parse_bearer_challenge(header_value: str) -> dict[str, str]:
+    if not header_value.lower().startswith("bearer "):
+        raise GateError("registry_auth_scheme_unsupported")
+    params: dict[str, str] = {}
+    for match in re.finditer(r'([A-Za-z0-9_-]+)="([^"]*)"', header_value[7:]):
+        params[match.group(1)] = match.group(2)
+    if "realm" not in params:
+        raise GateError("registry_auth_realm_missing")
+    return params
+
+
+class _OciRegistryClient:
+    def __init__(self, registry: str, *, timeout: int = 120) -> None:
+        self.registry = registry
+        self.timeout = timeout
+        self._opener = urllib.request.build_opener(_StripAuthRedirectHandler())
+        self._bearer_token: str | None = None
+
+    def _fetch_token(self, challenge: str) -> str:
+        params = _parse_bearer_challenge(challenge)
+        realm = params.pop("realm")
+        query = urllib.parse.urlencode({k: v for k, v in params.items() if v})
+        url = f"{realm}?{query}" if query else realm
+        req = urllib.request.Request(url, headers={"User-Agent": "n3w-t1-bota07/1"})
+        try:
+            with self._opener.open(req, timeout=self.timeout) as resp:
+                doc = json.loads(resp.read().decode("utf-8"))
+        except Exception as error:
+            raise GateError(f"registry_token_fetch_failed:{error}") from error
+        token = doc.get("token") or doc.get("access_token")
+        if not isinstance(token, str) or not token:
+            raise GateError("registry_token_empty")
+        return token
+
+    def get_bytes(self, path: str, *, accept: str | None = None) -> bytes:
+        url = f"https://{self.registry}{path}"
+        for attempt in range(2):
+            headers = {"User-Agent": "n3w-t1-bota07/1"}
+            if accept:
+                headers["Accept"] = accept
+            if self._bearer_token:
+                headers["Authorization"] = f"Bearer {self._bearer_token}"
+            req = urllib.request.Request(url, headers=headers)
+            try:
+                with self._opener.open(req, timeout=self.timeout) as resp:
+                    return resp.read()
+            except urllib.error.HTTPError as err:
+                if err.code == 401 and attempt == 0:
+                    challenge = err.headers.get("WWW-Authenticate", "")
+                    self._bearer_token = self._fetch_token(challenge)
+                    continue
+                raise GateError(f"registry_http_error:{err.code}:{path}") from err
+            except Exception as error:
+                raise GateError(f"registry_request_failed:{error}") from error
+        raise GateError(f"registry_unauthorized:{path}")
+
+
+def verify_mosquitto_oci_contents(
+    config_doc: dict[str, Any],
+    raw_layers: list[bytes],
+    *,
+    expected_version: str = "2.1.4",
+) -> dict[str, Any]:
+    """Pure-Python verification of Mosquitto 2.1.4 image config & layer tarballs."""
+    if config_doc.get("os") != "linux" or config_doc.get("architecture") != "arm64":
+        raise GateError(
+            f"upstream_image_platform_mismatch:{config_doc.get('os')}/{config_doc.get('architecture')}"
+        )
+    env_list = (config_doc.get("config") or {}).get("Env") or []
+    version_env = next(
+        (str(item) for item in env_list if f"VERSION={expected_version}" in str(item)),
+        "",
+    )
+    if not version_env:
+        raise GateError(f"upstream_mosquitto_version_env_missing:{expected_version}")
+
+    has_dynsec_plugin = False
+    passwd_content: bytes | None = None
+    for raw_tar in raw_layers:
+        with tarfile.open(fileobj=io.BytesIO(raw_tar), mode="r:") as tf:
+            for member in tf.getmembers():
+                norm = member.name.lstrip("./").lstrip("/")
+                if norm == "usr/lib/mosquitto_dynamic_security.so":
+                    has_dynsec_plugin = True
+                elif norm == "etc/passwd" and member.isfile():
+                    extracted = tf.extractfile(member)
+                    if extracted is not None:
+                        passwd_content = extracted.read()
+
+    if not has_dynsec_plugin:
+        raise GateError("upstream_dynsec_plugin_missing")
+    mosquitto_passwd_line = ""
+    if passwd_content is not None:
+        for line in passwd_content.decode("utf-8", "replace").splitlines():
+            if line.startswith("mosquitto:"):
+                mosquitto_passwd_line = line
+                break
+    parts = mosquitto_passwd_line.split(":")
+    if len(parts) < 4 or parts[2] != "1883" or parts[3] != "1883":
+        raise GateError(f"upstream_mosquitto_uid_gid_unexpected:{mosquitto_passwd_line}")
+    return {
+        "version_env": version_env,
+        "dynsec_plugin_present": True,
+        "mosquitto_passwd_entry": f"{parts[0]}:{parts[2]}:{parts[3]}",
+    }
+
+
+def _add_tar_bytes(tf: tarfile.TarFile, name: str, data: bytes) -> None:
+    info = tarfile.TarInfo(name=name)
+    info.size = len(data)
+    info.mode = 0o644
+    info.mtime = 0
+    info.uid = 0
+    info.gid = 0
+    info.uname = ""
+    info.gname = ""
+    tf.addfile(info, io.BytesIO(data))
+
+
+def build_docker_save_archive(
+    *,
+    output_tar: Path,
+    target_image_ref: str,
+    config_bytes: bytes,
+    config_doc: dict[str, Any],
+    raw_layers: list[bytes],
+) -> None:
+    """Write a deterministic classic Docker-save v1.2 tar accepted by `docker load` & KF-106."""
+    rootfs_diff_ids = (config_doc.get("rootfs") or {}).get("diff_ids") or []
+    if len(rootfs_diff_ids) != len(raw_layers) or not raw_layers:
+        raise GateError("docker_save_layer_count_mismatch")
+
+    config_hex = sha256_bytes(config_bytes)
+    config_filename = f"{config_hex}.json"
+    repository, tag = target_image_ref.rsplit(":", 1)
+
+    layer_entries: list[tuple[str, bytes, bytes]] = []
+    parent_id = ""
+    created = str(config_doc.get("created") or "1970-01-01T00:00:00Z")
+    for idx, (diff_id, raw_tar) in enumerate(zip(rootfs_diff_ids, raw_layers)):
+        actual_diff_id = f"sha256:{sha256_bytes(raw_tar)}"
+        if actual_diff_id != diff_id:
+            raise GateError(f"layer_diff_id_mismatch:{idx}")
+        layer_id = sha256_bytes(f"{parent_id}\n{diff_id}\n".encode("utf-8"))
+        layer_meta: dict[str, Any] = {
+            "id": layer_id,
+            "created": created,
+            "os": config_doc.get("os", "linux"),
+            "architecture": config_doc.get("architecture", "arm64"),
+        }
+        if parent_id:
+            layer_meta["parent"] = parent_id
+        if idx == len(raw_layers) - 1:
+            layer_meta["config"] = config_doc.get("config") or {}
+        layer_json = canonical_json_bytes(layer_meta)
+        layer_entries.append((layer_id, layer_json, raw_tar))
+        parent_id = layer_id
+
+    top_layer_id = layer_entries[-1][0]
+    manifest_bytes = canonical_json_bytes(
+        [
+            {
+                "Config": config_filename,
+                "RepoTags": [target_image_ref],
+                "Layers": [f"{lid}/layer.tar" for lid, _, _ in layer_entries],
+            }
+        ]
+    )
+    repositories_bytes = canonical_json_bytes({repository: {tag: top_layer_id}})
+
+    output_tar.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(output_tar, mode="w", format=tarfile.GNU_FORMAT) as tf:
+        _add_tar_bytes(tf, config_filename, config_bytes)
+        for layer_id, layer_json, raw_tar in layer_entries:
+            _add_tar_bytes(tf, f"{layer_id}/VERSION", b"1.0")
+            _add_tar_bytes(tf, f"{layer_id}/json", layer_json)
+            _add_tar_bytes(tf, f"{layer_id}/layer.tar", raw_tar)
+        _add_tar_bytes(tf, "manifest.json", manifest_bytes)
+        _add_tar_bytes(tf, "repositories", repositories_bytes)
+
+
+def pull_arm64_oci_image(
+    upstream_ref: str,
+) -> tuple[str, bytes, dict[str, Any], list[bytes]]:
+    """Pull an exact linux/arm64 image directly over OCI Registry v2 (no Docker required)."""
+    registry, repo, tag = parse_upstream_image_ref(upstream_ref)
+    client = _OciRegistryClient(registry)
+
+    top_bytes = client.get_bytes(f"/v2/{repo}/manifests/{tag}", accept=OCI_INDEX_ACCEPT)
+    top_doc = json.loads(top_bytes.decode("utf-8"))
+
+    if isinstance(top_doc.get("manifests"), list):
+        arm64_matches: list[dict[str, Any]] = []
+        for desc in top_doc["manifests"]:
+            if not isinstance(desc, dict):
+                continue
+            annotations = desc.get("annotations") or {}
+            if annotations.get("vnd.docker.reference.type") == "attestation-manifest":
+                continue
+            platform = desc.get("platform") or {}
+            if (
+                platform.get("os") == "linux"
+                and platform.get("architecture") == "arm64"
+            ):
+                arm64_matches.append(desc)
+        if len(arm64_matches) != 1:
+            raise GateError(
+                f"upstream_arm64_manifest_ambiguous:count={len(arm64_matches)}"
+            )
+        manifest_digest = str(arm64_matches[0]["digest"])
+        manifest_bytes = client.get_bytes(
+            f"/v2/{repo}/manifests/{manifest_digest}",
+            accept=OCI_MANIFEST_ACCEPT,
+        )
+        if f"sha256:{sha256_bytes(manifest_bytes)}" != manifest_digest:
+            raise GateError("upstream_manifest_digest_mismatch")
+        manifest_doc = json.loads(manifest_bytes.decode("utf-8"))
+    else:
+        manifest_digest = f"sha256:{sha256_bytes(top_bytes)}"
+        manifest_doc = top_doc
+
+    config_digest = str((manifest_doc.get("config") or {}).get("digest", ""))
+    if not DIGEST_RE.fullmatch(config_digest):
+        raise GateError("upstream_config_digest_invalid")
+    config_bytes = client.get_bytes(f"/v2/{repo}/blobs/{config_digest}")
+    if f"sha256:{sha256_bytes(config_bytes)}" != config_digest:
+        raise GateError("upstream_config_blob_digest_mismatch")
+    config_doc = json.loads(config_bytes.decode("utf-8"))
+
+    layers = manifest_doc.get("layers")
+    rootfs_diff_ids = (config_doc.get("rootfs") or {}).get("diff_ids")
+    if (
+        not isinstance(layers, list)
+        or not isinstance(rootfs_diff_ids, list)
+        or len(layers) != len(rootfs_diff_ids)
+    ):
+        raise GateError("upstream_layers_mismatch")
+
+    raw_layers: list[bytes] = []
+    for idx, (layer_desc, expected_diff_id) in enumerate(zip(layers, rootfs_diff_ids)):
+        blob_digest = str(layer_desc.get("digest", ""))
+        if not DIGEST_RE.fullmatch(blob_digest):
+            raise GateError(f"upstream_layer_digest_invalid:{idx}")
+        blob_bytes = client.get_bytes(f"/v2/{repo}/blobs/{blob_digest}")
+        if f"sha256:{sha256_bytes(blob_bytes)}" != blob_digest:
+            raise GateError(f"upstream_layer_blob_digest_mismatch:{idx}")
+        raw_tar = (
+            gzip.decompress(blob_bytes) if blob_bytes[:2] == b"\x1f\x8b" else blob_bytes
+        )
+        if f"sha256:{sha256_bytes(raw_tar)}" != expected_diff_id:
+            raise GateError(f"upstream_layer_uncompressed_diff_id_mismatch:{idx}")
+        raw_layers.append(raw_tar)
+
+    return manifest_digest, config_bytes, config_doc, raw_layers
 
 
 def build_broker_target_manifest(
@@ -959,7 +1273,8 @@ def run_freeze_broker_target(
     write_manifest: bool,
     artifact_id: int,
 ) -> int:
-    """Mac-local ARM64 eclipse-mosquitto:2.1.4-alpine export, KF-106 verify & manifest freeze."""
+    """Docker-less pure-Python ARM64 eclipse-mosquitto:2.1.4-alpine export & manifest freeze."""
+    del skip_pull  # Pure-Python OCI pull always fetches cryptographically verified blobs
     verify_compatibility_review(repo)
     tools_dir = repo / "tools"
     if str(tools_dir) not in sys.path:
@@ -968,70 +1283,28 @@ def run_freeze_broker_target(
     from n3w_t1_portable_image_identity import (
         parse_image_archive,
         parse_verified_load_archive,
-        verify_runtime_document,
     )
 
-    if not skip_pull:
-        run_cmd(
-            ("docker", "pull", "--platform", "linux/arm64", upstream_ref),
-            timeout=300,
-        )
-
-    inspect_raw = run_cmd(("docker", "image", "inspect", upstream_ref), timeout=30).stdout
-    inspect_docs = json.loads(inspect_raw)
-    if not isinstance(inspect_docs, list) or len(inspect_docs) != 1:
-        raise GateError("upstream_image_inspect_invalid")
-    img_doc = inspect_docs[0]
-    if img_doc.get("Os") != "linux" or img_doc.get("Architecture") != "arm64":
-        raise GateError(
-            f"upstream_image_platform_mismatch:{img_doc.get('Os')}/{img_doc.get('Architecture')}"
-        )
-
-    # Verify in-container invariants (version 2.1.4, dynamic security plugin, uid/gid 1883)
-    probe_cmd = (
-        "docker",
-        "run",
-        "--rm",
-        "--platform",
-        "linux/arm64",
-        "--entrypoint",
-        "/bin/sh",
-        upstream_ref,
-        "-c",
-        "set -e; test -f /usr/lib/mosquitto_dynamic_security.so; "
-        "test $(id -u mosquitto) -eq 1883; test $(id -g mosquitto) -eq 1883; "
-        "(mosquitto -h 2>&1 || true) | head -n 1",
+    manifest_digest, config_bytes, config_doc, raw_layers = pull_arm64_oci_image(
+        upstream_ref
     )
-    probe_out = (
-        run_cmd(probe_cmd, timeout=60).stdout.decode("utf-8", "replace").strip()
+    mosquitto_checks = verify_mosquitto_oci_contents(
+        config_doc, raw_layers, expected_version="2.1.4"
     )
-    if "2.1.4" not in probe_out:
-        raise GateError(f"upstream_mosquitto_version_unexpected:{probe_out[:120]}")
 
-    # Derive deterministic 8-char digest suffix from RepoDigests or image Id
-    digest_hex = ""
-    for rd in img_doc.get("RepoDigests") or []:
-        match = DIGEST_RE.search(str(rd))
-        if match:
-            digest_hex = match.group(1)
-            break
-    if not digest_hex:
-        match = DIGEST_RE.search(str(img_doc.get("Id", "")))
-        if match:
-            digest_hex = match.group(1)
-    if not digest_hex:
-        raise GateError("upstream_image_digest_missing")
-
-    digest8 = digest_hex[:8]
+    match = DIGEST_RE.fullmatch(manifest_digest)
+    if match is None:
+        raise GateError(f"upstream_manifest_digest_invalid:{manifest_digest}")
+    digest8 = match.group(1)[:8]
     target_image_ref = f"local/n3w-mosquitto:2.1.4-{digest8}"
-    run_cmd(("docker", "tag", upstream_ref, target_image_ref), timeout=30)
 
-    output_tar.parent.mkdir(parents=True, exist_ok=True)
-    save_cmd = ["docker", "save"]
-    if _docker_save_supports_platform():
-        save_cmd.extend(["--platform", "linux/arm64"])
-    save_cmd.extend(["-o", str(output_tar), target_image_ref])
-    run_cmd(save_cmd, timeout=300)
+    build_docker_save_archive(
+        output_tar=output_tar,
+        target_image_ref=target_image_ref,
+        config_bytes=config_bytes,
+        config_doc=config_doc,
+        raw_layers=raw_layers,
+    )
 
     archive_sha256 = sha256_file(output_tar)
     archive_size = output_tar.stat().st_size
@@ -1051,12 +1324,6 @@ def run_freeze_broker_target(
             archive_size_bytes=archive_size,
             expected_tag=target_image_ref,
         )
-    tagged_doc = json.loads(
-        run_cmd(("docker", "image", "inspect", target_image_ref), timeout=30).stdout
-    )[0]
-    verdict = verify_runtime_document(identity, tagged_doc)
-    if verdict.status != "VERIFIED":
-        raise GateError(f"portable_identity_verify_failed:{verdict.reason}")
 
     artifact_name = f"n3w-t1-broker-2.1.4-arm64-{digest8}"
     manifest_doc = build_broker_target_manifest(
@@ -1075,13 +1342,13 @@ def run_freeze_broker_target(
 
     summary = {
         "upstream_ref": upstream_ref,
-        "mosquitto_version_line": probe_out,
+        "upstream_arm64_manifest_digest": manifest_digest,
+        "mosquitto_checks": mosquitto_checks,
         "target_image_ref": target_image_ref,
         "target_archive_path": str(output_tar),
         "target_archive_size_bytes": archive_size,
         "target_archive_sha256": archive_sha256,
         "portable_identity": identity.to_dict(),
-        "runtime_verdict": verdict.to_dict(),
         "manifest_path": str(manifest_path),
         "manifest_written": write_manifest,
         "manifest_document": manifest_doc,
@@ -1089,6 +1356,7 @@ def run_freeze_broker_target(
         "result": "BOTA07_BROKER_TARGET_FROZEN_PASS",
     }
     print(json.dumps(summary, indent=2, sort_keys=True))
+    print(f"UPSTREAM_ARM64_MANIFEST_DIGEST={manifest_digest}")
     print(f"TARGET_IMAGE_REF={target_image_ref}")
     print(f"TARGET_ARCHIVE_SHA256={archive_sha256}")
     print(f"TARGET_ARCHIVE_SIZE_BYTES={archive_size}")

@@ -329,3 +329,127 @@ def test_run_remote_preflight_pass_and_fingerprint_fail_closed(
     fp_value = "SHA256:WRONG_FINGERPRINT"
     with pytest.raises(mod.GateError, match="host_ed25519_fingerprint_drift"):
         mod.run_remote_preflight(paths=paths, require_root=False)
+
+
+def test_parse_upstream_image_ref_handles_hub_and_mirrors() -> None:
+    mod = _load_module()
+    assert mod.parse_upstream_image_ref("eclipse-mosquitto:2.1.4-alpine") == (
+        "registry-1.docker.io",
+        "library/eclipse-mosquitto",
+        "2.1.4-alpine",
+    )
+    assert mod.parse_upstream_image_ref(
+        "m.daocloud.io/docker.io/library/eclipse-mosquitto:2.1.4-alpine"
+    ) == (
+        "m.daocloud.io",
+        "docker.io/library/eclipse-mosquitto",
+        "2.1.4-alpine",
+    )
+
+
+def test_build_docker_save_archive_passes_kf106_and_real_docker_load(
+    tmp_path: Path,
+) -> None:
+    import io
+    import shutil
+    import tarfile
+
+    from n3w_t1_portable_image_identity import (
+        parse_image_archive,
+        parse_verified_load_archive,
+        verify_runtime_document,
+    )
+
+    mod = _load_module()
+
+    layer_buf = io.BytesIO()
+    with tarfile.open(fileobj=layer_buf, mode="w", format=tarfile.GNU_FORMAT) as tf:
+        for name, data in (
+            ("usr/lib/mosquitto_dynamic_security.so", b"ELF-mock-dynsec"),
+            ("etc/passwd", b"root:x:0:0:root:/root:/bin/sh\nmosquitto:x:1883:1883:mosquitto:/var/empty:/sbin/nologin\n"),
+        ):
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            info.mode = 0o644
+            info.mtime = 0
+            tf.addfile(info, io.BytesIO(data))
+    raw_layer = layer_buf.getvalue()
+    diff_id = "sha256:" + hashlib.sha256(raw_layer).hexdigest()
+
+    config_doc = {
+        "architecture": "arm64",
+        "os": "linux",
+        "created": "2026-11-17T00:00:00Z",
+        "config": {
+            "Env": ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "VERSION=2.1.4"],
+            "Entrypoint": ["/docker-entrypoint.sh"],
+            "Cmd": ["/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"],
+        },
+        "rootfs": {"type": "layers", "diff_ids": [diff_id]},
+    }
+    config_bytes = json.dumps(config_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+    checks = mod.verify_mosquitto_oci_contents(config_doc, [raw_layer], expected_version="2.1.4")
+    assert checks["dynsec_plugin_present"] is True
+    assert checks["mosquitto_passwd_entry"] == "mosquitto:1883:1883"
+
+    tar_path = tmp_path / "broker-2.1.4-test.tar"
+    target_ref = "local/n3w-mosquitto:2.1.4-deadbeef"
+    mod.build_docker_save_archive(
+        output_tar=tar_path,
+        target_image_ref=target_ref,
+        config_bytes=config_bytes,
+        config_doc=config_doc,
+        raw_layers=[raw_layer],
+    )
+
+    archive_sha = mod.sha256_file(tar_path)
+    archive_size = tar_path.stat().st_size
+    identity = parse_image_archive(
+        tar_path,
+        expected_archive_sha256=archive_sha,
+        expected_archive_size_bytes=archive_size,
+        expected_tag=target_ref,
+        platform_os="linux",
+        platform_architecture="arm64",
+    )
+    assert identity.representation == "docker-save"
+    with tar_path.open("rb") as stream:
+        parse_verified_load_archive(
+            stream,
+            archive_sha256=archive_sha,
+            archive_size_bytes=archive_size,
+            expected_tag=target_ref,
+        )
+
+    # Also prove real Docker daemon accepts `docker load -i` and passes KF-106 runtime verify
+    if shutil.which("docker") is not None:
+        info_res = subprocess.run(
+            ("docker", "info"), capture_output=True, check=False, timeout=15
+        )
+        if info_res.returncode == 0:
+            try:
+                load_res = subprocess.run(
+                    ("docker", "load", "-i", str(tar_path)),
+                    capture_output=True,
+                    check=True,
+                    timeout=60,
+                )
+                assert target_ref.encode() in (load_res.stdout + load_res.stderr)
+                inspect_res = subprocess.run(
+                    ("docker", "image", "inspect", target_ref),
+                    capture_output=True,
+                    check=True,
+                    timeout=30,
+                )
+                runtime_doc = json.loads(inspect_res.stdout)[0]
+                verdict = verify_runtime_document(identity, runtime_doc)
+                assert verdict.status == "VERIFIED"
+            finally:
+                subprocess.run(
+                    ("docker", "rmi", "-f", target_ref),
+                    capture_output=True,
+                    check=False,
+                    timeout=30,
+                )
+
