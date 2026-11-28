@@ -196,4 +196,8 @@ STAGE_EXIT_CRITERIA=
 
 | Revision | Commit | Change | Reason | Current State synchronized |
 |---|---|---|---|---|
-| v1.0 | pending | 初始 Broker OTA V1.3 阶段执行计划（`BOTA-01`–`BOTA-09`） | HA OTA V1.3 R8 闭环 + A2 全量校验 PASS 后正式启动 Broker OTA 设计阶段 | 待 `BOTA-01` 审阅确认后激活同步 |
+| v1.0 | `0a6e864` | 初始 Broker OTA V1.3 阶段执行计划（`BOTA-01`–`BOTA-09`） | HA OTA V1.3 R8 闭环 + A2 全量校验 PASS 后正式启动 Broker OTA 设计阶段 | `BOTA-01` 入仓 |
+| v1.1 | `0aa69f7` | `PLAN_STATUS=ACTIVE`；完成 `BOTA-02`（冻结 `2.1.2 -> 2.1.4` 兼容性审查） | 用户确认设计方案并授权按序推进本地研发 | 同步 |
+| v1.2 | `c1a72cc` / `39442c1` / `2614578` / `a38feec` | 完成 `BOTA-03`–`BOTA-06` 源码实现、测试、确定性构建与全量等价 CI（`425+35 passed`），停在 `BOTA-07` 只读预检授权边界前 | 本地研发与验证闭环，等待用户确认进入备用 T1 只读预检 `BOTA-07` | 见 `N3W_T1_BROKER_OTA_V1_3_BOTA06_CLOSURE_AND_BOTA07_HANDOFF_20261127.md` |
+
+任何增加、删除、重排任务节点或范围变化都必须先修改本文件并留下 Git 记录。
