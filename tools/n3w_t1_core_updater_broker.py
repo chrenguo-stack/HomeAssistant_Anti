@@ -210,6 +210,7 @@ class BrokerOtaEngine:
             tx = new_broker_transaction(
                 predecessor_image=predecessor,
                 predecessor_image_id=predecessor_id,
+                predecessor_binding_mode=pre["image_binding_modes"]["broker"],
                 predecessor_runtime_contract_sha256=pre["runtime"]["broker"][
                     "runtime_contract_sha256"
                 ],
@@ -546,11 +547,35 @@ class BrokerOtaEngine:
             tx["broker_data_restore"] = final_restore
             tx = self.store.write(tx)
 
-        # Step 3: Restore GH_BROKER_IMAGE to predecessor if currently on target
+        # Step 3: Restore Broker image binding to predecessor (preserving legacy_static if started there)
         tx["rollback_step"] = "RESTORING_PREDECESSOR_BINDING"
         tx = self.store.write(tx)
         current_binding = self.host.component_binding_v2("broker")
-        if current_binding == tx["target_image"]:
+        if current_binding not in {tx["target_image"], tx["predecessor_image"]}:
+            raise UpdaterV2Error("broker_rollback_binding_unknown")
+        predecessor_mode = tx.get("predecessor_binding_mode", "dynamic")
+        if predecessor_mode == "legacy_static":
+            before_render = (
+                self.host.render_compose()
+                if current_binding == tx["target_image"]
+                else None
+            )
+            self.host.restore_component_binding(
+                "broker",
+                tx["target_image"],
+                tx["predecessor_image"],
+                "legacy_static",
+            )
+            if before_render is not None:
+                after_render = self.host.render_compose()
+                validate_component_candidate(
+                    before_render,
+                    after_render,
+                    "broker",
+                    tx["target_image"],
+                    tx["predecessor_image"],
+                )
+        elif current_binding == tx["target_image"]:
             before_render = self.host.render_compose()
             self.host.rewrite_component_image(
                 "broker",
@@ -565,8 +590,6 @@ class BrokerOtaEngine:
                 tx["target_image"],
                 tx["predecessor_image"],
             )
-        elif current_binding != tx["predecessor_image"]:
-            raise UpdaterV2Error("broker_rollback_binding_unknown")
 
         # Step 4: Start predecessor Broker + Services under controlled volatile start token
         tx["rollback_step"] = "STARTING_PREDECESSOR"

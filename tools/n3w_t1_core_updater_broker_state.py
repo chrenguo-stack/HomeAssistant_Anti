@@ -200,6 +200,11 @@ def validate_broker_transaction(document: Any) -> dict[str, Any]:
         raise UpdaterV2Error("broker_tx_authorization_consumed_invalid")
     if type(document.get("recovery_required")) is not bool:
         raise UpdaterV2Error("broker_tx_recovery_required_invalid")
+    if (
+        "predecessor_binding_mode" in document
+        and document["predecessor_binding_mode"] not in {"dynamic", "legacy_static"}
+    ):
+        raise UpdaterV2Error("broker_tx_predecessor_binding_mode_invalid")
 
     events = document.get("capacity_events")
     if not isinstance(events, list):
@@ -229,6 +234,7 @@ def new_broker_transaction(
     pre_docker_volumes: list[str],
     target_document: dict[str, Any],
     baseline_sha256: str,
+    predecessor_binding_mode: str = "dynamic",
     max_acceptance_attempts: int = 3,
     now_unix: int | None = None,
 ) -> dict[str, Any]:
@@ -254,6 +260,7 @@ def new_broker_transaction(
         "failure_code": None,
         "predecessor_image": predecessor_image,
         "predecessor_image_id": predecessor_image_id,
+        "predecessor_binding_mode": predecessor_binding_mode,
         "predecessor_runtime_contract_sha256": predecessor_runtime_contract_sha256,
         "predecessor_network_mode": predecessor_network_mode,
         "pre_peer_runtime": copy.deepcopy(pre_peer_runtime),

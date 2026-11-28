@@ -1213,7 +1213,7 @@ def test_runtime_rejects_unsupported_image_platform(monkeypatch):
         host._runtime("manager")
 
 
-def test_legacy_static_homeassistant_is_transaction_upgradeable(monkeypatch):
+def test_legacy_static_homeassistant_and_broker_are_transaction_upgradeable(monkeypatch):
     host = hostmod.LocalHost()
     monkeypatch.setattr(
         host,
@@ -1227,11 +1227,22 @@ def test_legacy_static_homeassistant_is_transaction_upgradeable(monkeypatch):
 
     host.assert_component_upgradeable("manager")
     host.assert_component_upgradeable("homeassistant")
+    host.assert_component_upgradeable("broker")
+
+    monkeypatch.setattr(
+        host,
+        "image_binding_modes_v2",
+        lambda: {
+            "manager": "legacy_static",
+            "homeassistant": "dynamic",
+            "broker": "dynamic",
+        },
+    )
     with pytest.raises(
         Exception,
-        match="broker_runtime_template_convergence_required",
+        match="manager_runtime_template_convergence_required",
     ):
-        host.assert_component_upgradeable("broker")
+        host.assert_component_upgradeable("manager")
 
 
 def test_broker_certificate_lifecycle_lock_is_exclusive(

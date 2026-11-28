@@ -565,3 +565,180 @@ def test_broker_cli_and_recovery_startup_entrypoints_are_wired(monkeypatch: pyte
     )
     assert recovery_startup.cli(["--check-broker-start"]) == 0
     assert recovery_startup.cli(["--check-broker-cert-lifecycle"]) == 0
+
+
+def test_broker_localhost_legacy_static_converge_rewrite_and_restore(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import n3w_t1_core_updater_host as hostmod
+    from n3w_t1_core_updater_v2_common import (
+        BROKER_DYNAMIC_IMAGE_VALUE,
+        converge_broker_compose,
+        converge_broker_env,
+        restore_broker_compose,
+        restore_broker_env,
+    )
+
+    compose_path = tmp_path / "docker-compose.yml"
+    env_path = tmp_path / "docker-compose.env"
+    original_compose = (
+        "name: n3wfc4\n"
+        "services:\n"
+        "  broker:\n"
+        f"    image: {PRED_IMAGE}\n"
+        "    pull_policy: never\n"
+        "  manager:\n"
+        '    image: "${GH_MANAGER_IMAGE:?GH_MANAGER_IMAGE required}"\n'
+        "  homeassistant:\n"
+        '    image: "${GH_HOMEASSISTANT_IMAGE:?GH_HOMEASSISTANT_IMAGE required}"\n'
+    ).encode("utf-8")
+    original_env = (
+        f"GH_MANAGER_IMAGE={MGR_IMAGE}\n"
+        f"GH_HOMEASSISTANT_IMAGE={HA_IMAGE}\n"
+    ).encode("utf-8")
+    compose_path.write_bytes(original_compose)
+    env_path.write_bytes(original_env)
+
+    # Pure helper round-trip
+    conv_compose = converge_broker_compose(original_compose, PRED_IMAGE)
+    assert BROKER_DYNAMIC_IMAGE_VALUE.encode("utf-8") in conv_compose
+    conv_env = converge_broker_env(original_env, PRED_IMAGE, TARGET_IMAGE)
+    assert f"GH_BROKER_IMAGE={TARGET_IMAGE}\n".encode("utf-8") in conv_env
+    assert restore_broker_compose(conv_compose, PRED_IMAGE) == original_compose
+    assert restore_broker_env(conv_env, PRED_IMAGE, TARGET_IMAGE) == original_env
+
+    # Full LocalHost atomic rewrite + rollback restore
+    monkeypatch.setattr(hostmod, "COMPOSE", compose_path)
+    monkeypatch.setattr(hostmod, "COMPOSE_ENV", env_path)
+    host = hostmod.LocalHost()
+    state = {"mode": "legacy_static", "binding": PRED_IMAGE}
+
+    def fake_modes() -> dict[str, str]:
+        return {"manager": "dynamic", "homeassistant": "dynamic", "broker": state["mode"]}
+
+    def fake_render() -> dict[str, Any]:
+        raw_c = compose_path.read_text(encoding="utf-8")
+        raw_e = env_path.read_text(encoding="utf-8")
+        if "GH_BROKER_IMAGE" in raw_c:
+            val = next(
+                ln.split("=", 1)[1]
+                for ln in raw_e.splitlines()
+                if ln.startswith("GH_BROKER_IMAGE=")
+            )
+            state["mode"] = "dynamic"
+            state["binding"] = val
+        else:
+            val = next(
+                ln.split(":", 1)[1].strip()
+                for ln in raw_c.splitlines()
+                if ln.strip().startswith("image:") and "mosquitto" in ln
+            )
+            state["mode"] = "legacy_static"
+            state["binding"] = val
+        return {"services": {"broker": {"image": val}}}
+
+    monkeypatch.setattr(host, "image_binding_modes_v2", fake_modes)
+    monkeypatch.setattr(host, "render_compose", fake_render)
+
+    host.assert_component_upgradeable("broker")
+    host.rewrite_component_image("broker", PRED_IMAGE, TARGET_IMAGE)
+    assert fake_render()["services"]["broker"]["image"] == TARGET_IMAGE
+    assert state["mode"] == "dynamic"
+    assert f"GH_BROKER_IMAGE={TARGET_IMAGE}" in env_path.read_text(encoding="utf-8")
+    assert BROKER_DYNAMIC_IMAGE_VALUE in compose_path.read_text(encoding="utf-8")
+
+    # Restore back to exact legacy_static bytes
+    host.restore_component_binding("broker", TARGET_IMAGE, PRED_IMAGE, "legacy_static")
+    assert compose_path.read_bytes() == original_compose
+    assert env_path.read_bytes() == original_env
+    assert fake_render()["services"]["broker"]["image"] == PRED_IMAGE
+    assert state["mode"] == "legacy_static"
+
+
+def test_broker_engine_legacy_static_commit_and_rollback(tmp_path: Path) -> None:
+    class _LegacyStaticBrokerHost(_FakeBrokerHost):
+        def __init__(self, data_dir: Path) -> None:
+            super().__init__(data_dir)
+            self.binding_mode = "legacy_static"
+            self.restore_calls: list[tuple[str, str, str, str]] = []
+
+        def observe_v2(self) -> dict[str, Any]:
+            snap = super().observe_v2()
+            snap["image_binding_modes"]["broker"] = self.binding_mode
+            return snap
+
+        def observe_state_v2(self) -> dict[str, Any]:
+            obs = super().observe_state_v2()
+            obs["image_binding_modes"]["broker"] = self.binding_mode
+            return obs
+
+        def rewrite_component_image(self, component: str, expected: str, replacement: str) -> str:
+            assert component == "broker"
+            if self.binding_mode == "legacy_static":
+                self.binding_mode = "dynamic"
+            return super().rewrite_component_image(component, expected, replacement)
+
+        def restore_component_binding(
+            self,
+            component: str,
+            expected_current: str,
+            predecessor: str,
+            predecessor_mode: str,
+        ) -> None:
+            self.restore_calls.append(
+                (component, expected_current, predecessor, predecessor_mode)
+            )
+            self.binding = predecessor
+            self.binding_mode = predecessor_mode
+
+    # 1. Happy path commit from legacy_static -> dynamic
+    host1, store1, data1, target1, baseline1, tar1, run1 = _setup_fixture(tmp_path / "commit")
+    lhost1 = _LegacyStaticBrokerHost(data1)
+    baseline1 = UpgradeBaseline(
+        stack_images=baseline1.stack_images,
+        image_binding_modes={**baseline1.image_binding_modes, "broker": "legacy_static"},
+        platforms=baseline1.platforms,
+        runtime_contract_sha256=baseline1.runtime_contract_sha256,
+        a1_hard_authority=baseline1.a1_hard_authority,
+        a1_classification_sha256=baseline1.a1_classification_sha256,
+    )
+    eng1 = BrokerOtaEngine(
+        host=lhost1, store=store1, policy=_FakePolicy(), broker_data_dir=data1,
+        expected_broker_owner=None, volatile_run_dir=run1,
+        acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    assert eng1.prepare(target1, baseline1, tar1)["phase"] == B3
+    tx1 = store1.read()
+    assert tx1 is not None and tx1["predecessor_binding_mode"] == "legacy_static"
+    auth_id = "N3W_T1_CORE_UPDATER_BROKER_LEGACY_STATIC_TEST"
+    res1 = eng1.install(authorization_id=auth_id, confirmation=APPLY_CONFIRMATION_V2)
+    assert res1["phase"] == B10A
+    assert res1["status"] == "COMMITTED"
+    assert lhost1.binding == TARGET_IMAGE
+    assert lhost1.binding_mode == "dynamic"
+
+    # 2. Failed acceptance rollback restores legacy_static cleanly
+    host2, store2, data2, target2, baseline2, tar2, run2 = _setup_fixture(tmp_path / "rollback")
+    lhost2 = _LegacyStaticBrokerHost(data2)
+    lhost2.mutate_on_target_start = True
+    baseline2 = UpgradeBaseline(
+        stack_images=baseline2.stack_images,
+        image_binding_modes={**baseline2.image_binding_modes, "broker": "legacy_static"},
+        platforms=baseline2.platforms,
+        runtime_contract_sha256=baseline2.runtime_contract_sha256,
+        a1_hard_authority=baseline2.a1_hard_authority,
+        a1_classification_sha256=baseline2.a1_classification_sha256,
+    )
+    eng2 = BrokerOtaEngine(
+        host=lhost2, store=store2, policy=_FakePolicy(), broker_data_dir=data2,
+        expected_broker_owner=None, volatile_run_dir=run2,
+        acceptance_fn=_fail_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    assert eng2.prepare(target2, baseline2, tar2)["phase"] == B3
+    res2 = eng2.install(authorization_id=auth_id, confirmation=APPLY_CONFIRMATION_V2)
+    assert res2["phase"] == B10B
+    assert res2["status"] == "ROLLED_BACK"
+    assert lhost2.binding == PRED_IMAGE
+    assert lhost2.binding_mode == "legacy_static"
+    assert lhost2.restore_calls == [("broker", TARGET_IMAGE, PRED_IMAGE, "legacy_static")]
+
