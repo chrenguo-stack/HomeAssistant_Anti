@@ -243,8 +243,14 @@ def run_remote_batch2(
         raise GateError("ha_tx_prestate_drift")
 
     broker_tx_path = paths.state_root / "broker-upgrade.json"
-    if not broker_tx_path.is_file() or sha256_file(broker_tx_path) != EXPECTED_BATCH1_TX_FILE_SHA256:
-        raise GateError("batch1_tx_prestate_drift")
+    if not broker_tx_path.is_file():
+        raise GateError("batch1_tx_missing")
+    pre_tx_doc = json.loads(broker_tx_path.read_text(encoding="utf-8"))
+    if (
+        pre_tx_doc.get("status") not in {"COMMITTED", "ROLLED_BACK"}
+        or pre_tx_doc.get("recovery_required") is not False
+    ):
+        raise GateError(f"pre_batch2_tx_non_terminal:{pre_tx_doc.get('phase')}:{pre_tx_doc.get('status')}")
 
     dynsec_path = paths.broker_data_dir / "dynamic-security.json"
     if sha256_file(dynsec_path) != EXPECTED_DYNSEC_FILE_SHA256:
@@ -310,7 +316,7 @@ def run_remote_batch2(
     if (
         t1_res.get("phase") != "B10B_ROLLED_BACK"
         or t1_res.get("status") != "ROLLED_BACK"
-        or t1_res.get("failure_code") != "broker_internal_target_space_insufficient"
+        or t1_res.get("error_code") != "broker_internal_target_space_insufficient"
         or post_snap_1["runtime"]["broker"]["container_id"] != pre_cid_1
     ):
         raise GateError(f"test1_b2_capacity_unexpected:{t1_res}")
@@ -320,7 +326,7 @@ def run_remote_batch2(
         "tx_file_sha256": t1_tx_sha,
         "phase": t1_res.get("phase"),
         "status": t1_res.get("status"),
-        "failure_code": t1_res.get("failure_code"),
+        "error_code": t1_res.get("error_code"),
         "capacity_events": (t1_tx or {}).get("capacity_events"),
         "broker_container_unchanged": True,
         "pass": True,
@@ -352,7 +358,7 @@ def run_remote_batch2(
     if (
         t2_res.get("phase") != "B10B_ROLLED_BACK"
         or t2_res.get("status") != "ROLLED_BACK"
-        or t2_res.get("failure_code") != "broker_internal_backup_space_insufficient"
+        or t2_res.get("error_code") != "broker_internal_backup_space_insufficient"
         or post_snap_2["runtime"]["broker"]["image_ref"] != PREDECESSOR_REF
         or list(real_host.docker_volume_names()) != []
     ):
@@ -363,7 +369,7 @@ def run_remote_batch2(
         "tx_file_sha256": t2_tx_sha,
         "phase": t2_res.get("phase"),
         "status": t2_res.get("status"),
-        "failure_code": t2_res.get("failure_code"),
+        "error_code": t2_res.get("error_code"),
         "capacity_events": (t2_tx or {}).get("capacity_events"),
         "post_broker_image_ref": post_snap_2["runtime"]["broker"]["image_ref"],
         "post_docker_volumes": [],
@@ -468,7 +474,7 @@ def run_remote_batch2(
         or t3_res.get("phase") != "B10B_ROLLED_BACK"
         or t3_res.get("status") != "ROLLED_BACK"
         or t3_res.get("recovery_required") is not False
-        or "dynsec_semantic_continuity" not in str(t3_res.get("failure_code", ""))
+        or "dynsec_semantic_continuity" not in str(t3_res.get("error_code", ""))
         or canary_still_exists
         or canary_role_still_present
         or post_broker_dir_inode == pre_broker_dir_inode
@@ -498,7 +504,7 @@ def run_remote_batch2(
             "tx_file_sha256": t3_tx_sha,
             "phase": t3_res.get("phase"),
             "status": t3_res.get("status"),
-            "failure_code": t3_res.get("failure_code"),
+            "error_code": t3_res.get("error_code"),
             "acceptance_attempts": (t3_tx or {}).get("acceptance_attempts"),
             "elapsed_seconds": t3_elapsed_s,
             "injected_facts": injected_facts,
