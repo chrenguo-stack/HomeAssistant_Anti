@@ -15,6 +15,7 @@ CLEANUP_SCRIPT = PKG_DIR / "N3W_T1_R8V13_13_PRE_USB_ALLOWLIST_CLEANUP_20261127.p
 PART1_SCRIPT = PKG_DIR / "N3W_T1_R8V13_13_PART1_TX_E1_E2_SIGKILL_RECOVERY_20261127.py"
 PART2_SCRIPT = PKG_DIR / "N3W_T1_R8V13_13_PART2_TX_E3_E4_REBOOT_PERSISTENCE_20261127.py"
 PART2_SWAPPED_SCRIPT = PKG_DIR / "N3W_T1_R8V13_13_PART2_BOUNDARY5_AND_BOUNDARY34_REBOOT_20261127.py"
+KF159_SCRIPT = PKG_DIR / "N3W_T1_R8V13_13_KF159_PYZ_REPLACEMENT_AND_TX_E4_CLOSURE_20261127.py"
 
 
 def _load_module(name: str, path: Path):
@@ -28,7 +29,7 @@ def _load_module(name: str, path: Path):
 
 def test_all_r8v13_13_scripts_python39_mac_compatible() -> None:
     """Verify no Python 3.10+ runtime constructs (e.g. dataclass(slots=True), match) exist."""
-    for script in (CLEANUP_SCRIPT, PART1_SCRIPT, PART2_SCRIPT, PART2_SWAPPED_SCRIPT):
+    for script in (CLEANUP_SCRIPT, PART1_SCRIPT, PART2_SCRIPT, PART2_SWAPPED_SCRIPT, KF159_SCRIPT):
         src = script.read_text(encoding="utf-8")
         assert "from __future__ import annotations" in src
         assert "slots=True" not in src
@@ -300,5 +301,27 @@ def test_part2_swapped_embedded_scripts_manifest_timer_and_gates(tmp_path: Path,
     monkeypatch.setenv(mod.SSH_TARGET_ENV, "root@example.invalid")
     with pytest.raises(mod.GateError, match="explicit_approval_required"):
         mod.run_local_driver(REPO)
+
+
+def test_kf159_pyz_replacement_delta_and_gates(tmp_path: Path, monkeypatch) -> None:
+    mod = _load_module("r8v13_13_kf159", KF159_SCRIPT)
+    for name in (
+        "REMOTE_IPC_STATUS_SCRIPT",
+        "REMOTE_VALIDATE_TX_SCRIPT",
+        "REMOTE_RUNTIME_PROBE_SCRIPT",
+    ):
+        compile(getattr(mod, name), name, "exec")
+
+    cand_pyz, expected_non_pyz = mod.build_and_verify_candidate_delta(REPO, tmp_path)
+    assert cand_pyz.is_file()
+    assert mod.sha256_file(cand_pyz) == mod.EXPECTED_NEW_PYZ_SHA256
+    assert cand_pyz.stat().st_size == mod.EXPECTED_NEW_PYZ_SIZE
+    assert len(expected_non_pyz) == 10
+
+    monkeypatch.delenv(mod.APPROVAL_ENV, raising=False)
+    monkeypatch.setenv(mod.SSH_TARGET_ENV, "root@example.invalid")
+    with pytest.raises(mod.GateError, match="explicit_approval_required"):
+        mod.run_local_driver(REPO)
+
 
 
