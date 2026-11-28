@@ -10,10 +10,13 @@ HANDOFF_SCHEMA=gh.n3w-t1-ota-v1-3-roadmap-handoff/1
 HANDOFF_DATE=2026-11-28
 TARGET_REPOSITORY=chrenguo-stack/HomeAssistant_Anti
 BASE_BRANCH=feat/t1-broker-ota-v1-3-20261127
-CONVERGED_PRODUCT_SOURCE_HEAD=626f6c80a650ba58f96d69a510a03090df7ae8d8
-BROKER_STAGE_CLOSURE_HEAD=9743f2e
-LIVE_RECOVERY_PYZ_SHA256=6d49417ee2917cfc17c85ef3032e1ae4dfbd17e2d95751bead970bb4fca94686
-LIVE_RECOVERY_PYZ_SIZE=623157
+BOTA08_LIVE_TESTED_PRODUCT_HEAD=626f6c80a650ba58f96d69a510a03090df7ae8d8
+CONVERGED_PRODUCT_SOURCE_HEAD=d679188b707c3c7af10f5382176cef98da4ff1f8
+LIVE_TESTED_RECOVERY_PYZ_SHA256=6d49417ee2917cfc17c85ef3032e1ae4dfbd17e2d95751bead970bb4fca94686
+BOTA091_CANDIDATE_PYZ_SHA256=3dbd3dde031c3192efa4e2bd0ff9c91b317e4ca246f99fad7491ae60f1a8abab
+BOTA091_CANDIDATE_PYZ_SIZE=628904
+BOTA091_CANDIDATE_MANIFEST_SHA256=d71c03d99e87c84b18a9e3b9fa3773be852f5d138c2074e6af0b5b59d8341eb9
+BOTA091_LOCAL_CI=432_PASSED_2_SKIPPED_0_FAILED
 
 COMPLETED_COMPONENTS=MANAGER_V2,HOMEASSISTANT_V1_3,BROKER_V1_3
 RECOMMENDED_NEXT_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_3_MULTI_COMPONENT_OTA
@@ -97,9 +100,9 @@ CANONICAL_REPO_MUTATION_ALLOWED=false
 ## 3. 下一阶段详细编排：Stage S1 — 多组件整套提交 OTA（`MOTA-01`–`MOTA-09`）
 
 ### 3.1 阶段目标与架构硬约束
-- **分支策略**：从当前 `feat/t1-broker-ota-v1-3-20261127`（`9743f2e`）切出新分支 `feat/t1-multi-component-ota-v1-3-20261128`（仅在 `chrenguo-stack/HomeAssistant_Anti` 操作）。
+- **分支策略**：从当前 `feat/t1-broker-ota-v1-3-20261127`（含 `BOTA-09.1` 加固基线 `d679188`）切出新分支 `feat/t1-multi-component-ota-v1-3-20261128`（仅在 `chrenguo-stack/HomeAssistant_Anti` 操作）。
 - **核心设计硬约束（源自 V1.3 §2–§6 & 既有实机经验）**：
-  1. **不重写、不退化既有三套单组件原语**：复用 `BrokerOtaEngine`、`LocalHost`（Manager Generic V2）、`HaUsbOta`（`U0`–`U13`）与 `tools/n3w_t1_core_stack_release.py`（`build_upgrade_plan`）；保持既有 421+ / 561+ 回归测试零失败。
+  1. **不重写、不退化既有三套单组件原语**：复用 `BrokerOtaEngine`、`LocalHost`（Manager Generic V2）、`HaUsbOta`（`U0`–`U13`）与 `tools/n3w_t1_core_stack_release.py`（`build_upgrade_plan`）；保持既有 432+ 回归测试零失败。
   2. **按组件组合精准选择介质策略（V1.3 §2 & §4）**：
      - 仅含 `Broker + Manager`（不含 HA 镜像变更）：纯本机 `/` 动态逐动作容量准入，**不要求插 U 盘**。
      - 包含 `HA` 镜像变更（`Broker + HA`、`Manager + HA`、`Broker + Manager + HA`）：强制绑定 16GB/14GiB U 盘 + 动态逐动作容量准入，且在释放内部旧 HA 镜像前确保已动非 HA 组件与 HA 备份恢复点均已成立。
@@ -110,8 +113,8 @@ CANONICAL_REPO_MUTATION_ALLOWED=false
      - 单个组件切换成功仅记录阶段进展，**不得提前提交**；只有整套变更组件完成切换并通过 V1.3 §6“三问”按影响整套验收（装对了吗 / 动过的功能恢复了吗 / 碰过的数据还在吗）后，才原子写入整套 `COMMITTED` 终态。
      - 任一后续组件失败（如 `Broker` 已切到新版，随后 `Manager` 或 `HA` 验收失败），必须自动回滚全部已动组件至升级前完整兼容组合，最终仅暴露 `ROLLED_BACK`（对外 `FAILURE`）。
   5. **跨组件互斥与单一事实源**：
-     - 统一宿主锁保护 `stack-upgrade.json`、`broker-upgrade.json`、`homeassistant-usb-upgrade.json` 与 V2 Manager 状态，禁止并发事务。
-     - 落实 `BOTA-08`/`BOTA-09` 遗留项：更新 `infra/n3w-t1/systemd/n3w-t1-ha-recovery-startup.service` 与 `n3w-t1-ha-recovery-retry.service`，使用 systemd `ConditionPathExists=|` 触发 OR 条件同时覆盖 `homeassistant-usb-upgrade.json`、`broker-upgrade.json` 与 `stack-upgrade.json`，彻底解决全新出厂设备的纯 Broker / 多组件开机恢复触发问题。
+     - 统一宿主锁保护 `stack-upgrade.json`、`broker-upgrade.json`、`homeassistant-usb-upgrade.json` 与 V2 Manager 状态，禁止并发事务（HA↔Broker 双向互斥已在 `BOTA-09.1` `d679188` 闭环，S1 补充 `stack-upgrade.json`）。
+     - `infra/n3w-t1/systemd/n3w-t1-ha-recovery-startup.service` 与 `n3w-t1-ha-recovery-retry.service` 已在 `BOTA-09.1`（`d679188`）完成 `ConditionPathExists=|` 覆盖 `homeassistant-usb-upgrade.json` 与 `broker-upgrade.json`；S1 仅需追加 `ConditionPathExists=|/var/lib/n3w-t1-core-updater/stack-upgrade.json`。
   6. **恢复与观察强制解耦（V1.3 §5.1）**：
      - 扩展 `tools/n3w_t1_core_updater_ha_ipc.py` 与 `host/greenhouse-manager/src/greenhouse_manager/runtime/t1_ota_ipc.py` 的只读公开状态投影：先返回核心 `phase`/`status` 与已动组件进度，附加字段失败时仅标 `status_detail_degraded=true`，绝不覆写核心恢复状态。
 

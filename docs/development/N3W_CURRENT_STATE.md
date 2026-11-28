@@ -35,11 +35,15 @@ BOTA_09_CLOSURE_DOC=docs/development/N3W_T1_BROKER_OTA_V1_3_BOTA09_FINAL_ACCEPTA
 FINAL_ACCEPTANCE_VERDICT=PASS
 STAGE_EXIT_CRITERIA_MET=6/6
 
-CONVERGED_PRODUCT_SOURCE_HEAD=626f6c80a650ba58f96d69a510a03090df7ae8d8
+CONVERGED_PRODUCT_SOURCE_HEAD=d679188b707c3c7af10f5382176cef98da4ff1f8
+BOTA08_LIVE_TESTED_SOURCE_HEAD=626f6c80a650ba58f96d69a510a03090df7ae8d8
 KF_160_STATUS=GUARDED
-LIVE_RECOVERY_PYZ_SHA256=6d49417ee2917cfc17c85ef3032e1ae4dfbd17e2d95751bead970bb4fca94686
-LIVE_RECOVERY_PYZ_SIZE=623157
-CANDIDATE_MANIFEST_SHA256=211ed2299b2b909404b214ddd1577d93a391ecd01ac6105fd46ab7ff7797f655
+LIVE_TESTED_RECOVERY_PYZ_SHA256=6d49417ee2917cfc17c85ef3032e1ae4dfbd17e2d95751bead970bb4fca94686
+LIVE_TESTED_RECOVERY_PYZ_SIZE=623157
+BOTA091_CANDIDATE_PYZ_SHA256=3dbd3dde031c3192efa4e2bd0ff9c91b317e4ca246f99fad7491ae60f1a8abab
+BOTA091_CANDIDATE_PYZ_SIZE=628904
+BOTA091_CANDIDATE_MANIFEST_SHA256=d71c03d99e87c84b18a9e3b9fa3773be852f5d138c2074e6af0b5b59d8341eb9
+BOTA091_LOCAL_CI=432_PASSED_2_SKIPPED_0_FAILED
 DROPIN_BROKER_ACTIVATION_SHA256=505345c5749906919542df4746c19a4c74f3ba6ddd9ace91e53ce32ca299bfdc
 DROPIN_BROKER_CERT_LIFECYCLE_SHA256=a2b1c31276986d1bfb6f46e6e016663cf95fdf7ad30558c5444f53d187954e20
 FROZEN_BROKER_214_MANIFEST_SHA256=74cefdd3008e9fea0829ef191ad4d483d12a0704e1018ce57ccfb8ab36d5e481
@@ -58,13 +62,13 @@ BATCH3_DISTINCT_BOOT_IDS=12f3f772-55b3-4f25-accc-3f6e7498914a->dcfca7ef-43a9-4cf
 UNARCHIVED_CRITICAL_RESULT_COUNT=0
 IMPORTANT_CHAT_ONLY_ARTIFACT_COUNT=0
 GITHUB_STATE_ALIGNED=true
-NEXT_ACTION=STOP_BROKER_OTA_STAGE_CLOSED_SEPARATE_AUTH_REQUIRED_FOR_MULTI_COMPONENT_UPDATER_SELF_UPDATE_R9_R10
+NEXT_ACTION=STOP_BROKER_OTA_STAGE_CLOSED_OPTIONAL_BOTA091_LIVE_REVERIFY_OR_START_MOTA01
 MERGE=false
 RELEASE=false
 PRODUCTION_ROLLOUT=false
 ```
 
-`BOTA-01` through `BOTA-09` are all **CLOSED_PASS**, closing stage `N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA` with **6/6 `STAGE_EXIT_CRITERIA` met** and hardware defect **`KF-160`** **`GUARDED`** (`626f6c80...`, deterministic `ha-recovery.pyz` `6d49417e...` re-verified bit-for-bit against repository HEAD). Across 9 live spare-T1 transactions in `BOTA-08` Batches 1–3, spare T1 proved: (1) atomic `legacy_static -> dynamic` upgrade `2.1.2-3184566d -> 2.1.4-5d96ab48` (`B10A_COMMITTED`, 8/8 V1.3 §6 security & business checks PASS); (2) pre-stop `B2` and post-stop `B5` dynamic `/` capacity shortage fail-closed; (3) real fault-injection `B10B_ROLLED_BACK` with canary file/role elimination and ext4 `renameat2(RENAME_EXCHANGE)` atomic directory swap (`799985 -> 60306`); (4) `B5` stopped-Broker `SIGKILL`, `B9 DATA_RESTORE PUBLISHED` secondary `SIGKILL` (`duplicate_overwrite_skipped=true`, `60306 -> 39 -> 39`), `B7` `SIGKILL` + real `systemctl reboot` #1 autonomous boot recovery (`39 -> 60328`), and symmetric `B10A_COMMITTED` + real `systemctl reboot` #2 byte-identical immutability (`066c1a82...`, 0 volumes, 3/3 guards open, `homeassistant-usb-upgrade.json` untouched `f99faf6d...`). Follow-up note recorded for downstream Updater packaging/R10 (`ConditionPathExists=|/var/lib/n3w-t1-core-updater/broker-upgrade.json` for fresh devices with zero prior HA OTA history). Execution stops cleanly at stage closure.
+`BOTA-01` through `BOTA-09` (plus `BOTA-09.1` independent-review hardening `d679188b...`, `432 passed, 2 skipped, 0 failed`) are **CLOSED_PASS**, closing stage `N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA` with **6/6 `STAGE_EXIT_CRITERIA` met** and hardware defect **`KF-160`** **`GUARDED`**. Across 9 live spare-T1 transactions in `BOTA-08` Batches 1–3 (Batch 1 `b56361c8 -> 6d49417e` `B8 -> B10A` live recovery; Batches 2 & 3 on `6d49417e`), spare T1 proved all tested scenarios (`legacy_static -> dynamic`, 8/8 V1.3 §6 checks, B2/B5 `/` capacity guards, real fault-injection `renameat2` rollback, `B5`/`B9` `SIGKILL`, `B7` + post-`B10A` real reboots). Subsequent `BOTA-09.1` (`d679188b...`, standard 13-file candidate `ha-recovery.pyz` `3dbd3dde...`, `manifest.json` `d71c03d9...`) closed all 8 independent-review findings (`ConditionPathExists=|` fresh-device boot triggers, `B4 -> B9` & `HEALTHY` check, `legacy_static` half-written re-entry, HA↔Broker bidirectional mutex, `STAGING` `staged_inode` swap-claim idempotency, DynSec group/priority semantics, negative probe strict whitelist, and standard deploy bundle Broker drop-ins). Optional lightweight spare-T1 re-verification of `3dbd3dde...` (including fresh-device no-`homeassistant-usb-upgrade.json` boot recovery) is recommended under separate authorization before production rollout or live multi-component execution.
 
 ### 2026-11-27 — R8V13-13 & R8V13-14 CLOSED_PASS: All 5 interruption/reboot boundaries PASS, KF-159 GUARDED, and R8 V1.3 physical acceptance CLOSED (PASS)
 
