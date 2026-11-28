@@ -10,8 +10,8 @@
 
 ```text
 PLAN_ID=N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA_PLAN_20261127
-PLAN_VERSION=1.0
-PLAN_STATUS=ACTIVE
+PLAN_VERSION=1.6
+PLAN_STATUS=CLOSED
 
 LONG_TERM_GOAL=完成 T1_Core_Stack OTA V1.3 全栈四组件（Manager、HomeAssistant、Broker、Updater）及多组件整套提交的产品级交付
 STAGE_GOAL=完成 Broker（Mosquitto）单组件 OTA 的设计、源码实现、确定性模拟与 Docker 隔离验证、备用 T1 实机物理验收及闭环归档，同时保证已验收的 Home Assistant V1.3 与 Manager Generic V2 路径零回归
@@ -201,6 +201,7 @@ STAGE_EXIT_CRITERIA=
 | v1.2 | `c1a72cc` / `39442c1` / `2614578` / `a38feec` | 完成 `BOTA-03`–`BOTA-06` 源码实现、测试、确定性构建与全量等价 CI（`425+35 passed`），停在 `BOTA-07` 只读预检授权边界前 | 本地研发与验证闭环，等待用户确认进入备用 T1 只读预检 `BOTA-07` | 见 `N3W_T1_BROKER_OTA_V1_3_BOTA06_CLOSURE_AND_BOTA07_HANDOFF_20261127.md` |
 | v1.3 | `140b8ab` / `5c93cda` / `bc6126c` / `c292dff` | 完成 `BOTA-07` 备用 T1 严格只读预检（`T1_MUTATION=false`、`HARD_BLOCKERS=NONE`）并冻结真实 ARM64 `local/n3w-mosquitto:2.1.4-5d96ab48` 清单（`infra/n3w-t1/upgrades/broker-2.1.4.json`），识别 `legacy_static` 等 4 项 `BOTA-08` 前置待收敛项 | `BOTA-07` 归档闭环，停在 `BOTA-08` 实机写入授权边界前 | 见 `N3W_T1_BROKER_OTA_V1_3_BOTA07_READONLY_PREFLIGHT_CLOSURE_20261127.md` |
 | v1.4 | `dd68329` / `6278890` / `626f6c8` / `814dd59` / `5b824cc` | 完成 Broker `legacy_static -> dynamic` 自动收敛源码实现，获授权完成 `BOTA-08` 第 1 批实机控制面部署与 `2.1.2-3184566d -> 2.1.4-5d96ab48` 正常 `B10A_COMMITTED`（Tx `3c40d608...`，8/8 安全与业务验收 PASS），发现并实机闭环修复 `KF-160`（`GUARDED`，`ha-recovery.pyz` `6d49417e...`） | `BOTA-08` 第 1 批实机证据归档闭环，停在第 2 批故障注入回滚与容量拦截授权边界前 | 见 `N3W_T1_BROKER_OTA_V1_3_BOTA08_BATCH1_COMMIT_CLOSURE_20261127.md` |
-| v1.5 | `a57d821` / `c05b83c` / 本提交 | 获授权完成 `BOTA-08` 第 2 批实机物理验收（`BOTA08_BATCH2_ROLLBACK_AND_CAPACITY_PASS`）：B2 停机前动态容量拒止（Tx `dfa2be79...`，零停服）、B5 停机后备份容量拒止自动回滚（Tx `a4629386...`）、真实故障注入 + 金丝雀文件/角色清除 + ext4 `renameat2(RENAME_EXCHANGE)` 原子 inode 交换回滚（Tx `67bb6da7...`，`799985->60306`，DynSec 原样恢复 `b319d002...`、0 匿名卷、终态不重放、三项守卫全放行） | `BOTA-08` 第 2 批实机证据归档闭环，停在第 3 批 `SIGKILL` 与真实 `systemctl reboot` 断电续办授权边界前 | 见 `N3W_T1_BROKER_OTA_V1_3_BOTA08_BATCH2_ROLLBACK_AND_CAPACITY_CLOSURE_20261127.md` |
+| v1.5 | `a57d821` / `c05b83c` / `d0ae186` | 获授权完成 `BOTA-08` 第 2 批实机物理验收（`BOTA08_BATCH2_ROLLBACK_AND_CAPACITY_PASS`）：B2 停机前动态容量拒止（Tx `dfa2be79...`，零停服）、B5 停机后备份容量拒止自动回滚（Tx `a4629386...`）、真实故障注入 + 金丝雀文件/角色清除 + ext4 `renameat2(RENAME_EXCHANGE)` 原子 inode 交换回滚（Tx `67bb6da7...`，`799985->60306`，DynSec 原样恢复 `b319d002...`、0 匿名卷、终态不重放、三项守卫全放行） | `BOTA-08` 第 2 批实机证据归档闭环，停在第 3 批 `SIGKILL` 与真实 `systemctl reboot` 断电续办授权边界前 | 见 `N3W_T1_BROKER_OTA_V1_3_BOTA08_BATCH2_ROLLBACK_AND_CAPACITY_CLOSURE_20261127.md` |
+| v1.6 | `615f38b` / `ca86b13` / `b6f506f` / `d8e8162` / 本提交 | 获授权完成 `BOTA-08` 第 3 批实机 `SIGKILL` + 2 次真实 `systemctl reboot` 验收（`BOTA08_BATCH3_SIGKILL_AND_REBOOT_PASS`，3 个不同内核 `boot_id`，含 B5 `SIGKILL`、B9 `PUBLISHED` 二次 `SIGKILL` `duplicate_overwrite_skipped=true`、B7 真实重启开机自治恢复、对称 `B10A_COMMITTED` + 第 2 次重启零重放），并完成 `BOTA-09` 独立追溯审计（`ha-recovery.pyz` `6d49417e...` 字节级可复现、6/6 退出条件满足）；`PLAN_STATUS=CLOSED` | Broker OTA 阶段全部闭环（`UNARCHIVED_CRITICAL_RESULT_COUNT=0`），按停机边界停止，不自动开启多组件整套提交、Updater 自更新、R9 或 R10 | 见 `N3W_T1_BROKER_OTA_V1_3_BOTA09_FINAL_ACCEPTANCE_CLOSURE_20261127.md` 与 `N3W_CURRENT_STATE.md` |
 
 任何增加、删除、重排任务节点或范围变化都必须先修改本文件并留下 Git 记录。
