@@ -43,6 +43,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -246,22 +247,56 @@ def build_local_staged_bundle(
     if sha256_bytes(dropin_cert_bytes) != EXPECTED_DROPIN_CERT_SHA256:
         raise GateError("dropin_cert_sha256_drift")
 
-    tools_dir = str(repo / "tools")
-    if tools_dir not in sys.path:
-        sys.path.insert(0, tools_dir)
-    import n3w_t1_core_updater_ha_recovery_deploy as deploy
-
-    with tempfile.TemporaryDirectory(prefix="n3w-bota08-b1-build-") as tmpdir:
-        build_dir = Path(tmpdir) / "pkg"
-        manifest_sha = deploy.build(repo, CANDIDATE_SOURCE_HEAD, build_dir)
-        if manifest_sha != EXPECTED_CANDIDATE_MANIFEST_SHA256:
-            raise GateError(f"candidate_manifest_sha_drift:{manifest_sha}")
-        pyz_bytes = (build_dir / "ha-recovery.pyz").read_bytes()
-        if (
-            len(pyz_bytes) != EXPECTED_CANDIDATE_PYZ_SIZE
-            or sha256_bytes(pyz_bytes) != EXPECTED_CANDIDATE_PYZ_SHA256
-        ):
-            raise GateError("candidate_pyz_digest_drift")
+    pyz_modules = (
+        "n3w_t1_core_stack_release",
+        "n3w_t1_core_updater_a1_policy",
+        "n3w_t1_core_updater_broker",
+        "n3w_t1_core_updater_broker_acceptance",
+        "n3w_t1_core_updater_broker_backup",
+        "n3w_t1_core_updater_broker_state",
+        "n3w_t1_core_updater_common",
+        "n3w_t1_core_updater_components",
+        "n3w_t1_core_updater_ha_acceptance",
+        "n3w_t1_core_updater_ha_backup",
+        "n3w_t1_core_updater_ha_data_evidence",
+        "n3w_t1_core_updater_ha_ipc",
+        "n3w_t1_core_updater_ha_monitoring_evidence",
+        "n3w_t1_core_updater_ha_mounted_media",
+        "n3w_t1_core_updater_ha_recovery",
+        "n3w_t1_core_updater_ha_recovery_deploy",
+        "n3w_t1_core_updater_ha_recovery_startup",
+        "n3w_t1_core_updater_ha_usb",
+        "n3w_t1_core_updater_ha_usb_media",
+        "n3w_t1_core_updater_ha_usb_state",
+        "n3w_t1_core_updater_host",
+        "n3w_t1_core_updater_signed_release",
+        "n3w_t1_core_updater_v2_common",
+        "n3w_t1_core_updater_v2_state",
+        "n3w_t1_portable_image_identity",
+    )
+    modules = {
+        f"{name}.py": run_cmd(
+            ("git", "-C", str(repo), "show", f"{CANDIDATE_SOURCE_HEAD}:tools/{name}.py"),
+            timeout=30,
+        ).stdout
+        for name in pyz_modules
+    }
+    modules["__main__.py"] = (
+        b"from n3w_t1_core_updater_ha_recovery_deploy import bundle_main\n"
+        b"raise SystemExit(bundle_main())\n"
+    )
+    pyz_buf = io.BytesIO()
+    with zipfile.ZipFile(pyz_buf, "w") as archive:
+        for name, content in sorted(modules.items()):
+            archive.writestr(zipfile.ZipInfo(name), content)
+    pyz_bytes = pyz_buf.getvalue()
+    if (
+        len(pyz_bytes) != EXPECTED_CANDIDATE_PYZ_SIZE
+        or sha256_bytes(pyz_bytes) != EXPECTED_CANDIDATE_PYZ_SHA256
+    ):
+        raise GateError(
+            f"candidate_pyz_digest_drift:size={len(pyz_bytes)}:sha={sha256_bytes(pyz_bytes)}"
+        )
 
     return {
         "ha-recovery.pyz": pyz_bytes,
