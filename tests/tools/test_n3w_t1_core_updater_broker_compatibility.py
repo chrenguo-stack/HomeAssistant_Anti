@@ -78,3 +78,25 @@ def test_component_target_accepts_broker_2_1_4_bound_to_compatibility_review() -
     not_advanced = dict(target_doc, target_image_ref="local/n3w-mosquitto:2.1.2-3184566d")
     with pytest.raises(UpdaterV2Error, match="target_not_advanced"):
         ComponentTarget.from_document(not_advanced)
+
+
+def test_frozen_broker_2_1_4_target_manifest_binds_review_and_archive() -> None:
+    target_path = REPO_ROOT / "infra/n3w-t1/upgrades/broker-2.1.4.json"
+    review_doc = json.loads(REVIEW_PATH.read_text(encoding="utf-8"))
+    target = ComponentTarget.load(target_path)
+    assert target.component == "broker"
+    assert target.mutation_profile == "IMAGE_ONLY_V1"
+    assert target.target_image_ref == "local/n3w-mosquitto:2.1.4-5d96ab48"
+    assert target.expected_predecessor_image_ref == "local/n3w-mosquitto:2.1.2-3184566d"
+    assert target.target_platform == "linux/arm64"
+    assert (
+        target.target_archive_sha256
+        == "e20fd5e3abbc9715d82a8f5d3821e746d71ef1b530e3b146053423e8bb133a8c"
+    )
+    assert target.rollback_compatible is True
+    assert target.a1_classification_sha256 == A1_CLASSIFICATION_SHA256
+    assert (
+        target.compatibility_evidence["review_evidence_sha256"]
+        == review_doc["canonical_payload_sha256"]
+    )
+
