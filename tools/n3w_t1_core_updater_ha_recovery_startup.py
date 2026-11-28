@@ -1541,7 +1541,8 @@ def main(
     try:
         if broker_condition or broker_cert_condition:
             from n3w_t1_core_updater_broker import BrokerOtaEngine
-            broker_engine = BrokerOtaEngine(host=runtime)
+            from n3w_t1_core_updater_broker_state import BrokerStateStore
+            broker_engine = BrokerOtaEngine(host=runtime, store=BrokerStateStore(store.root))
             if broker_condition:
                 return 0 if broker_engine.check_broker_start() else 1
             return 0 if broker_engine.check_cert_lifecycle_allowed() else 1
@@ -1550,7 +1551,8 @@ def main(
             if rc != 0:
                 return rc
             from n3w_t1_core_updater_broker import BrokerOtaEngine
-            return 0 if BrokerOtaEngine(host=runtime).check_broker_start() else 1
+            from n3w_t1_core_updater_broker_state import BrokerStateStore
+            return 0 if BrokerOtaEngine(host=runtime, store=BrokerStateStore(store.root)).check_broker_start() else 1
         if serve_ipc:
             serve_activated_ha_ipc(store, lambda: runtime._runtime("homeassistant"))
             return 0
@@ -1577,9 +1579,10 @@ def main(
             status = _dispatch_pending_candidate(store, runtime)
         if status == "NO_PENDING_RECOVERY":
             from n3w_t1_core_updater_broker import BrokerOtaEngine
-            broker_result = BrokerOtaEngine(host=runtime).advance_or_recover(
-                pending_only=pending_only
-            )
+            from n3w_t1_core_updater_broker_state import BrokerStateStore
+            broker_result = BrokerOtaEngine(
+                host=runtime, store=BrokerStateStore(store.root)
+            ).advance_or_recover(pending_only=pending_only)
             if broker_result.get("status") != "NO_PENDING_RECOVERY":
                 status = f"BROKER_{broker_result.get('status')}"
     except HaRecoveryMediaRequired:

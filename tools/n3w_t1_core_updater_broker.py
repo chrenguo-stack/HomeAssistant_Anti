@@ -599,6 +599,14 @@ class BrokerOtaEngine:
 
     def advance_or_recover(self, *, pending_only: bool = False) -> dict[str, Any]:
         """Host-autonomous startup/timer recovery entrypoint (V1.3 two-terminal-state)."""
+        if not self.store.path.exists():
+            return {
+                "schema": BROKER_STATUS_SCHEMA,
+                "status": "NO_PENDING_RECOVERY",
+                "component": "broker",
+                "transaction_status": None,
+                "phase": None,
+            }
         with self.store.lock():
             tx = self.store.read()
             if tx is None or tx["status"] in BROKER_TERMINAL_STATUSES:

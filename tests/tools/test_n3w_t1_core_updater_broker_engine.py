@@ -558,6 +558,10 @@ def test_broker_cli_and_recovery_startup_entrypoints_are_wired(monkeypatch: pyte
     assert updater_cli.main(["broker-check-cert-lifecycle"]) == 0
 
     import n3w_t1_core_updater_broker as broker_mod
-    monkeypatch.setattr(broker_mod, "BrokerOtaEngine", lambda host=None: BrokerOtaEngine(store=store, require_root=False))
+    monkeypatch.setattr(
+        broker_mod,
+        "BrokerOtaEngine",
+        lambda host=None, store=None: BrokerOtaEngine(store=BrokerStateStore(tmp_path / "state"), require_root=False),
+    )
     assert recovery_startup.cli(["--check-broker-start"]) == 0
     assert recovery_startup.cli(["--check-broker-cert-lifecycle"]) == 0
