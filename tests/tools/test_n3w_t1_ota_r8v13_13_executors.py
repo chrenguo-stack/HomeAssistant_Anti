@@ -14,6 +14,7 @@ PKG_DIR = REPO / "tools/execution_packages/n3w/t1_ota_r8v13_13"
 CLEANUP_SCRIPT = PKG_DIR / "N3W_T1_R8V13_13_PRE_USB_ALLOWLIST_CLEANUP_20261127.py"
 PART1_SCRIPT = PKG_DIR / "N3W_T1_R8V13_13_PART1_TX_E1_E2_SIGKILL_RECOVERY_20261127.py"
 PART2_SCRIPT = PKG_DIR / "N3W_T1_R8V13_13_PART2_TX_E3_E4_REBOOT_PERSISTENCE_20261127.py"
+PART2_SWAPPED_SCRIPT = PKG_DIR / "N3W_T1_R8V13_13_PART2_BOUNDARY5_AND_BOUNDARY34_REBOOT_20261127.py"
 
 
 def _load_module(name: str, path: Path):
@@ -27,7 +28,7 @@ def _load_module(name: str, path: Path):
 
 def test_all_r8v13_13_scripts_python39_mac_compatible() -> None:
     """Verify no Python 3.10+ runtime constructs (e.g. dataclass(slots=True), match) exist."""
-    for script in (CLEANUP_SCRIPT, PART1_SCRIPT, PART2_SCRIPT):
+    for script in (CLEANUP_SCRIPT, PART1_SCRIPT, PART2_SCRIPT, PART2_SWAPPED_SCRIPT):
         src = script.read_text(encoding="utf-8")
         assert "from __future__ import annotations" in src
         assert "slots=True" not in src
@@ -253,4 +254,51 @@ def test_sigkill_timer_pause_always_rearms_retry_timer(monkeypatch) -> None:
             ("systemctl", "stop", mod.RETRY_TIMER),
             ("systemctl", "start", mod.RETRY_TIMER),
         ]
+
+
+def test_part2_swapped_embedded_scripts_manifest_timer_and_gates(tmp_path: Path, monkeypatch) -> None:
+    mod = _load_module("r8v13_13_part2_swapped", PART2_SWAPPED_SCRIPT)
+    for name in (
+        "REMOTE_IPC_STATUS_SCRIPT",
+        "REMOTE_RUNTIME_PROBE_SCRIPT",
+        "REMOTE_VALIDATE_TX_SCRIPT",
+        "REMOTE_INSTALL_BINDING_SCRIPT",
+    ):
+        compile(getattr(mod, name), name, "exec")
+
+    sys.path.insert(0, str(REPO / "tools"))
+    from n3w_t1_core_updater_ha_ipc import _RELEASE_RE
+    from n3w_t1_core_updater_v2_common import AUTHORIZATION_ID
+
+    assert _RELEASE_RE.fullmatch(mod.RELEASE_IDENTITY_E4) is not None
+    assert AUTHORIZATION_ID.fullmatch(mod._build_install_authorization_id("tx-e4")) is not None
+
+    raw4, d4 = mod.build_approved_manifest_bytes(REPO, mod.RELEASE_IDENTITY_E4)
+    assert len(d4) == 64
+    assert b'"target_archive_size_bytes":2448553472' in raw4
+    assert b'"version":"2026.10.0"' in raw4
+
+    assert "ServerAliveCountMax=20" in mod.SSH_OPTIONS
+    assert "TCPKeepAlive=yes" in mod.SSH_OPTIONS
+
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(argv: tuple[str, ...], *, check: bool = True, timeout: int = 120):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(mod, "run_cmd", fake_run)
+    with pytest.raises(RuntimeError, match="boom"):
+        with mod._pause_retry_timer_for_sigkill():
+            raise RuntimeError("boom")
+    assert calls == [
+        ("systemctl", "stop", mod.RETRY_TIMER),
+        ("systemctl", "start", mod.RETRY_TIMER),
+    ]
+
+    monkeypatch.delenv(mod.APPROVAL_ENV, raising=False)
+    monkeypatch.setenv(mod.SSH_TARGET_ENV, "root@example.invalid")
+    with pytest.raises(mod.GateError, match="explicit_approval_required"):
+        mod.run_local_driver(REPO)
+
 
