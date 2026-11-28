@@ -11,7 +11,7 @@
 ```text
 PLAN_ID=N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA_PLAN_20261127
 PLAN_VERSION=1.0
-PLAN_STATUS=DRAFT_AWAITING_USER_APPROVAL
+PLAN_STATUS=ACTIVE
 
 LONG_TERM_GOAL=完成 T1_Core_Stack OTA V1.3 全栈四组件（Manager、HomeAssistant、Broker、Updater）及多组件整套提交的产品级交付
 STAGE_GOAL=完成 Broker（Mosquitto）单组件 OTA 的设计、源码实现、确定性模拟与 Docker 隔离验证、备用 T1 实机物理验收及闭环归档，同时保证已验收的 Home Assistant V1.3 与 Manager Generic V2 路径零回归
