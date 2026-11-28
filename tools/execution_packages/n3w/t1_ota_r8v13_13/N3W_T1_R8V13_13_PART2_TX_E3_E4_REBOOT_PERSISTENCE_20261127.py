@@ -73,6 +73,9 @@ EXPECTED_TX_B2_ID = (
 EXPECTED_TX_D2_ID = (
     "ce8133db68c57058166e84983dca53b21cd7842f5b5f8fc380bacfd5349106e2"
 )
+RESUMABLE_TX_E3_ID = (
+    "0edccc61cec913b78c9e45d2009ef34eee4db9597b2f9451a8e500b062ecfffd"
+)
 EXPECTED_PREDECESSOR_REF = "local/n3w-homeassistant:2026.10.0-0c73235a"
 EXPECTED_PREDECESSOR_ID = (
     "sha256:c261fa53f30508951833492ba2a19af6cfbb6aa8f2806b531d8f5c6599265306"
@@ -115,7 +118,11 @@ SSH_OPTIONS = (
     "-o",
     "ConnectTimeout=15",
     "-o",
-    "ServerAliveInterval=30",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=20",
+    "-o",
+    "TCPKeepAlive=yes",
 )
 
 REMOTE_IPC_STATUS_SCRIPT = r"""
@@ -616,17 +623,24 @@ def _trigger_product_retry_and_wait_tx(
 ) -> dict[str, Any]:
     if _systemd_state(RETRY_SERVICE) in {"inactive", "failed"}:
         run_cmd(("systemctl", "start", "--no-block", RETRY_SERVICE), timeout=60)
-    deadline = time.monotonic() + timeout_seconds
+    started = time.monotonic()
+    deadline = started + timeout_seconds
     last_summary = ""
+    last_emit = started
     while time.monotonic() < deadline:
         doc = _read_tx(paths)
         if doc.get("transaction_id_sha256") != tx_id:
             raise GateError(f"tx_id_drift:{doc.get('transaction_id_sha256')}")
         svc_state = _systemd_state(RETRY_SERVICE)
         summary = f"svc:{svc_state}|status:{doc.get('status')}|phase:{doc.get('phase')}|fail:{doc.get('failure_code')}|rec:{doc.get('recovery_required')}"
+        now = time.monotonic()
         if summary != last_summary:
             print(f"OBSERVE={summary}", flush=True)
             last_summary = summary
+            last_emit = now
+        elif now - last_emit >= 60.0:
+            print(f"HEARTBEAT=elapsed={int(now - started)}s|{summary}", flush=True)
+            last_emit = now
         if svc_state in {"inactive", "failed"} and predicate(doc):
             return doc
         time.sleep(poll_interval)
@@ -706,17 +720,35 @@ def _stage_e3_to_u11_and_reboot(cfg: dict[str, Any], paths: RemotePaths) -> int:
         raise GateError("staged_manifest_e3_drift")
 
     print("PHASE=STAGE_2_1_TX_E3_TO_U11_AND_REBOOT", flush=True)
-    _wait_units_idle((STARTUP_SERVICE, RETRY_SERVICE), timeout_seconds=120)
     _, cur_tx = _validate_tx_doc(paths)
     prev_id = cur_tx.get("transaction_id_sha256")
-    if (
-        prev_id in {EXPECTED_TX_B2_ID, EXPECTED_TX_D2_ID}
-        or cur_tx.get("status") != "ROLLED_BACK"
-        or cur_tx.get("phase") != "U13B_ROLLED_BACK"
-        or cur_tx.get("recovery_required") is not False
-        or "predecessor_reload_identity" not in cur_tx
-    ):
-        raise GateError("part1_tx_e2_terminal_u13b_required")
+    is_terminal_e2 = (
+        prev_id not in {EXPECTED_TX_B2_ID, EXPECTED_TX_D2_ID}
+        and cur_tx.get("status") == "ROLLED_BACK"
+        and cur_tx.get("phase") == "U13B_ROLLED_BACK"
+        and cur_tx.get("recovery_required") is False
+        and "predecessor_reload_identity" in cur_tx
+    )
+    is_resumable_e3 = (
+        prev_id == RESUMABLE_TX_E3_ID
+        and cur_tx.get("status") == "ACTIVE"
+        and cur_tx.get("phase") in {
+            "U1_PREPARE_REQUESTED",
+            "U2_MEDIA_BOUND",
+            "U3_TARGET_DOWNLOADING_VERIFYING",
+            "U4_READY_TO_INSTALL",
+        }
+        and cur_tx.get("failure_code") is None
+        and cur_tx.get("recovery_required") is False
+        and (cur_tx.get("target_manifest_identity") or {}).get("release_identity") == RELEASE_IDENTITY_E3
+    )
+    if not (is_terminal_e2 or is_resumable_e3):
+        raise GateError(
+            f"part1_tx_e2_or_resumable_e3_required:{prev_id}:{cur_tx.get('status')}:{cur_tx.get('phase')}:{cur_tx.get('failure_code')}"
+        )
+
+    if is_terminal_e2:
+        _wait_units_idle((STARTUP_SERVICE, RETRY_SERVICE), timeout_seconds=120)
 
     probe = _probe_runtime(
         paths,
@@ -738,7 +770,8 @@ def _stage_e3_to_u11_and_reboot(cfg: dict[str, Any], paths: RemotePaths) -> int:
         or sha256_file(source_tar) != EXPECTED_TARGET_ARCHIVE_SHA256
     ):
         raise GateError("tx_b2_target_tar_missing_or_drift")
-    if probe["usb_available_bytes"] < 8 * 1024**3:
+    min_usb_free = 5 * 1024**3 if is_resumable_e3 else 8 * 1024**3
+    if probe["usb_available_bytes"] < min_usb_free:
         raise GateError(f"usb_free_too_low:{probe['usb_available_bytes']}")
 
     pre_boot_id = _boot_id()
@@ -748,15 +781,34 @@ def _stage_e3_to_u11_and_reboot(cfg: dict[str, Any], paths: RemotePaths) -> int:
     print(f"PRE_E3_HA_DATA_INODE={probe['ha_data_inode']}")
     print(f"PRE_E3_USB_AVAILABLE_BYTES={probe['usb_available_bytes']}", flush=True)
 
-    tx_e3_id = _prepare_fresh_tx_to_u4(
-        paths,
-        manifest_e3,
-        cfg["manifest_e3_sha256"],
-        RELEASE_IDENTITY_E3,
-        source_tar,
-        "e3",
-        {EXPECTED_TX_B2_ID, EXPECTED_TX_D2_ID, str(prev_id)},
-    )
+    if is_resumable_e3:
+        tx_e3_id = RESUMABLE_TX_E3_ID
+        print(f"TX_E3_ID={tx_e3_id}", flush=True)
+        if (
+            cur_tx.get("phase") != "U4_READY_TO_INSTALL"
+            or _systemd_state(RETRY_SERVICE) not in {"inactive", "failed"}
+        ):
+            _trigger_product_retry_and_wait_tx(
+                paths,
+                tx_e3_id,
+                lambda d: d.get("status") == "ACTIVE"
+                and d.get("phase") == "U4_READY_TO_INSTALL"
+                and d.get("failure_code") is None,
+                timeout_seconds=1800,
+                poll_interval=10.0,
+            )
+        print("TX_E3_RESUMED_AT_U4=true")
+        print("TX_E3_U4_READY_PASS=true", flush=True)
+    else:
+        tx_e3_id = _prepare_fresh_tx_to_u4(
+            paths,
+            manifest_e3,
+            cfg["manifest_e3_sha256"],
+            RELEASE_IDENTITY_E3,
+            source_tar,
+            "e3",
+            {EXPECTED_TX_B2_ID, EXPECTED_TX_D2_ID, str(prev_id)},
+        )
 
     _wait_units_idle((STARTUP_SERVICE, RETRY_SERVICE), timeout_seconds=120)
     run_cmd(
@@ -776,8 +828,10 @@ def _stage_e3_to_u11_and_reboot(cfg: dict[str, Any], paths: RemotePaths) -> int:
     if _systemd_state(RETRY_SERVICE) in {"inactive", "failed"}:
         run_cmd(("systemctl", "start", "--no-block", RETRY_SERVICE), timeout=60)
 
-    deadline = time.monotonic() + 1800
+    started_e3 = time.monotonic()
+    deadline = started_e3 + 1800
     last_summary = ""
+    last_emit_e3 = started_e3
     while time.monotonic() < deadline:
         doc = _read_tx(paths)
         if doc.get("transaction_id_sha256") != tx_e3_id:
@@ -786,9 +840,14 @@ def _stage_e3_to_u11_and_reboot(cfg: dict[str, Any], paths: RemotePaths) -> int:
         status = doc.get("status")
         tact = doc.get("target_activation")
         summary = f"status:{status}|phase:{phase}|tact:{tact}|rec:{doc.get('recovery_required')}"
+        now = time.monotonic()
         if summary != last_summary:
             print(f"OBSERVE_E3_PRE_REBOOT={summary}", flush=True)
             last_summary = summary
+            last_emit_e3 = now
+        elif now - last_emit_e3 >= 60.0:
+            print(f"HEARTBEAT_E3_PRE_REBOOT=elapsed={int(now - started_e3)}s|{summary}", flush=True)
+            last_emit_e3 = now
         if phase == "U11_TARGET_INSTALLED_STARTED" and tact == "WRITES_POSSIBLE":
             _write_durable_marker(canary_path, b"r8v13-13-precommit-u11-canary\n")
             # Stop retry.timer (still enabled across reboot) and SIGKILL retry.service so shutdown cannot advance to U12/U13A
@@ -850,8 +909,10 @@ def _stage_e3_post_reboot_and_published_sigkill(cfg: dict[str, Any], paths: Remo
 
     killed_published = False
     published_inode: int | None = None
-    deadline = time.monotonic() + 2400
+    started_rec = time.monotonic()
+    deadline = started_rec + 2400
     last_summary = ""
+    last_emit_rec = started_rec
     while time.monotonic() < deadline:
         doc = _read_tx(paths)
         if doc.get("transaction_id_sha256") != tx_e3_id:
@@ -870,9 +931,14 @@ def _stage_e3_post_reboot_and_published_sigkill(cfg: dict[str, Any], paths: Remo
             f"startup:{st_state}|retry:{rt_state}|appsvc:{svc_state}|status:{status}|phase:{phase}"
             f"|rec:{rec}|trel:{trel}|dstep:{dstep}|preload:{preload}|killpub:{killed_published}"
         )
+        now = time.monotonic()
         if summary != last_summary:
             print(f"OBSERVE_E3_POST_REBOOT={summary}", flush=True)
             last_summary = summary
+            last_emit_rec = now
+        elif now - last_emit_rec >= 60.0:
+            print(f"HEARTBEAT_E3_POST_REBOOT=elapsed={int(now - started_rec)}s|{summary}", flush=True)
+            last_emit_rec = now
 
         # Boundary 4: secondary SIGKILL right after PUBLISHED + predecessor load + service start
         if (

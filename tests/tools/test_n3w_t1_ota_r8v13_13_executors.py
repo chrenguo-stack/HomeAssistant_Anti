@@ -226,6 +226,9 @@ def test_sigkill_timer_pause_always_rearms_retry_timer(monkeypatch) -> None:
 
     assert len(part1.COMPLETED_TX_E1_ID) == 64
     assert len(part1.COMPLETED_TX_E1_FILE_SHA256) == 64
+    assert len(part2.RESUMABLE_TX_E3_ID) == 64
+    assert "ServerAliveCountMax=20" in part2.SSH_OPTIONS
+    assert "TCPKeepAlive=yes" in part2.SSH_OPTIONS
 
     for mod in (part1, part2):
         calls: list[tuple[str, ...]] = []
