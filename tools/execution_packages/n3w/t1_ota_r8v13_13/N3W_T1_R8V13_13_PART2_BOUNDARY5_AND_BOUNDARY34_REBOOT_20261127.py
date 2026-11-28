@@ -1202,11 +1202,37 @@ def _ssh_opts_with_control(control_path: str) -> tuple[str, ...]:
     )
 
 
-def _open_control_master(ctl_path: str, ssh_target: str) -> tuple[str, ...]:
+COMPLETED_STAGE_A_HANDOFF: dict[str, Any] = {
+    "baseline_sample_e3": {
+        "history": {
+            "at": 1795833782.7579794,
+            "entity": "sun.sun",
+            "sha256": "3839976793dcbc87121985741bdfb178086b4fddfc9c82020ce247a9d6126c45",
+        },
+        "pairing": {
+            "node": "node_3c10dbcc1b71929fb50bd4d7acd3bb2d",
+            "sha256": "740e3d4401b80f8e9b4ab548c37b9c185c613cdc7557245d241b38611e9b9f6e",
+        },
+    },
+    "e3_pre_reboot_file_sha256": EXPECTED_TX_E3_FILE_SHA256,
+    "e3_pre_reboot_inode": 92,
+    "e3_pre_reboot_launch_sha256": EXPECTED_LAUNCH_SHA256_PRE_E4,
+    "ha_data_root": "/var/lib/n3wfc4-homeassistant",
+    "pre_reboot_1_boot_id": "11e64568-9969-454a-b755-eaedec3848f9",
+    "tx_e3_id": EXPECTED_TX_E3_ID,
+    "usb_mount": "/mnt/n3w-ha-r8-predecessor",
+}
+
+
+def _open_control_master(
+    ctl_path: str, ssh_target: str, *, prompt_notice: str = ""
+) -> tuple[str, ...]:
+    if prompt_notice:
+        print(f"\a{prompt_notice}", flush=True)
     master = subprocess.run(
         ("ssh", *SSH_OPTIONS, "-MNf", "-S", ctl_path, ssh_target),
         check=False,
-        timeout=120,
+        timeout=None,
     )
     if master.returncode != 0:
         raise GateError(f"ssh_control_master_failed:{master.returncode}")
@@ -1281,14 +1307,18 @@ def _wait_reboot_and_reopen_master(
     print(f"LOCAL_WAIT_REBOOT_{label}=waiting_for_host_reboot", flush=True)
     _close_control_master(ctl_path, ssh_target)
     time.sleep(20.0)
-    deadline = time.monotonic() + 360
+    deadline = time.monotonic() + 3600
     while time.monotonic() < deadline:
         _wait_tcp_reachable(host, port, timeout_seconds=max(30, int(deadline - time.monotonic())))
         time.sleep(5.0)
         try:
-            ssh_opts = _open_control_master(ctl_path, ssh_target)
+            ssh_opts = _open_control_master(
+                ctl_path,
+                ssh_target,
+                prompt_notice=f">>> T1 已重启上线 ({label})，请输入 SSH 密码继续 <<<",
+            )
         except GateError:
-            time.sleep(5.0)
+            time.sleep(3.0)
             continue
         res = subprocess.run(
             ("ssh", *ssh_opts, ssh_target, "cat /proc/sys/kernel/random/boot_id"),
@@ -1306,7 +1336,7 @@ def _wait_reboot_and_reopen_master(
     raise GateError(f"reboot_confirm_timeout:{label}")
 
 
-def run_local_driver(repo: Path) -> int:
+def run_local_driver(repo: Path, *, resume_after_reboot1: bool = False) -> int:
     if os.environ.get(APPROVAL_ENV) != "YES":
         raise GateError(f"explicit_approval_required:{APPROVAL_ENV}=YES")
     ssh_target = os.environ.get(SSH_TARGET_ENV, "").strip()
@@ -1323,17 +1353,26 @@ def run_local_driver(repo: Path) -> int:
         ctl_path = str(Path(raw_tmp) / "ssh.ctl")
         ssh_opts: tuple[str, ...] | None = None
         try:
-            # ---- Stage A: Boundary 5 — Tx E3 U13A_COMMITTED post-commit marker + Reboot #1 ----
-            ssh_opts = _open_control_master(ctl_path, ssh_target)
-            out_a = _run_remote_stage(
-                ssh_target, ssh_opts, script_bytes, "e3-postcommit-prepare-and-reboot", {}
-            )
-            e3_handoff = extract_prefixed_json(out_a, "E3_POSTCOMMIT_HANDOFF_JSON=")
+            if resume_after_reboot1:
+                print("LOCAL_RESUME_AFTER_REBOOT_1=true", flush=True)
+                e3_handoff = dict(COMPLETED_STAGE_A_HANDOFF)
+                ssh_opts = _open_control_master(
+                    ctl_path,
+                    ssh_target,
+                    prompt_notice=">>> 请输入 SSH 密码以验证重启 #1 并继续 Tx E4 <<<",
+                )
+            else:
+                # ---- Stage A: Boundary 5 — Tx E3 U13A_COMMITTED post-commit marker + Reboot #1 ----
+                ssh_opts = _open_control_master(ctl_path, ssh_target)
+                out_a = _run_remote_stage(
+                    ssh_target, ssh_opts, script_bytes, "e3-postcommit-prepare-and-reboot", {}
+                )
+                e3_handoff = extract_prefixed_json(out_a, "E3_POSTCOMMIT_HANDOFF_JSON=")
 
-            # ---- Reboot #1 Wait ----
-            ssh_opts = _wait_reboot_and_reopen_master(
-                ctl_path, ssh_target, host, port, e3_handoff["pre_reboot_1_boot_id"], "1_E3_U13A"
-            )
+                # ---- Reboot #1 Wait ----
+                ssh_opts = _wait_reboot_and_reopen_master(
+                    ctl_path, ssh_target, host, port, e3_handoff["pre_reboot_1_boot_id"], "1_E3_U13A"
+                )
 
             # ---- Stage B: Verify Boundary 5 + Run Tx E4 (2026.10.4 -> 2026.10.0) to U11 + Reboot #2 ----
             subprocess.run(
@@ -1379,6 +1418,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         if len(Path(__file__).resolve().parents) >= 5
         else Path.cwd(),
     )
+    parser.add_argument("--resume-after-reboot1", action="store_true")
     parser.add_argument(
         "--remote-stage",
         choices=(
@@ -1405,7 +1445,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.remote_stage == "e4-post-reboot-and-published-sigkill":
                 return _stage_e4_post_reboot_and_published_sigkill(cfg, paths)
             raise GateError(f"unknown_remote_stage:{args.remote_stage}")
-        return run_local_driver(args.repo)
+        return run_local_driver(args.repo, resume_after_reboot1=args.resume_after_reboot1)
     except GateError as error:
         print(f"GATE_STOP={error}", file=sys.stderr)
         return 2
