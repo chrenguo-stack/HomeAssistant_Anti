@@ -43,6 +43,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -986,24 +987,96 @@ def _parse_bearer_challenge(header_value: str) -> dict[str, str]:
     return params
 
 
+def _extract_last_headers(raw_headers: str) -> dict[str, str]:
+    blocks = [blk.strip() for blk in re.split(r"\r?\n\r?\n", raw_headers) if blk.strip()]
+    parsed: dict[str, str] = {}
+    if not blocks:
+        return parsed
+    for line in blocks[-1].splitlines()[1:]:
+        if ":" in line:
+            key, value = line.split(":", 1)
+            parsed[key.strip().lower()] = value.strip()
+    return parsed
+
+
 class _OciRegistryClient:
-    def __init__(self, registry: str, *, timeout: int = 120) -> None:
+    """OCI Registry v2 client backed by curl --http1.1 for macOS TLS/proxy compatibility."""
+
+    def __init__(self, registry: str, *, timeout: int = 180) -> None:
         self.registry = registry
         self.timeout = timeout
-        self._opener = urllib.request.build_opener(_StripAuthRedirectHandler())
         self._bearer_token: str | None = None
+
+    def _curl_get(
+        self,
+        url: str,
+        *,
+        accept: str | None = None,
+        bearer_token: str | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        with tempfile.TemporaryDirectory(prefix="n3w-bota07-oci-") as tmpdir:
+            tmp = Path(tmpdir)
+            hdr_file = tmp / "headers.txt"
+            body_file = tmp / "body.bin"
+            cfg_file = tmp / "curl.cfg"
+            cfg_lines = [
+                'user-agent = "n3w-t1-bota07/1"',
+            ]
+            if accept:
+                cfg_lines.append(f'header = "Accept: {accept}"')
+            if bearer_token:
+                cfg_lines.append(f'header = "Authorization: Bearer {bearer_token}"')
+            cfg_file.write_text("\n".join(cfg_lines) + "\n", encoding="utf-8")
+            os.chmod(cfg_file, 0o600)
+
+            cmd = [
+                "curl",
+                "--http1.1",
+                "-sS",
+                "-L",
+                "--retry",
+                "3",
+                "--retry-delay",
+                "2",
+                "--max-time",
+                str(self.timeout),
+                "-K",
+                str(cfg_file),
+                "-D",
+                str(hdr_file),
+                "-o",
+                str(body_file),
+                "-w",
+                "%{http_code}",
+                url,
+            ]
+            result = run_cmd(cmd, check=False, timeout=self.timeout + 30)
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout).decode("utf-8", "replace").strip()
+                raise GateError(f"registry_curl_failed:rc={result.returncode}:{detail[:200]}")
+            status_text = result.stdout.decode("utf-8", "replace").strip()
+            if not status_text.isdigit():
+                raise GateError(f"registry_http_status_invalid:{status_text[:40]}")
+            headers = _extract_last_headers(
+                hdr_file.read_text(encoding="utf-8", errors="replace")
+                if hdr_file.is_file()
+                else ""
+            )
+            body = body_file.read_bytes() if body_file.is_file() else b""
+            return int(status_text), headers, body
 
     def _fetch_token(self, challenge: str) -> str:
         params = _parse_bearer_challenge(challenge)
         realm = params.pop("realm")
         query = urllib.parse.urlencode({k: v for k, v in params.items() if v})
         url = f"{realm}?{query}" if query else realm
-        req = urllib.request.Request(url, headers={"User-Agent": "n3w-t1-bota07/1"})
+        status, _headers, body = self._curl_get(url)
+        if status != 200:
+            raise GateError(f"registry_token_http_error:{status}")
         try:
-            with self._opener.open(req, timeout=self.timeout) as resp:
-                doc = json.loads(resp.read().decode("utf-8"))
+            doc = json.loads(body.decode("utf-8"))
         except Exception as error:
-            raise GateError(f"registry_token_fetch_failed:{error}") from error
+            raise GateError(f"registry_token_json_invalid:{error}") from error
         token = doc.get("token") or doc.get("access_token")
         if not isinstance(token, str) or not token:
             raise GateError("registry_token_empty")
@@ -1012,23 +1085,18 @@ class _OciRegistryClient:
     def get_bytes(self, path: str, *, accept: str | None = None) -> bytes:
         url = f"https://{self.registry}{path}"
         for attempt in range(2):
-            headers = {"User-Agent": "n3w-t1-bota07/1"}
-            if accept:
-                headers["Accept"] = accept
-            if self._bearer_token:
-                headers["Authorization"] = f"Bearer {self._bearer_token}"
-            req = urllib.request.Request(url, headers=headers)
-            try:
-                with self._opener.open(req, timeout=self.timeout) as resp:
-                    return resp.read()
-            except urllib.error.HTTPError as err:
-                if err.code == 401 and attempt == 0:
-                    challenge = err.headers.get("WWW-Authenticate", "")
-                    self._bearer_token = self._fetch_token(challenge)
-                    continue
-                raise GateError(f"registry_http_error:{err.code}:{path}") from err
-            except Exception as error:
-                raise GateError(f"registry_request_failed:{error}") from error
+            status, headers, body = self._curl_get(
+                url,
+                accept=accept,
+                bearer_token=self._bearer_token,
+            )
+            if status == 200:
+                return body
+            if status == 401 and attempt == 0:
+                challenge = headers.get("www-authenticate", "")
+                self._bearer_token = self._fetch_token(challenge)
+                continue
+            raise GateError(f"registry_http_error:{status}:{path}")
         raise GateError(f"registry_unauthorized:{path}")
 
 
