@@ -52,13 +52,16 @@ SSH_TARGET_ENV = "N3W_T1_SSH_TARGET"
 SSH_CONTROL_PATH_ENV = "N3W_T1_SSH_CONTROL_PATH"
 ALLOWED_REPO_SLUG = "chrenguo-stack/HomeAssistant_Anti"
 
-CANDIDATE_SOURCE_HEAD = "62788902b4f55f3536fb3e5968c80aa5db55ab96"
+CANDIDATE_SOURCE_HEAD = "626f6c80a650ba58f96d69a510a03090df7ae8d8"
 EXPECTED_CANDIDATE_PYZ_SHA256 = (
-    "b56361c8d441ffd0a4e3aa8274b15c9e64defba415613f65f5b723dca1e11d03"
+    "6d49417ee2917cfc17c85ef3032e1ae4dfbd17e2d95751bead970bb4fca94686"
 )
-EXPECTED_CANDIDATE_PYZ_SIZE = 623104
+EXPECTED_CANDIDATE_PYZ_SIZE = 623157
 EXPECTED_CANDIDATE_MANIFEST_SHA256 = (
-    "8ff880e6151b574311d8dcac50260394e8dfa6964ac5463b1e77259869f51290"
+    "211ed2299b2b909404b214ddd1577d93a391ecd01ac6105fd46ab7ff7797f655"
+)
+EXPECTED_PRE_KF160_PYZ_SHA256 = (
+    "b56361c8d441ffd0a4e3aa8274b15c9e64defba415613f65f5b723dca1e11d03"
 )
 EXPECTED_R8V13_14_LIVE_PYZ_SHA256 = (
     "a9339b217b72d537d5895cc90c06fe0a8fe6f40476abf790ae5e174cbe1c8e15"
@@ -615,6 +618,273 @@ def run_remote_batch1(
     return 0
 
 
+def run_remote_resume_kf160(
+    *,
+    paths: RemotePaths = RemotePaths(),
+    require_root: bool = True,
+) -> int:
+    """Replace ha-recovery.pyz with KF-160 fix (6d49417e...) and resume live B8 tx -> B10A_COMMITTED."""
+    if require_root and os.geteuid() != 0:
+        raise GateError("root_required")
+    fingerprint = _verify_host_fingerprint(paths.host_ed25519_pub)
+
+    ha_tx_path = paths.state_root / "homeassistant-usb-upgrade.json"
+    if sha256_file(ha_tx_path) != EXPECTED_HA_TX_FILE_SHA256:
+        raise GateError("ha_tx_prestate_drift")
+
+    broker_tx_path = paths.state_root / "broker-upgrade.json"
+    if not broker_tx_path.is_file() or broker_tx_path.is_symlink():
+        raise GateError("broker_tx_missing_for_kf160_resume")
+    pre_tx_sha = sha256_file(broker_tx_path)
+    pre_tx_doc = json.loads(broker_tx_path.read_text(encoding="utf-8"))
+    if (
+        pre_tx_doc.get("phase") != "B8_TARGET_ACCEPTANCE"
+        or pre_tx_doc.get("status") not in {"ACTIVE", "RECOVERING"}
+        or pre_tx_doc.get("target_image") != EXPECTED_TARGET_REF
+    ):
+        raise GateError(
+            f"broker_tx_prestate_unexpected:phase={pre_tx_doc.get('phase')}:status={pre_tx_doc.get('status')}"
+        )
+
+    staged_pyz = paths.staging_dir / "ha-recovery.pyz"
+    if sha256_file(staged_pyz) != EXPECTED_CANDIDATE_PYZ_SHA256:
+        raise GateError("staged_kf160_pyz_sha256_mismatch")
+
+    before_pyz_sha = sha256_file(paths.live_pyz)
+    if before_pyz_sha not in {
+        EXPECTED_PRE_KF160_PYZ_SHA256,
+        EXPECTED_CANDIDATE_PYZ_SHA256,
+    }:
+        raise GateError(f"live_pyz_unexpected_before_kf160:{before_pyz_sha}")
+
+    # Stop retry timer while atomically replacing ha-recovery.pyz and invoking --resume-pending
+    run_cmd(("systemctl", "stop", "n3w-t1-ha-recovery-retry.timer"), timeout=30)
+    run_cmd(
+        ("systemctl", "stop", "n3w-t1-ha-recovery-retry.service"),
+        check=False,
+        timeout=30,
+    )
+    backup_pyz = paths.live_pyz.read_bytes()
+    try:
+        _atomic_write_file(paths.live_pyz, staged_pyz.read_bytes(), mode=0o644)
+        if sha256_file(paths.live_pyz) != EXPECTED_CANDIDATE_PYZ_SHA256:
+            raise GateError("post_kf160_pyz_sha256_mismatch")
+        if sha256_file(broker_tx_path) != pre_tx_sha:
+            raise GateError("broker_tx_mutated_during_pyz_replace")
+    except Exception as error:
+        _atomic_write_file(paths.live_pyz, backup_pyz, mode=0o644)
+        run_cmd(("systemctl", "start", "n3w-t1-ha-recovery-retry.timer"), check=False, timeout=30)
+        raise GateError(f"kf160_pyz_replace_rolled_back:{error}") from error
+
+    # Run the REAL product host-autonomous recovery entrypoint (--resume-pending)
+    resume_proc = run_cmd(
+        ("/usr/bin/python3", "-I", str(paths.live_pyz), "--resume-pending"),
+        check=False,
+        timeout=180,
+    )
+    resume_stdout = resume_proc.stdout.decode("utf-8", "replace").strip()
+    resume_stderr = resume_proc.stderr.decode("utf-8", "replace").strip()
+
+    # Re-arm retry timer regardless of outcome
+    run_cmd(("systemctl", "start", "n3w-t1-ha-recovery-retry.timer"), timeout=30)
+
+    if resume_proc.returncode != 0:
+        raise GateError(
+            f"kf160_resume_pending_failed:rc={resume_proc.returncode}:out={resume_stdout[:160]}:err={resume_stderr[:160]}"
+        )
+
+    post_tx_doc = json.loads(broker_tx_path.read_text(encoding="utf-8"))
+    post_tx_sha = sha256_file(broker_tx_path)
+    if (
+        post_tx_doc.get("phase") != "B10A_COMMITTED"
+        or post_tx_doc.get("status") != "COMMITTED"
+        or post_tx_doc.get("recovery_required") is not False
+    ):
+        raise GateError(
+            f"kf160_post_resume_not_committed:phase={post_tx_doc.get('phase')}:status={post_tx_doc.get('status')}"
+        )
+
+    # Verify second --resume-pending is terminal NO_PENDING_RECOVERY (silent rc=0)
+    noop_proc = run_cmd(
+        ("/usr/bin/python3", "-I", str(paths.live_pyz), "--resume-pending"),
+        check=False,
+        timeout=60,
+    )
+    if noop_proc.returncode != 0 or sha256_file(broker_tx_path) != post_tx_sha:
+        raise GateError("kf160_terminal_non_replay_failed")
+
+    # Verify all 3 systemd ExecCondition guards return 0 after terminal commit
+    for flag in (
+        "--check-broker-start",
+        "--check-broker-cert-lifecycle",
+        "--check-application-start",
+    ):
+        res = run_cmd(
+            ("/usr/bin/python3", "-I", str(paths.live_pyz), flag),
+            check=False,
+            timeout=30,
+        )
+        if res.returncode != 0:
+            raise GateError(f"post_commit_guard_blocked:{flag}")
+
+    if str(paths.live_pyz) not in sys.path:
+        sys.path.insert(0, str(paths.live_pyz))
+    from n3w_t1_core_updater_broker_backup import parse_dynsec_summary
+    from n3w_t1_core_updater_host import LocalHost
+
+    host = LocalHost()
+    host.wait_services(timeout=60)
+    post_snapshot = host.inspect_v2()
+    post_volumes = list(host.docker_volume_names())
+    post_dynsec = parse_dynsec_summary(Path("/var/lib/n3wfc4-broker/dynamic-security.json"))
+    ha_tx_after_sha = sha256_file(ha_tx_path)
+
+    if post_snapshot["image_bindings"]["broker"] != EXPECTED_TARGET_REF:
+        raise GateError("post_commit_broker_binding_mismatch")
+    if post_snapshot["image_binding_modes"]["broker"] != "dynamic":
+        raise GateError("post_commit_broker_mode_not_dynamic")
+    if post_snapshot["runtime"]["broker"]["image_ref"] != EXPECTED_TARGET_REF:
+        raise GateError("post_commit_broker_runtime_mismatch")
+    if post_volumes:
+        raise GateError(f"post_commit_orphan_volumes:{post_volumes}")
+    if post_dynsec["semantic_sha256"] != EXPECTED_DYNSEC_SEMANTIC_SHA256:
+        raise GateError("post_commit_dynsec_semantic_drift")
+    if ha_tx_after_sha != EXPECTED_HA_TX_FILE_SHA256:
+        raise GateError("post_commit_ha_tx_drift")
+
+    report = {
+        "schema": "gh.n3w-t1-broker-ota-bota08-batch1-kf160-resume/1",
+        "host_ed25519_fingerprint": fingerprint,
+        "candidate_source_head": CANDIDATE_SOURCE_HEAD,
+        "pyz_before_sha256": before_pyz_sha,
+        "pyz_after_sha256": EXPECTED_CANDIDATE_PYZ_SHA256,
+        "pre_resume_tx_phase": pre_tx_doc.get("phase"),
+        "pre_resume_tx_file_sha256": pre_tx_sha,
+        "resume_pending_stdout": resume_stdout,
+        "transaction_id_sha256": post_tx_doc.get("transaction_id_sha256"),
+        "broker_tx_file_sha256": post_tx_sha,
+        "predecessor_binding_mode": post_tx_doc.get("predecessor_binding_mode"),
+        "acceptance_attempts": post_tx_doc.get("acceptance_attempts"),
+        "capacity_events": post_tx_doc.get("capacity_events"),
+        "last_acceptance_report": post_tx_doc.get("last_acceptance_report"),
+        "post_commit": {
+            "broker_image_ref": post_snapshot["runtime"]["broker"]["image_ref"],
+            "broker_image_id": post_snapshot["runtime"]["broker"]["image_id"],
+            "broker_container_id": post_snapshot["runtime"]["broker"]["container_id"],
+            "broker_binding_mode": post_snapshot["image_binding_modes"]["broker"],
+            "manager_image_ref": post_snapshot["runtime"]["manager"]["image_ref"],
+            "homeassistant_image_ref": post_snapshot["runtime"]["homeassistant"]["image_ref"],
+            "mqtt_authenticated": post_snapshot["mqtt_authenticated"],
+            "homeassistant_http_status": post_snapshot["homeassistant_http_status"],
+            "docker_volumes": post_volumes,
+            "dynsec_semantic_sha256": post_dynsec["semantic_sha256"],
+            "terminal_non_replay_verified": True,
+            "guards_all_zero": True,
+            "ha_tx_unchanged": True,
+        },
+        "result": "BOTA08_BATCH1_KF160_RESUME_COMMIT_PASS",
+    }
+    print(json.dumps(report, indent=2, sort_keys=True))
+    print(f"HOST_ED25519_FINGERPRINT={fingerprint}")
+    print(f"LIVE_RECOVERY_PYZ_SHA256={EXPECTED_CANDIDATE_PYZ_SHA256}")
+    print(f"PRE_BROKER_BINDING_MODE={post_tx_doc.get('predecessor_binding_mode')}")
+    print(f"POST_BROKER_BINDING_MODE={post_snapshot['image_binding_modes']['broker']}")
+    print(f"POST_BROKER_IMAGE_REF={post_snapshot['runtime']['broker']['image_ref']}")
+    print(f"BROKER_TX_ID={post_tx_doc.get('transaction_id_sha256')}")
+    print(f"BROKER_TX_FILE_SHA256={post_tx_sha}")
+    print(f"POST_DOCKER_VOLUME_COUNT={len(post_volumes)}")
+    print(f"POST_DYNSEC_SEMANTIC_SHA256={post_dynsec['semantic_sha256']}")
+    print("RESULT=BOTA08_BATCH1_KF160_RESUME_COMMIT_PASS")
+    return 0
+
+
+def _build_candidate_pyz_only(repo: Path) -> bytes:
+    require_authorized_repo(repo)
+    pyz_modules = (
+        "n3w_t1_core_stack_release",
+        "n3w_t1_core_updater_a1_policy",
+        "n3w_t1_core_updater_broker",
+        "n3w_t1_core_updater_broker_acceptance",
+        "n3w_t1_core_updater_broker_backup",
+        "n3w_t1_core_updater_broker_state",
+        "n3w_t1_core_updater_common",
+        "n3w_t1_core_updater_components",
+        "n3w_t1_core_updater_ha_acceptance",
+        "n3w_t1_core_updater_ha_backup",
+        "n3w_t1_core_updater_ha_data_evidence",
+        "n3w_t1_core_updater_ha_ipc",
+        "n3w_t1_core_updater_ha_monitoring_evidence",
+        "n3w_t1_core_updater_ha_mounted_media",
+        "n3w_t1_core_updater_ha_recovery",
+        "n3w_t1_core_updater_ha_recovery_deploy",
+        "n3w_t1_core_updater_ha_recovery_startup",
+        "n3w_t1_core_updater_ha_usb",
+        "n3w_t1_core_updater_ha_usb_media",
+        "n3w_t1_core_updater_ha_usb_state",
+        "n3w_t1_core_updater_host",
+        "n3w_t1_core_updater_signed_release",
+        "n3w_t1_core_updater_v2_common",
+        "n3w_t1_core_updater_v2_state",
+        "n3w_t1_portable_image_identity",
+    )
+    modules = {
+        f"{name}.py": run_cmd(
+            ("git", "-C", str(repo), "show", f"{CANDIDATE_SOURCE_HEAD}:tools/{name}.py"),
+            timeout=30,
+        ).stdout
+        for name in pyz_modules
+    }
+    modules["__main__.py"] = (
+        b"from n3w_t1_core_updater_ha_recovery_deploy import bundle_main\n"
+        b"raise SystemExit(bundle_main())\n"
+    )
+    pyz_buf = io.BytesIO()
+    with zipfile.ZipFile(pyz_buf, "w") as archive:
+        for name, content in sorted(modules.items()):
+            archive.writestr(zipfile.ZipInfo(name), content)
+    pyz_bytes = pyz_buf.getvalue()
+    if (
+        len(pyz_bytes) != EXPECTED_CANDIDATE_PYZ_SIZE
+        or sha256_bytes(pyz_bytes) != EXPECTED_CANDIDATE_PYZ_SHA256
+    ):
+        raise GateError(
+            f"candidate_pyz_digest_drift:size={len(pyz_bytes)}:sha={sha256_bytes(pyz_bytes)}"
+        )
+    return pyz_bytes
+
+
+def run_local_resume_kf160(*, repo: Path) -> int:
+    ssh_target = os.environ.get(SSH_TARGET_ENV, "").strip()
+    if not ssh_target:
+        raise GateError(f"ssh_target_required:{SSH_TARGET_ENV}")
+    pyz_bytes = _build_candidate_pyz_only(repo)
+    staging_tar_bytes = _pack_staging_tar({"ha-recovery.pyz": pyz_bytes})
+    print(f"KF160_SOURCE_HEAD={CANDIDATE_SOURCE_HEAD}")
+    print(f"KF160_PYZ_SHA256={EXPECTED_CANDIDATE_PYZ_SHA256}")
+    print(f"STAGING_STREAM_BYTES={len(staging_tar_bytes)}", flush=True)
+
+    stage_cmd = (
+        f"mkdir -p -m 0700 {STAGING_DIR} && chmod 0700 {STAGING_DIR} && "
+        f"tar -xf - -C {STAGING_DIR}"
+    )
+    run_cmd(
+        ("ssh", *_ssh_options(), ssh_target, stage_cmd),
+        input_bytes=staging_tar_bytes,
+        timeout=120,
+    )
+    print("STAGING_TRANSFER=OK", flush=True)
+
+    script_bytes = Path(__file__).read_bytes()
+    sys.stdout.flush()
+    result = subprocess.run(
+        ("ssh", *_ssh_options(), ssh_target, "/usr/bin/python3 - --remote-resume-kf160"),
+        input=script_bytes,
+        check=False,
+        timeout=300,
+    )
+    return result.returncode
+
+
 def run_local_driver(
     *,
     repo: Path,
@@ -684,6 +954,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--authorization-id", default=DEFAULT_AUTH_ID)
     parser.add_argument("--confirmation", default="")
     parser.add_argument("--remote-batch1", action="store_true")
+    parser.add_argument("--resume-kf160", action="store_true")
+    parser.add_argument("--remote-resume-kf160", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -695,6 +967,10 @@ def main(argv: list[str] | None = None) -> int:
                 authorization_id=args.authorization_id,
                 confirmation=args.confirmation,
             )
+        if args.remote_resume_kf160:
+            return run_remote_resume_kf160()
+        if args.resume_kf160:
+            return run_local_resume_kf160(repo=args.repo)
         return run_local_driver(
             repo=args.repo,
             target_tar=args.target_tar,
