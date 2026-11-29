@@ -1,15 +1,15 @@
-### 2026-11-29 — BOTA-09.2 native Linux validation passed; S5 deployment preparation
+### 2026-11-29 — BOTA-09.2 S4 passed; S5 read-only baseline and manifest match passed; CI pending
 
 This active follow-up supersedes the historical BOTA-09 closure pointer for this branch only. BOTA-08 physical evidence remains valid for its tested source and scenarios; BOTA-09.1 lightweight revalidation found a startup dispatch gap. No production authority has changed.
 
 ```text
-CURRENT_STATE=BOTA092_S4_LOCAL_PASS_S5_OFFLINE_PREPARATION
+CURRENT_STATE=BOTA092_S5_READONLY_BASELINE_PASS_CI_PENDING
 ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA
 STAGE_STATUS=ACTIVE_FOLLOWUP
 CURRENT_TASK_ID=BOTA-09.2
-CURRENT_SUBTASK=S5_DEPLOYMENT_PREPARATION
+CURRENT_SUBTASK=S5_CI_PENDING_DEPLOYMENT_BLOCKED
 NEXT_TASK_ID=BOTA-09.2_S5
-NEXT_TASK_BLOCKED=false
+NEXT_TASK_BLOCKED=true
 TARGET_REPOSITORY=chrenguo-stack/HomeAssistant_Anti
 BRANCH=feat/t1-broker-ota-v1-3-20261127
 MASTER_TASK_DOCUMENT=docs/development/N3W_T1_BROKER_OTA_V1_3_STAGE_EXECUTION_PLAN_20261127.md
@@ -25,7 +25,7 @@ BOTA092_PYZ_SHA256=b04760b7e4b876d12d52180e23e89077eddeb74542ede80303e150c1feb19
 BOTA092_PYZ_SIZE=630958
 BOTA092_MANIFEST_SHA256=7592e71a884d2b408b8d497c57aa5fcb064c0c8194efa4f4cd8f5a99dedbebe6
 BOTA092_FULL_ACCEPTANCE=NOT_PASS
-SPARE_T1_LAST_OBSERVED_HEALTH=HEALTHY
+SPARE_T1_LAST_OBSERVED_HEALTH=RUNNING_BASELINE_PASS_NO_FRESH_MQTT_OR_GUARD_PROBE
 SPARE_T1_LIVE_SOURCE_HEAD=d679188b707c3c7af10f5382176cef98da4ff1f8
 SPARE_T1_LIVE_PYZ_SHA256=3dbd3dde031c3192efa4e2bd0ff9c91b317e4ca246f99fad7491ae60f1a8abab
 SPARE_T1_LAST_BOOT_ID=469a56ca-40bf-47bc-a47d-d09ecda7ede4
@@ -35,8 +35,13 @@ LOCAL_NATIVE_DEPENDENCIES=OPERATOR_REPORTED_PASS
 DOCKER_HUB_PULL=BLOCKED_NETWORK
 NATIVE_VALIDATION_ENTRY=EXECUTED_WITH_ENVIRONMENT_CORRECTION_PASS
 GITHUB_WORKFLOW_STATUS=NOT_VERIFIED
-NEXT_ACTION=S5_OFFLINE_PREPARATION_THEN_AUTHORIZED_T1_READONLY_BASELINE
-T1_ACCESS_AUTHORIZED=false
+NEXT_ACTION=COMPLETE_APPLICABLE_GITHUB_CI_THEN_SEPARATE_DEPLOYMENT_AUTHORIZATION
+S5_READONLY_AUTHORIZED_AND_COMPLETED=true
+S5_READONLY_BASELINE=PASS_COLLECTED_SCOPE
+S5_PREDECESSOR_MANIFEST_MATCH=PASS_13_OF_13
+S5_CANDIDATE_CHANGED_PAYLOAD_COUNT=1
+S5_DEPLOYMENT_AUTHORIZED=false
+T1_ACCESS_AUTHORIZED=READONLY_SCOPE_ONLY
 S4_EVIDENCE_CLOSURE=PASS_OPERATOR_REPORTED_LOG_BINDINGS
 T1_MUTATION_AUTHORIZED=false
 MERGE=false
@@ -49,7 +54,7 @@ PRODUCTION_ROLLOUT=false
 - S4 result and evidence: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_PASS_CANDIDATE_BINDING_20261129.md` (459 pytest passes, 9 unittest passes, 0 failures; 2 skips and 1 deselection recorded). GitHub CI and skipped checks remain unverified; no deployment yet.
 - Next: S5 deployment preparation and fresh read-only baseline, S6 representative active Broker-only interrupted-transaction reboot/recovery, S7 final acceptance and archive. Current user boundary requires explicit authorization before any T1 access; writes and reboot need separate bounded authorization.
 - Current local Mac is Intel, upgraded to macOS 15; Homebrew installer rejected Intel, MacPorts and Colima are installed. Docker daemon works, but remote Docker Hub downloads timed out or TLS failed. Use existing native Colima Python environment and native Linux filesystem, not a Python container. A skipped/external-env test is not a pass; full CI/Docker integration remains separate.
-- No new T1 result after the BOTA-09.1 physical evidence. No product source modification in this alignment.
+- S5 read-only evidence: `docs/development/N3W_T1_BOTA092_S5_READONLY_BASELINE_EVIDENCE_20261129.md`. Live 13/13 predecessor payloads match; candidate differs only in PYZ. No T1 mutation, fresh authenticated MQTT/guard tests not performed. Deployment blocked by CI and separate write authorization. No product source modification in this alignment.
 
 ## Current T1 Core Stack authority
 
