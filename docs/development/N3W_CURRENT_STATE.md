@@ -1,15 +1,15 @@
-### 2026-11-29 — BOTA-09.2 S6 attempt 01 retry recovery healthy; startup repair local validation pending
+### 2026-11-29 — BOTA-09.2 S6 attempt 01 retry recovery healthy; boot-health candidate validation PASS; redeployment authorization pending
 
 This active follow-up supersedes the historical BOTA-09 closure pointer for this branch only. BOTA-08 physical evidence remains valid for its tested source and scenarios; BOTA-09.1 lightweight revalidation found a startup dispatch gap. No production authority has changed.
 
 ```text
-CURRENT_STATE=BOTA092_S6_NOT_PASS_BOOT_HEALTH_REPAIR_LOCAL_VALIDATION_PENDING
+CURRENT_STATE=BOTA092_BOOT_HEALTH_LOCAL_PASS_REDEPLOY_AUTHORIZATION_PENDING
 ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA
 STAGE_STATUS=ACTIVE_FOLLOWUP
 CURRENT_TASK_ID=BOTA-09.2
-CURRENT_SUBTASK=S6_FAILURE_REPAIR_LOCAL_VALIDATION_PENDING
-NEXT_TASK_ID=BOTA-09.2_S6_LOCAL_REVALIDATION
-NEXT_TASK_BLOCKED=false
+CURRENT_SUBTASK=S6_BOOT_HEALTH_REDEPLOY_AUTHORIZATION_PENDING
+NEXT_TASK_ID=BOTA-09.2_S5_REDEPLOY
+NEXT_TASK_BLOCKED=true
 TARGET_REPOSITORY=chrenguo-stack/HomeAssistant_Anti
 BRANCH=feat/t1-broker-ota-v1-3-20261127
 MASTER_TASK_DOCUMENT=docs/development/N3W_T1_BROKER_OTA_V1_3_STAGE_EXECUTION_PLAN_20261127.md
@@ -18,12 +18,15 @@ BOTA091_ARCHIVE_HEAD=01a3191ef1b2ba5f461fadbf5cb13b8ca986677a
 BOTA092_RED_HEAD=f860da6821398647670a7fc928044c61a0086bcb
 BOTA092_PRODUCT_SOURCE_HEAD=dc64425087557fa3d6c3d9e099aa6ba9b8fa980b
 BOTA092_BOOT_HEALTH_RED_HEAD=055105d7cfee7d455e144bd059260eb85b17cbfd
-BOTA092_BOOT_HEALTH_LOCAL_VALIDATION=NOT_RUN
+BOTA092_BOOT_HEALTH_LOCAL_VALIDATION=PASS_OPERATOR_REPORTED
 BOTA092_SOURCE_REPAIR=COMMITTED
 BOTA092_PREVIOUS_REGRESSION_TESTS=PASS_459_2_SKIP_1_DESELECTED
-BOTA092_REGRESSION_TESTS=PENDING_NEW_SOURCE
-BOTA092_LOCAL_CI=PENDING_NEW_SOURCE
-BOTA092_EXACT_CANDIDATE=PENDING_REBUILD
+BOTA092_REGRESSION_TESTS=PASS_471_2_SKIP_1_DESELECTED
+BOTA092_LOCAL_CI=PASS_APPLICABLE_SCOPE
+BOTA092_EXACT_CANDIDATE=PASS
+BOTA092_CANDIDATE_PYZ_SHA256=b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733
+BOTA092_CANDIDATE_PYZ_SIZE=631412
+BOTA092_CANDIDATE_MANIFEST_SHA256=5617fdc1cf4a9ee7d14968b07a82a0a86da8dce686e16398e2120407d5d99801
 BOTA092_PREVIOUS_PYZ_SHA256=b04760b7e4b876d12d52180e23e89077eddeb74542ede80303e150c1feb19333
 BOTA092_PREVIOUS_PYZ_SIZE=630958
 BOTA092_PREVIOUS_MANIFEST_SHA256=7592e71a884d2b408b8d497c57aa5fcb064c0c8194efa4f4cd8f5a99dedbebe6
@@ -40,7 +43,7 @@ DOCKER_HUB_PULL=BLOCKED_NETWORK
 NATIVE_VALIDATION_ENTRY=EXECUTED_WITH_ENVIRONMENT_CORRECTION_PASS
 GITHUB_WORKFLOW_STATUS=DEFERRED_NOT_PASS
 S5_VALIDATION_ROUTE=LOCAL_EQUIVALENT_SCOPED_LAB
-NEXT_ACTION=LOCAL_NATIVE_RED_GREEN_REGRESSION_AND_EXACT_REBUILD
+NEXT_ACTION=REQUEST_BOUNDED_EXACT_REDEPLOY_AUTHORIZATION
 S5_READONLY_AUTHORIZED_AND_COMPLETED=true
 S5_READONLY_BASELINE=PASS_COLLECTED_SCOPE
 S5_PREDECESSOR_MANIFEST_MATCH=PASS_13_OF_13
@@ -64,7 +67,7 @@ PRODUCTION_ROLLOUT=false
 - Progress: `docs/development/N3W_T1_BROKER_OTA_V1_3_BOTA092_STARTUP_DISPATCH_REPAIR_PROGRESS_20261129.md`
 - Native local execution entry: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_ENTRY_20261129.md`
 - S4 result and evidence: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_PASS_CANDIDATE_BINDING_20261129.md` (459 pytest passes, 9 unittest passes, 0 failures; 2 skips and 1 deselection recorded). GitHub CI and skipped checks remain unverified and deferred per scoped lab admission; S5 exact candidate now deployed.
-- Next: S6 local repair validation/rebuild; fresh bounded authorization for later deployment and representative reboot; S7 blocked. Current user boundary requires explicit authorization before any T1 access; writes and reboot need separate bounded authorization.
+- Next: boot-health repair local validation/rebuild complete; fresh bounded authorization for exact replacement and representative reboot; S7 blocked. Current user boundary requires explicit authorization before any T1 access; writes and reboot need separate bounded authorization.
 - Current local Mac is Intel, upgraded to macOS 15; Homebrew installer rejected Intel, MacPorts and Colima are installed. Docker daemon works, but remote Docker Hub downloads timed out or TLS failed. Use existing native Colima Python environment and native Linux filesystem, not a Python container. A skipped/external-env test is not a pass; full CI/Docker integration remains separate.
 - S5 read-only evidence: `docs/development/N3W_T1_BOTA092_S5_READONLY_BASELINE_EVIDENCE_20261129.md`. Live 13/13 predecessor payloads match; candidate differs only in PYZ. No T1 mutation, fresh authenticated MQTT/guard tests not performed. Historical read-only baseline, followed by separately authorized S5 deployment PASS under local route; remote CI deferred, not passed. No product source modification in this alignment.
 
@@ -72,7 +75,9 @@ PRODUCTION_ROLLOUT=false
 
 - S5 deployment closure: `docs/development/N3W_T1_BOTA092_S5_DEPLOYMENT_CLOSURE_20261129.md`. Attempt 02 exact digest, three guards before/after, both existing authenticated MQTT session log checks, unchanged 12 payloads/terminal ledgers/DynSec/containers and OTA control restoration PASS. Private predecessor backup retained. No fresh CONNECT, no separately printed new boot ID or HTTP status; active recovery remains unproven. No further T1 access authorized.
 
-- S6 attempt 01: actual B7 SIGKILL and reboot, startup dispatch and guarded activation PASS, startup completion FAIL; first retry also failed, second retry completed B10B at boot monotonic 207.686 s; application HEALTHY, DynSec and HA/Manager ledgers intact. See `docs/development/N3W_T1_BOTA092_S6_BOOT_HEALTH_GATE_FINDING_20261129.md`. Both failures preceded global boot completion; structural boot-state gate defect identified, exact historical error code not proven. New test-only head 055105d7cfee7d455e144bd059260eb85b17cbfd; new repair source dc64425087557fa3d6c3d9e099aa6ba9b8fa980b scopes systemd starting allowance to Broker recovery dispatch; preserves all component checks and strict normal admission. New tests not yet executed. Native Linux RED/GREEN, applicable regressions and deterministic candidate rebuild pending. Old S4/S5 evidence is historical and valid for deployed bd16b73e only. No new live write/reboot authorized; S7 blocked.
+- S6 attempt 01: actual B7 SIGKILL and reboot, startup dispatch and guarded activation PASS, startup completion FAIL; first retry also failed, second retry completed B10B at boot monotonic 207.686 s; application HEALTHY, DynSec and HA/Manager ledgers intact. See `docs/development/N3W_T1_BOTA092_S6_BOOT_HEALTH_GATE_FINDING_20261129.md`. Both failures preceded global boot completion; structural boot-state gate defect identified, exact historical error code not proven. New test-only head 055105d7cfee7d455e144bd059260eb85b17cbfd; new repair source dc64425087557fa3d6c3d9e099aa6ba9b8fa980b scopes systemd starting allowance to Broker recovery dispatch; preserves all component checks and strict normal admission. The original repair-pending state is superseded by the local validation closure below. Old S4/S5 evidence is historical and valid for deployed bd16b73e only. No new live write/reboot authorized; S7 blocked.
+
+- Boot-health repair native validation and exact binding: `docs/development/N3W_T1_BOTA092_BOOT_HEALTH_LOCAL_VALIDATION_PASS_20261129.md`. RED expected 6 failures, 6 passes; focused 26 passed; full applicable 471 passed, 2 skipped, 1 deselected, zero failures; tools unittest 9 passed; safety and deterministic 13-file bundle verified, only PYZ changes. Candidate SHA256 b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733 (631412 bytes), manifest 5617fdc1cf4a9ee7d14968b07a82a0a86da8dce686e16398e2120407d5d99801. Operator reported evidence. Local scope PASS; prior deferred tests and remote CI debt remain. Deployment/reboot require new bounded authorization, S7 blocked.
 
 ## Current T1 Core Stack authority
 
