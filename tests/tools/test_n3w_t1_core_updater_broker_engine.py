@@ -673,6 +673,74 @@ def test_bota092_startup_preserves_ha_priority(
     assert calls == ([True] if expected_dispatch else [])
 
 
+
+@pytest.mark.parametrize("argv", [[], ["--resume-pending"]], ids=["startup", "retry"])
+@pytest.mark.parametrize("system_state, failed_unit, expected_ok", [
+    ("starting", "", True),
+    ("starting", "n3wfc4-services-activation.service", False),
+    ("stopping", "", False),
+    ("maintenance", "", False),
+    ("running", "", True),
+    ("degraded", "", True),
+])
+def test_bota092_broker_recovery_boot_health_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    argv: list[str], system_state: str, failed_unit: str, expected_ok: bool,
+) -> None:
+    import subprocess
+    import n3w_t1_core_updater_broker as broker_mod
+    import n3w_t1_core_updater_host as hostmod
+    from n3w_t1_core_updater_common import UpdaterError
+    from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+
+    ha_store = HaUsbStateStore(tmp_path / "state")
+    monkeypatch.setattr(recovery_startup, "HaUsbStateStore", lambda: ha_store)
+    assert not ha_store.path.exists()
+
+    def run(self, args, *, timeout=60, check=True):
+        args = tuple(args)
+        if args == ("systemctl", "is-system-running"):
+            return subprocess.CompletedProcess(args, 0 if system_state == "running" else 1,
+                                               (system_state + "\n").encode(), b"")
+        if args == ("systemctl", "--failed", "--no-legend", "--plain"):
+            output = (failed_unit + " loaded failed failed\n").encode() if failed_unit else b""
+            return subprocess.CompletedProcess(args, 0, output, b"")
+        raise AssertionError(args)
+
+    def systemctl(self, action, unit):
+        if action == "is-active":
+            return "inactive" if unit == hostmod.CERT_LIFECYCLE_UNIT else "active"
+        assert action == "is-enabled"
+        return "enabled"
+
+    monkeypatch.setattr(hostmod.LocalHost, "_run", run)
+    monkeypatch.setattr(hostmod.LocalHost, "_systemctl", systemctl)
+    if system_state == "starting":
+        with pytest.raises(UpdaterError, match="system_state_not_acceptable"):
+            hostmod.LocalHost()._system_health_v2()
+
+    class HealthCheckingBrokerEngine:
+        def __init__(self, *, host, store):
+            self.host = host
+            assert store.root == ha_store.root
+
+        def advance_or_recover(self, *, pending_only=False):
+            assert pending_only == bool(argv)
+            result = self.host._system_health_v2()
+            assert result["system_state"] == system_state
+            return {"status": "ROLLED_BACK"}
+
+    monkeypatch.setattr(broker_mod, "BrokerOtaEngine", HealthCheckingBrokerEngine)
+    rc = recovery_startup.cli(argv)
+    captured = capsys.readouterr()
+    assert rc == (0 if expected_ok else 1)
+    assert json.loads(captured.out)["status"] == (
+        "BROKER_ROLLED_BACK" if expected_ok else "RECOVERY_STARTUP_NEEDS_REVIEW"
+    )
+    if system_state in {"stopping", "maintenance"}:
+        assert json.loads(captured.err)["failure_reason"] == "system_state_not_acceptable"
+
+
 def test_broker_localhost_legacy_static_converge_rewrite_and_restore(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
