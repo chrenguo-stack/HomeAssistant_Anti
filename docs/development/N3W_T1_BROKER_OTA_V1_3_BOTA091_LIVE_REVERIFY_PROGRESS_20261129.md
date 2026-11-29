@@ -51,3 +51,40 @@ P4_PHYSICAL_REBOOT_REVERIFY=PENDING
 PRODUCTION_ROLLOUT=false
 
 MERGE=false
+
+## P3B Physical candidate deployment
+
+P3B=PASS
+
+LIVE_PYZ_SHA256=3dbd3dde031c3192efa4e2bd0ff9c91b317e4ca246f99fad7491ae60f1a8abab
+
+LIVE_PAYLOAD_FILE_COUNT=13
+
+CHANGED_FILE_COUNT=3
+
+UNCHANGED_FILE_COUNT=10
+
+PREDECESSOR_BACKUP=PASS
+
+GUARDS=3_OF_3_PASS
+
+PROTECTED_FILES_UNCHANGED=true
+
+CONTAINER_RUNTIME_UNCHANGED=true
+
+DOCKER_VOLUME_COUNT=0
+
+REBOOT_EXECUTED=false
+
+## P4 focused source review
+
+Both recovery units now have HA-or-Broker transaction path
+conditions. However, the startup entrypoint may return
+NO_PRE_CUTOVER_RECOVERY without dispatching Broker recovery.
+The timer entrypoint can dispatch Broker recovery through
+NO_PENDING_RECOVERY.
+
+This finding requires physical verification and must not be
+classified as a successful independent startup recovery.
+
+P4=PENDING
