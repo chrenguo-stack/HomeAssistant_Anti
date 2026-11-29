@@ -1,14 +1,14 @@
-### 2026-11-29 — BOTA-09.2 S4 and S5 baseline passed; local route restored; deployment authorization pending
+### 2026-11-29 — BOTA-09.2 S5 exact deployment passed; S6 separate authorization pending
 
 This active follow-up supersedes the historical BOTA-09 closure pointer for this branch only. BOTA-08 physical evidence remains valid for its tested source and scenarios; BOTA-09.1 lightweight revalidation found a startup dispatch gap. No production authority has changed.
 
 ```text
-CURRENT_STATE=BOTA092_S5_LOCAL_ROUTE_DEPLOYMENT_AUTHORIZATION_PENDING
+CURRENT_STATE=BOTA092_S5_PASS_S6_AUTHORIZATION_PENDING
 ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA
 STAGE_STATUS=ACTIVE_FOLLOWUP
 CURRENT_TASK_ID=BOTA-09.2
-CURRENT_SUBTASK=S5_LOCAL_ROUTE_DEPLOYMENT_AUTHORIZATION_PENDING
-NEXT_TASK_ID=BOTA-09.2_S5
+CURRENT_SUBTASK=S6_PREPARATION_SEPARATE_AUTHORIZATION_PENDING
+NEXT_TASK_ID=BOTA-09.2_S6
 NEXT_TASK_BLOCKED=true
 TARGET_REPOSITORY=chrenguo-stack/HomeAssistant_Anti
 BRANCH=feat/t1-broker-ota-v1-3-20261127
@@ -25,10 +25,10 @@ BOTA092_PYZ_SHA256=b04760b7e4b876d12d52180e23e89077eddeb74542ede80303e150c1feb19
 BOTA092_PYZ_SIZE=630958
 BOTA092_MANIFEST_SHA256=7592e71a884d2b408b8d497c57aa5fcb064c0c8194efa4f4cd8f5a99dedbebe6
 BOTA092_FULL_ACCEPTANCE=NOT_PASS
-SPARE_T1_LAST_OBSERVED_HEALTH=RUNNING_BASELINE_PASS_NO_FRESH_MQTT_OR_GUARD_PROBE
-SPARE_T1_LIVE_SOURCE_HEAD=d679188b707c3c7af10f5382176cef98da4ff1f8
-SPARE_T1_LIVE_PYZ_SHA256=3dbd3dde031c3192efa4e2bd0ff9c91b317e4ca246f99fad7491ae60f1a8abab
-SPARE_T1_LAST_BOOT_ID=469a56ca-40bf-47bc-a47d-d09ecda7ede4
+SPARE_T1_LAST_OBSERVED_HEALTH=S5_SCOPED_POSTCHECK_PASS_EXISTING_MQTT_SESSION_LOGS
+SPARE_T1_LIVE_SOURCE_HEAD=bd16b73e02b8252f4d5291a2a78af202da3b8b48
+SPARE_T1_LIVE_PYZ_SHA256=b04760b7e4b876d12d52180e23e89077eddeb74542ede80303e150c1feb19333
+SPARE_T1_LAST_RECORDED_BOOT_ID=469a56ca-40bf-47bc-a47d-d09ecda7ede4
 SPARE_T1_HA_LEDGER_RESTORED=true
 LOCAL_ENV=MACPORTS_COLIMA_UBUNTU_24_04_AMD64_PYTHON_3_12_3
 LOCAL_NATIVE_DEPENDENCIES=OPERATOR_REPORTED_PASS
@@ -36,15 +36,20 @@ DOCKER_HUB_PULL=BLOCKED_NETWORK
 NATIVE_VALIDATION_ENTRY=EXECUTED_WITH_ENVIRONMENT_CORRECTION_PASS
 GITHUB_WORKFLOW_STATUS=DEFERRED_NOT_PASS
 S5_VALIDATION_ROUTE=LOCAL_EQUIVALENT_SCOPED_LAB
-NEXT_ACTION=REQUEST_SEPARATE_S5_EXACT_PYZ_DEPLOYMENT_AUTHORIZATION
+NEXT_ACTION=PREPARE_S6_ACTIVE_BROKER_ONLY_RECOVERY_AND_REQUEST_SEPARATE_AUTHORIZATION
 S5_READONLY_AUTHORIZED_AND_COMPLETED=true
 S5_READONLY_BASELINE=PASS_COLLECTED_SCOPE
 S5_PREDECESSOR_MANIFEST_MATCH=PASS_13_OF_13
 S5_CANDIDATE_CHANGED_PAYLOAD_COUNT=1
-S5_DEPLOYMENT_AUTHORIZED=false
-T1_ACCESS_AUTHORIZED=READONLY_SCOPE_ONLY
+S5_DEPLOYMENT_AUTHORIZED_AND_COMPLETED=true
+S5_DEPLOYMENT=PASS_OPERATOR_REPORTED_SCOPED
+S5_ATTEMPT01=STOP_BEFORE_REPLACE
+S5_ATTEMPT02=PASS
+S5_T1_MUTATION=true
+S6_AUTHORIZED=false
+T1_ACCESS_AUTHORIZED=false
 S4_EVIDENCE_CLOSURE=PASS_OPERATOR_REPORTED_LOG_BINDINGS
-T1_MUTATION_AUTHORIZED=false
+FURTHER_T1_MUTATION_AUTHORIZED=false
 MERGE=false
 RELEASE=false
 PRODUCTION_ROLLOUT=false
@@ -52,12 +57,14 @@ PRODUCTION_ROLLOUT=false
 
 - Progress: `docs/development/N3W_T1_BROKER_OTA_V1_3_BOTA092_STARTUP_DISPATCH_REPAIR_PROGRESS_20261129.md`
 - Native local execution entry: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_ENTRY_20261129.md`
-- S4 result and evidence: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_PASS_CANDIDATE_BINDING_20261129.md` (459 pytest passes, 9 unittest passes, 0 failures; 2 skips and 1 deselection recorded). GitHub CI and skipped checks remain unverified and deferred per scoped lab admission; no deployment yet.
-- Next: S5 deployment preparation and fresh read-only baseline, S6 representative active Broker-only interrupted-transaction reboot/recovery, S7 final acceptance and archive. Current user boundary requires explicit authorization before any T1 access; writes and reboot need separate bounded authorization.
+- S4 result and evidence: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_PASS_CANDIDATE_BINDING_20261129.md` (459 pytest passes, 9 unittest passes, 0 failures; 2 skips and 1 deselection recorded). GitHub CI and skipped checks remain unverified and deferred per scoped lab admission; S5 exact candidate now deployed.
+- Next: S6 representative active Broker-only interrupted-transaction reboot/recovery, then S7 final acceptance and archive. Current user boundary requires explicit authorization before any T1 access; writes and reboot need separate bounded authorization.
 - Current local Mac is Intel, upgraded to macOS 15; Homebrew installer rejected Intel, MacPorts and Colima are installed. Docker daemon works, but remote Docker Hub downloads timed out or TLS failed. Use existing native Colima Python environment and native Linux filesystem, not a Python container. A skipped/external-env test is not a pass; full CI/Docker integration remains separate.
-- S5 read-only evidence: `docs/development/N3W_T1_BOTA092_S5_READONLY_BASELINE_EVIDENCE_20261129.md`. Live 13/13 predecessor payloads match; candidate differs only in PYZ. No T1 mutation, fresh authenticated MQTT/guard tests not performed. Deployment now blocked by separate write authorization, under explicit user-approved stage-specific local route; remote CI deferred, not passed. No product source modification in this alignment.
+- S5 read-only evidence: `docs/development/N3W_T1_BOTA092_S5_READONLY_BASELINE_EVIDENCE_20261129.md`. Live 13/13 predecessor payloads match; candidate differs only in PYZ. No T1 mutation, fresh authenticated MQTT/guard tests not performed. Historical read-only baseline, followed by separately authorized S5 deployment PASS under local route; remote CI deferred, not passed. No product source modification in this alignment.
 
-- User-approved local route restoration: `docs/development/N3W_T1_BOTA092_LOCAL_VALIDATION_ROUTE_RESTORATION_20261129.md`. Three external-input tests reviewed and deferred, not passed. PR #7 remains draft; remote migration and merge conflict debt retained before merge/release. S5.4 only after explicit write/rollback authorization; S6 separate.
+- User-approved local route restoration: `docs/development/N3W_T1_BOTA092_LOCAL_VALIDATION_ROUTE_RESTORATION_20261129.md`. Three external-input tests reviewed and deferred, not passed. PR #7 remains draft; remote migration and merge conflict debt retained before merge/release. S5.4–S5.5 completed with explicit write/rollback authorization; S6 separate.
+
+- S5 deployment closure: `docs/development/N3W_T1_BOTA092_S5_DEPLOYMENT_CLOSURE_20261129.md`. Attempt 02 exact digest, three guards before/after, both existing authenticated MQTT session log checks, unchanged 12 payloads/terminal ledgers/DynSec/containers and OTA control restoration PASS. Private predecessor backup retained. No fresh CONNECT, no separately printed new boot ID or HTTP status; active recovery remains unproven. No further T1 access authorized.
 
 ## Current pointer
 
