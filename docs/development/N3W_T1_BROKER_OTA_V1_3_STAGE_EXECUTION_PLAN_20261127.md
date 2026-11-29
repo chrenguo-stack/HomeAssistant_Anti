@@ -215,7 +215,7 @@ The original BOTA-01 through BOTA-09 task chain and historical acceptance record
 FOLLOWUP_STATUS=ACTIVE
 TASK_ID=BOTA-09.2
 PRECONDITIONS=BOTA091_LIVE_REVERIFY_COMPLETED_WITH_OPEN_FINDING
-CURRENT_SUBTASK=S6_FAILURE_REPAIR_LOCAL_VALIDATION_PENDING
+CURRENT_SUBTASK=S6_BOOT_HEALTH_REDEPLOY_AUTHORIZATION_PENDING
 TASK_CHAIN=S1_BASELINE -> S2_SOURCE_REPAIR -> S3_REGRESSION_AUTHORING -> S4_NATIVE_LINUX_VALIDATION_AND_EXACT_BUILD -> S5_DEPLOYMENT_PREPARATION_AND_AUTHORIZED_DEPLOY -> S6_AUTHORIZED_ACTIVE_BROKER_ONLY_RECOVERY -> S7_FINAL_ACCEPTANCE_ARCHIVE
 S1=PASS
 S2=COMMITTED
@@ -226,10 +226,14 @@ S6=NOT_PASS_ATTEMPT01_RETRY_RECOVERY_PASS
 S7=PENDING
 PRODUCT_SOURCE_HEAD=dc64425087557fa3d6c3d9e099aa6ba9b8fa980b
 DEPLOYED_SOURCE_HEAD=bd16b73e02b8252f4d5291a2a78af202da3b8b48
-REPAIR_TEST_STATUS=NOT_RUN
+REPAIR_TEST_STATUS=PASS_471_2_SKIP_1_DESELECTED
+REPAIR_EXACT_CANDIDATE=PASS
+REPAIR_PYZ_SHA256=b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733
+REPAIR_MANIFEST_SHA256=5617fdc1cf4a9ee7d14968b07a82a0a86da8dce686e16398e2120407d5d99801
+REDEPLOY_AUTHORIZED=false
 S7_BLOCKED=true
 EXIT_CRITERIA=RED reproduces original dispatch defect; GREEN focused and applicable regression pass; safety and deterministic build verified; exact deployed candidate passes representative active Broker-only reboot recovery under explicit authorization; final evidence archived
-NEXT_TASK=BOTA-09.2_S6_LOCAL_REVALIDATION
+NEXT_TASK=BOTA-09.2_S5_REDEPLOY
 STOP_BOUNDARY=No T1 mutation or reboot before fresh read-only baseline, exact validated candidate and explicit authorization; no downstream tasks or merge
 ```
 
@@ -245,4 +249,6 @@ S5 read-only evidence and manifest comparison: `docs/development/N3W_T1_BOTA092_
 
 S5 closure: `docs/development/N3W_T1_BOTA092_S5_DEPLOYMENT_CLOSURE_20261129.md`. Authorized attempt 01 stopped before replacement on pinned-ID probe mismatch; V2 reuses current-session log evidence. Attempt 02 exact PYZ replacement and postchecks PASS (operator-reported). Old PYZ backup retained; other 12 payloads, terminal records, DynSec, containers unchanged; OTA control restored. S6 separate authorization required for active Broker-only interruption/reboot, no HA ledger boot coverage and restoration. No further T1 access or writes now. Remote CI and external tests remain deferred, not passed. No full acceptance or merge/release authority.
 
-S6 attempt 01: actual B7 SIGKILL and reboot, startup dispatch and guarded activation PASS, startup completion FAIL; first retry also failed, second retry completed B10B at boot monotonic 207.686 s; application HEALTHY, DynSec and HA/Manager ledgers intact. See `docs/development/N3W_T1_BOTA092_S6_BOOT_HEALTH_GATE_FINDING_20261129.md`. Both failures preceded global boot completion; structural boot-state gate defect identified, exact historical error code not proven. New test-only head 055105d7cfee7d455e144bd059260eb85b17cbfd; new repair source dc64425087557fa3d6c3d9e099aa6ba9b8fa980b scopes systemd starting allowance to Broker recovery dispatch; preserves all component checks and strict normal admission. New tests not yet executed. Native Linux RED/GREEN, applicable regressions and deterministic candidate rebuild pending. Old S4/S5 evidence is historical and valid for deployed bd16b73e only. No new live write/reboot authorized; S7 blocked.
+S6 attempt 01: actual B7 SIGKILL and reboot, startup dispatch and guarded activation PASS, startup completion FAIL; first retry also failed, second retry completed B10B at boot monotonic 207.686 s; application HEALTHY, DynSec and HA/Manager ledgers intact. See `docs/development/N3W_T1_BOTA092_S6_BOOT_HEALTH_GATE_FINDING_20261129.md`. Both failures preceded global boot completion; structural boot-state gate defect identified, exact historical error code not proven. New test-only head 055105d7cfee7d455e144bd059260eb85b17cbfd; new repair source dc64425087557fa3d6c3d9e099aa6ba9b8fa980b scopes systemd starting allowance to Broker recovery dispatch; preserves all component checks and strict normal admission. The original repair-pending state is superseded by the local validation closure below. Old S4/S5 evidence is historical and valid for deployed bd16b73e only. No new live write/reboot authorized; S7 blocked.
+
+Boot-health repair native validation and exact binding: `docs/development/N3W_T1_BOTA092_BOOT_HEALTH_LOCAL_VALIDATION_PASS_20261129.md`. RED expected 6 failures, 6 passes; focused 26 passed; full applicable 471 passed, 2 skipped, 1 deselected, zero failures; tools unittest 9 passed; safety and deterministic 13-file bundle verified, only PYZ changes. Candidate SHA256 b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733 (631412 bytes), manifest 5617fdc1cf4a9ee7d14968b07a82a0a86da8dce686e16398e2120407d5d99801. Operator reported evidence. Local scope PASS; prior deferred tests and remote CI debt remain. Deployment/reboot require new bounded authorization, S7 blocked.
