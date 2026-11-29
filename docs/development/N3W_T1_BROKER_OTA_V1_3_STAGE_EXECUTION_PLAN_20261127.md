@@ -215,21 +215,23 @@ The original BOTA-01 through BOTA-09 task chain and historical acceptance record
 FOLLOWUP_STATUS=ACTIVE
 TASK_ID=BOTA-09.2
 PRECONDITIONS=BOTA091_LIVE_REVERIFY_COMPLETED_WITH_OPEN_FINDING
-CURRENT_SUBTASK=S4_NATIVE_LINUX_VALIDATION
+CURRENT_SUBTASK=S5_DEPLOYMENT_PREPARATION
 TASK_CHAIN=S1_BASELINE -> S2_SOURCE_REPAIR -> S3_REGRESSION_AUTHORING -> S4_NATIVE_LINUX_VALIDATION_AND_EXACT_BUILD -> S5_DEPLOYMENT_PREPARATION_AND_AUTHORIZED_DEPLOY -> S6_AUTHORIZED_ACTIVE_BROKER_ONLY_RECOVERY -> S7_FINAL_ACCEPTANCE_ARCHIVE
 S1=PASS
 S2=COMMITTED
-S3=AUTHORED_NOT_RUN
-S4=PENDING
-S5=PENDING
+S3=PASS
+S4=PASS_LOCAL_APPLICABLE_SCOPE
+S5=OFFLINE_PREPARATION
 S6=PENDING
 S7=PENDING
 PRODUCT_SOURCE_HEAD=bd16b73e02b8252f4d5291a2a78af202da3b8b48
 EXIT_CRITERIA=RED reproduces original dispatch defect; GREEN focused and applicable regression pass; safety and deterministic build verified; exact deployed candidate passes representative active Broker-only reboot recovery under explicit authorization; final evidence archived
-NEXT_TASK=BOTA-09.2_S4
+NEXT_TASK=BOTA-09.2_S5
 STOP_BOUNDARY=No T1 mutation or reboot before fresh read-only baseline, exact validated candidate and explicit authorization; no downstream tasks or merge
 ```
 
 Progress: `docs/development/N3W_T1_BROKER_OTA_V1_3_BOTA092_STARTUP_DISPATCH_REPAIR_PROGRESS_20261129.md`.
 Native Linux execution entry: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_ENTRY_20261129.md`.
 Historical PLAN_STATUS=CLOSED describes the original stage, not this new active follow-up. The current follow-up remains open.
+
+S4 closure: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_PASS_CANDIDATE_BINDING_20261129.md`. Native Linux 459 passed, 2 skipped, 1 deselected; tools unittest 9 passed; safety, deterministic build and all 13 payloads verified. Exact PYZ SHA256 b04760b7e4b876d12d52180e23e89077eddeb74542ede80303e150c1feb19333 (630958 bytes), manifest SHA256 7592e71a884d2b408b8d497c57aa5fcb064c0c8194efa4f4cd8f5a99dedbebe6. Only PYZ differs from verified BOTA-09.1 payloads. S5 offline preparation may proceed; CI-only and external-archive checks remain unverified, and project CI policy must be reconciled before live deployment. Explicit authorization required even for fresh T1 read-only access under current user boundary; separate bounded authorization required for writes and S6 interruption/reboot.
