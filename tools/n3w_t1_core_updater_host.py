@@ -90,8 +90,9 @@ MQTT_IDENTITY_FILES = {
 
 
 class LocalHost:
-    def __init__(self) -> None:
+    def __init__(self, *, allow_boot_starting: bool = False) -> None:
         self._component_guard_fd: int | None = None
+        self._allow_boot_starting = allow_boot_starting
 
     def _run(
         self,
@@ -331,10 +332,12 @@ class LocalHost:
             check=False,
         )
         state = state_result.stdout.decode().strip()
-        if state_result.returncode not in {0, 1} or state not in {
-            "running",
-            "degraded",
-        }:
+        acceptable_states = {"running", "degraded"}
+        if self._allow_boot_starting:
+            # Recovery may itself be part of systemd's boot transaction.
+            # All component-specific health gates below remain mandatory.
+            acceptable_states.add("starting")
+        if state_result.returncode not in {0, 1} or state not in acceptable_states:
             raise UpdaterError("system_state_not_acceptable")
 
         failed_result = self._run(
