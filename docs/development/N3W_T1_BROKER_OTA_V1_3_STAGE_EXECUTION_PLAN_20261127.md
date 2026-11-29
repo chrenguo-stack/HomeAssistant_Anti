@@ -212,34 +212,35 @@ STAGE_EXIT_CRITERIA=
 The original BOTA-01 through BOTA-09 task chain and historical acceptance record remain intact. The user requested BOTA-09.1 lightweight physical revalidation, then explicitly entered BOTA-09.2 after the new finding. This supplemental active task does not authorize downstream MOTA, Updater self-update, R9, R10, merge, release or production rollout.
 
 ```text
-FOLLOWUP_STATUS=ACTIVE
+FOLLOWUP_STATUS=CLOSED_PASS_SCOPED_LAB
 TASK_ID=BOTA-09.2
 PRECONDITIONS=BOTA091_LIVE_REVERIFY_COMPLETED_WITH_OPEN_FINDING
-CURRENT_SUBTASK=S6_BOOT_HEALTH_REDEPLOY_AUTHORIZATION_PENDING
+CURRENT_SUBTASK=S7_CLOSED_PASS_SCOPED_LAB
 TASK_CHAIN=S1_BASELINE -> S2_SOURCE_REPAIR -> S3_REGRESSION_AUTHORING -> S4_NATIVE_LINUX_VALIDATION_AND_EXACT_BUILD -> S5_DEPLOYMENT_PREPARATION_AND_AUTHORIZED_DEPLOY -> S6_AUTHORIZED_ACTIVE_BROKER_ONLY_RECOVERY -> S7_FINAL_ACCEPTANCE_ARCHIVE
 S1=PASS
 S2=COMMITTED
 S3=PASS
 S4=PASS_LOCAL_APPLICABLE_SCOPE
-S5=PASS_OPERATOR_REPORTED_SCOPED_DEPLOYMENT
-S6=NOT_PASS_ATTEMPT01_RETRY_RECOVERY_PASS
-S7=PENDING
+S5=PASS_EXACT_REDEPLOYMENT
+S6=PASS_ATTEMPT02_STARTUP_DIRECT_RECOVERY
+S7=CLOSED_PASS_SCOPED_LAB
 PRODUCT_SOURCE_HEAD=dc64425087557fa3d6c3d9e099aa6ba9b8fa980b
-DEPLOYED_SOURCE_HEAD=bd16b73e02b8252f4d5291a2a78af202da3b8b48
+DEPLOYED_SOURCE_HEAD=dc64425087557fa3d6c3d9e099aa6ba9b8fa980b
 REPAIR_TEST_STATUS=PASS_471_2_SKIP_1_DESELECTED
 REPAIR_EXACT_CANDIDATE=PASS
 REPAIR_PYZ_SHA256=b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733
 REPAIR_MANIFEST_SHA256=5617fdc1cf4a9ee7d14968b07a82a0a86da8dce686e16398e2120407d5d99801
-REDEPLOY_AUTHORIZED=false
-S7_BLOCKED=true
+REDEPLOY_AUTHORIZED_AND_COMPLETED=true
+S6_ATTEMPT02_AUTHORIZED_AND_COMPLETED=true
+S7_BLOCKED=false
 EXIT_CRITERIA=RED reproduces original dispatch defect; GREEN focused and applicable regression pass; safety and deterministic build verified; exact deployed candidate passes representative active Broker-only reboot recovery under explicit authorization; final evidence archived
-NEXT_TASK=BOTA-09.2_S5_REDEPLOY
+NEXT_TASK=STOP_BEFORE_SEPARATELY_AUTHORIZED_DOWNSTREAM
 STOP_BOUNDARY=No T1 mutation or reboot before fresh read-only baseline, exact validated candidate and explicit authorization; no downstream tasks or merge
 ```
 
 Progress: `docs/development/N3W_T1_BROKER_OTA_V1_3_BOTA092_STARTUP_DISPATCH_REPAIR_PROGRESS_20261129.md`.
 Native Linux execution entry: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_ENTRY_20261129.md`.
-Historical PLAN_STATUS=CLOSED describes the original stage, not this new active follow-up. The current follow-up remains open.
+Historical PLAN_STATUS=CLOSED describes the original stage, not this new active follow-up. The current follow-up is now closed within the scoped lab acceptance boundary.
 
 S4 closure: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_PASS_CANDIDATE_BINDING_20261129.md`. Native Linux 459 passed, 2 skipped, 1 deselected; tools unittest 9 passed; safety, deterministic build and all 13 payloads verified. Exact PYZ SHA256 b04760b7e4b876d12d52180e23e89077eddeb74542ede80303e150c1feb19333 (630958 bytes), manifest SHA256 7592e71a884d2b408b8d497c57aa5fcb064c0c8194efa4f4cd8f5a99dedbebe6. Only PYZ differs from verified BOTA-09.1 payloads. S5 offline preparation may proceed; CI-only and external-archive checks remain unverified, and project CI policy must be reconciled before live deployment. Explicit authorization required even for fresh T1 read-only access under current user boundary; separate bounded authorization required for writes and S6 interruption/reboot.
 
@@ -252,3 +253,5 @@ S5 closure: `docs/development/N3W_T1_BOTA092_S5_DEPLOYMENT_CLOSURE_20261129.md`.
 S6 attempt 01: actual B7 SIGKILL and reboot, startup dispatch and guarded activation PASS, startup completion FAIL; first retry also failed, second retry completed B10B at boot monotonic 207.686 s; application HEALTHY, DynSec and HA/Manager ledgers intact. See `docs/development/N3W_T1_BOTA092_S6_BOOT_HEALTH_GATE_FINDING_20261129.md`. Both failures preceded global boot completion; structural boot-state gate defect identified, exact historical error code not proven. New test-only head 055105d7cfee7d455e144bd059260eb85b17cbfd; new repair source dc64425087557fa3d6c3d9e099aa6ba9b8fa980b scopes systemd starting allowance to Broker recovery dispatch; preserves all component checks and strict normal admission. The original repair-pending state is superseded by the local validation closure below. Old S4/S5 evidence is historical and valid for deployed bd16b73e only. No new live write/reboot authorized; S7 blocked.
 
 Boot-health repair native validation and exact binding: `docs/development/N3W_T1_BOTA092_BOOT_HEALTH_LOCAL_VALIDATION_PASS_20261129.md`. RED expected 6 failures, 6 passes; focused 26 passed; full applicable 471 passed, 2 skipped, 1 deselected, zero failures; tools unittest 9 passed; safety and deterministic 13-file bundle verified, only PYZ changes. Candidate SHA256 b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733 (631412 bytes), manifest 5617fdc1cf4a9ee7d14968b07a82a0a86da8dce686e16398e2120407d5d99801. Operator reported evidence. Local scope PASS; prior deferred tests and remote CI debt remain. Deployment/reboot require new bounded authorization, S7 blocked.
+
+Final scoped S6/S7 closure: `docs/development/N3W_T1_BOTA092_S6_ATTEMPT02_AND_S7_FINAL_CLOSURE_20261129.md`. User authorized exact redeployment and B7 reboot. Redeploy PASS; only PYZ changed to b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733. Changed boot e0c7eff4-345f-4576-b520-071138b9c330, tx ddec1ccc42d53c42f38867c43c513a6d96925885309108ec4a53f2d8baf9997e; startup ConditionResult=yes, exit 0/success, BROKER_ROLLED_BACK, retry status empty. Terminal SHA 886e8e72691eb47af1fd9d1d1c125613a92076c0b46f43da7944355a8060fb14; Broker data/stack health/guards/HA restoration/terminal immutability PASS. Operator-reported final collection; no raw attempt02 prepare stdout, no new OS-wide health observation. S7 scoped lab acceptance closed; remote CI and external-input checks remain deferred, HA hardening physical follow-up and cross-lineage packaging remain open before affected release/merge. No downstream authorization.
