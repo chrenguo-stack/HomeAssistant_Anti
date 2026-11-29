@@ -414,7 +414,10 @@ def test_broker_acceptance_failure_rolls_back_and_eliminates_data_canary(tmp_pat
     assert res["broker_data_restore"]["step"] == "CLEANED"
 
 
-def test_broker_reboot_in_b7_boot_guard_blocks_and_autonomous_recovery_restores(tmp_path: Path) -> None:
+@pytest.mark.parametrize("argv", [[], ["--resume-pending"]], ids=["startup", "retry"])
+def test_broker_reboot_in_b7_boot_guard_blocks_and_autonomous_recovery_restores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str],
+) -> None:
     host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
     orig_dynsec = parse_dynsec_summary(data_dir / DYNSEC_FILENAME)
     engine = BrokerOtaEngine(
@@ -453,8 +456,28 @@ def test_broker_reboot_in_b7_boot_guard_blocks_and_autonomous_recovery_restores(
     assert engine.check_broker_start() is False
     assert engine.check_cert_lifecycle_allowed() is False
 
-    # Startup/retry recovery autonomously rolls back to predecessor + restores data
-    rec = engine.advance_or_recover()
+    # Exercise the actual startup/retry CLI with a real state store and engine,
+    # not just a direct engine call; there is no HA transaction ledger.
+    import n3w_t1_core_updater_broker as broker_mod
+    from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+
+    ha_store = HaUsbStateStore(store.root)
+    assert not ha_store.path.exists()
+    monkeypatch.setattr(recovery_startup, "HaUsbStateStore", lambda: ha_store)
+    monkeypatch.setattr(recovery_startup, "LocalHaPredecessorRuntime", lambda: host)
+    calls = []
+
+    def bind_engine(host=None, store=None):
+        assert store.root == ha_store.root
+        calls.append(True)
+        return engine
+
+    monkeypatch.setattr(broker_mod, "BrokerOtaEngine", bind_engine)
+    assert recovery_startup.cli(argv) == 0
+    assert calls == [True]
+    assert json.loads(capsys.readouterr().out)["status"] == "BROKER_ROLLED_BACK"
+    rec = store.read()
+    assert rec is not None
     assert rec["phase"] == B10B
     assert rec["status"] == "ROLLED_BACK"
     assert host.binding == PRED_IMAGE
@@ -565,6 +588,89 @@ def test_broker_cli_and_recovery_startup_entrypoints_are_wired(monkeypatch: pyte
     )
     assert recovery_startup.cli(["--check-broker-start"]) == 0
     assert recovery_startup.cli(["--check-broker-cert-lifecycle"]) == 0
+
+
+@pytest.mark.parametrize("argv", [[], ["--resume-pending"]], ids=["startup", "retry"])
+@pytest.mark.parametrize("committed", [False, True], ids=["both-absent", "broker-terminal"])
+def test_bota092_cli_no_work_is_nonmutating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    argv: list[str], committed: bool,
+) -> None:
+    import n3w_t1_core_updater_broker as broker_mod
+    from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
+        expected_broker_owner=None, volatile_run_dir=run_dir,
+        acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    )
+    if committed:
+        assert engine.prepare(target, baseline, tar_path)["phase"] == B3
+        assert engine.install(
+            authorization_id="N3W_T1_CORE_UPDATER_BROKER_BOTA092",
+            confirmation=APPLY_CONFIRMATION_V2,
+        )["phase"] == B10A
+    before = store.path.read_bytes() if committed else None
+    before_counts = (host.quiesce_calls, host.activate_calls)
+    ha_store = HaUsbStateStore(store.root)
+    assert not ha_store.path.exists()
+    monkeypatch.setattr(recovery_startup, "HaUsbStateStore", lambda: ha_store)
+    monkeypatch.setattr(recovery_startup, "LocalHaPredecessorRuntime", lambda: host)
+    calls = []
+
+    def bind_engine(host=None, store=None):
+        assert store.root == ha_store.root
+        calls.append(True)
+        return engine
+
+    monkeypatch.setattr(broker_mod, "BrokerOtaEngine", bind_engine)
+    assert recovery_startup.cli(argv) == 0
+    assert calls == [True]
+    assert (store.path.read_bytes() if store.path.exists() else None) == before
+    assert not ha_store.path.exists()
+    assert (host.quiesce_calls, host.activate_calls) == before_counts
+    output = capsys.readouterr().out
+    if not argv:
+        assert json.loads(output)["status"] == "NO_PRE_CUTOVER_RECOVERY"
+    else:
+        assert output == ""
+
+
+@pytest.mark.parametrize(
+    "ha_status, recovery_status, expected_dispatch",
+    [
+        ("ACTIVE", "RECOVERING", False),
+        ("ACTIVE", "NO_PRE_CUTOVER_RECOVERY", False),
+        ("FAILED_EMERGENCY", "NO_PRE_CUTOVER_RECOVERY", False),
+        ("COMMITTED", "NO_PRE_CUTOVER_RECOVERY", True),
+        ("ROLLED_BACK", "NO_PRE_CUTOVER_RECOVERY", True),
+        ("ACTIVE", "ROLLED_BACK", False),
+    ],
+)
+def test_bota092_startup_preserves_ha_priority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ha_status: str, recovery_status: str, expected_dispatch: bool,
+) -> None:
+    import n3w_t1_core_updater_broker as broker_mod
+    from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+
+    ha_store = HaUsbStateStore(tmp_path / "state")
+    monkeypatch.setattr(ha_store, "read", lambda: {"status": ha_status})
+    monkeypatch.setattr(recovery_startup, "HaUsbStateStore", lambda: ha_store)
+    monkeypatch.setattr(recovery_startup, "LocalHaPredecessorRuntime", lambda: object())
+    monkeypatch.setattr(recovery_startup, "resume_host_recovery", lambda *a, **kw: recovery_status)
+    calls = []
+
+    class NoWorkEngine:
+        def advance_or_recover(self, *, pending_only=False):
+            assert pending_only is False
+            calls.append(True)
+            return {"status": "NO_PENDING_RECOVERY"}
+
+    monkeypatch.setattr(broker_mod, "BrokerOtaEngine", lambda **kw: NoWorkEngine())
+    assert recovery_startup.cli([]) == 0
+    assert calls == ([True] if expected_dispatch else [])
 
 
 def test_broker_localhost_legacy_static_converge_rewrite_and_restore(
