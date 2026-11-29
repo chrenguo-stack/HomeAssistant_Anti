@@ -215,18 +215,18 @@ The original BOTA-01 through BOTA-09 task chain and historical acceptance record
 FOLLOWUP_STATUS=ACTIVE
 TASK_ID=BOTA-09.2
 PRECONDITIONS=BOTA091_LIVE_REVERIFY_COMPLETED_WITH_OPEN_FINDING
-CURRENT_SUBTASK=S5_LOCAL_ROUTE_DEPLOYMENT_AUTHORIZATION_PENDING
+CURRENT_SUBTASK=S6_PREPARATION_SEPARATE_AUTHORIZATION_PENDING
 TASK_CHAIN=S1_BASELINE -> S2_SOURCE_REPAIR -> S3_REGRESSION_AUTHORING -> S4_NATIVE_LINUX_VALIDATION_AND_EXACT_BUILD -> S5_DEPLOYMENT_PREPARATION_AND_AUTHORIZED_DEPLOY -> S6_AUTHORIZED_ACTIVE_BROKER_ONLY_RECOVERY -> S7_FINAL_ACCEPTANCE_ARCHIVE
 S1=PASS
 S2=COMMITTED
 S3=PASS
 S4=PASS_LOCAL_APPLICABLE_SCOPE
-S5=LOCAL_ROUTE_READONLY_PASS_DEPLOYMENT_AUTHORIZATION_PENDING
-S6=PENDING
+S5=PASS_OPERATOR_REPORTED_SCOPED_DEPLOYMENT
+S6=WAITING_SEPARATE_AUTHORIZATION
 S7=PENDING
 PRODUCT_SOURCE_HEAD=bd16b73e02b8252f4d5291a2a78af202da3b8b48
 EXIT_CRITERIA=RED reproduces original dispatch defect; GREEN focused and applicable regression pass; safety and deterministic build verified; exact deployed candidate passes representative active Broker-only reboot recovery under explicit authorization; final evidence archived
-NEXT_TASK=BOTA-09.2_S5
+NEXT_TASK=BOTA-09.2_S6
 STOP_BOUNDARY=No T1 mutation or reboot before fresh read-only baseline, exact validated candidate and explicit authorization; no downstream tasks or merge
 ```
 
@@ -239,3 +239,5 @@ S4 closure: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_PASS_CANDID
 S5 read-only evidence and manifest comparison: `docs/development/N3W_T1_BOTA092_S5_READONLY_BASELINE_EVIDENCE_20261129.md`. User authorized read-only spare T1 baseline; collection and predecessor manifest match passed 13/13. Candidate differs only in PYZ; no T1 mutation. S5.2 CI remains pending, S5.4 requires CI success and separate explicit deployment authorization. Fresh critical baseline recheck at authorized deployment. Fresh MQTT authentication and guard execution not claimed.
 
 2026-11-29 user decision: restore original local verification route for this bounded spare-T1 BOTA-09.2 stage. docs/development/N3W_T1_BOTA092_LOCAL_VALIDATION_ROUTE_RESTORATION_20261129.md records applicability assessment, deferred tests and remote CI debt; this supersedes the previous S5 remote-CI prerequisite only for this lab stage. S5.4 pending explicit deployment authorization, no full acceptance or merge/release authority. No new product source change.
+
+S5 closure: `docs/development/N3W_T1_BOTA092_S5_DEPLOYMENT_CLOSURE_20261129.md`. Authorized attempt 01 stopped before replacement on pinned-ID probe mismatch; V2 reuses current-session log evidence. Attempt 02 exact PYZ replacement and postchecks PASS (operator-reported). Old PYZ backup retained; other 12 payloads, terminal records, DynSec, containers unchanged; OTA control restored. S6 separate authorization required for active Broker-only interruption/reboot, no HA ledger boot coverage and restoration. No further T1 access or writes now. Remote CI and external tests remain deferred, not passed. No full acceptance or merge/release authority.
