@@ -1,3 +1,50 @@
+### 2026-11-29 — BOTA-09.2 source repair committed; native Linux validation pending
+
+This active follow-up supersedes the historical BOTA-09 closure pointer for this branch only. BOTA-08 physical evidence remains valid for its tested source and scenarios; BOTA-09.1 lightweight revalidation found a startup dispatch gap. No production authority has changed.
+
+```text
+CURRENT_STATE=BOTA092_SOURCE_REPAIR_COMMITTED_NATIVE_LINUX_VALIDATION_PENDING
+ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA
+STAGE_STATUS=ACTIVE_FOLLOWUP
+CURRENT_TASK_ID=BOTA-09.2
+CURRENT_SUBTASK=S4_NATIVE_LINUX_VALIDATION
+NEXT_TASK_ID=BOTA-09.2_S4
+NEXT_TASK_BLOCKED=false
+TARGET_REPOSITORY=chrenguo-stack/HomeAssistant_Anti
+BRANCH=feat/t1-broker-ota-v1-3-20261127
+MASTER_TASK_DOCUMENT=docs/development/N3W_T1_BROKER_OTA_V1_3_STAGE_EXECUTION_PLAN_20261127.md
+BOTA091_LIVE_REVERIFY=COMPLETED_WITH_OPEN_FINDING
+BOTA091_ARCHIVE_HEAD=01a3191ef1b2ba5f461fadbf5cb13b8ca986677a
+BOTA092_RED_HEAD=f860da6821398647670a7fc928044c61a0086bcb
+BOTA092_PRODUCT_SOURCE_HEAD=bd16b73e02b8252f4d5291a2a78af202da3b8b48
+BOTA092_SOURCE_REPAIR=COMMITTED
+BOTA092_REGRESSION_TESTS=AUTHORED_NOT_RUN
+BOTA092_LOCAL_CI=PENDING
+BOTA092_EXACT_CANDIDATE=PENDING
+BOTA092_FULL_ACCEPTANCE=NOT_PASS
+SPARE_T1_LAST_OBSERVED_HEALTH=HEALTHY
+SPARE_T1_LIVE_SOURCE_HEAD=d679188b707c3c7af10f5382176cef98da4ff1f8
+SPARE_T1_LIVE_PYZ_SHA256=3dbd3dde031c3192efa4e2bd0ff9c91b317e4ca246f99fad7491ae60f1a8abab
+SPARE_T1_LAST_BOOT_ID=469a56ca-40bf-47bc-a47d-d09ecda7ede4
+SPARE_T1_HA_LEDGER_RESTORED=true
+LOCAL_ENV=MACPORTS_COLIMA_UBUNTU_24_04_AMD64_PYTHON_3_12_3
+LOCAL_NATIVE_DEPENDENCIES=OPERATOR_REPORTED_PASS
+DOCKER_HUB_PULL=BLOCKED_NETWORK
+NATIVE_VALIDATION_ENTRY=PREPARED_NOT_RUN
+GITHUB_WORKFLOW_STATUS=NOT_VERIFIED
+NEXT_ACTION=RUN_NATIVE_LINUX_RED_GREEN_AND_REGRESSION_THEN_EXACT_BUILD
+T1_MUTATION_AUTHORIZED=false
+MERGE=false
+RELEASE=false
+PRODUCTION_ROLLOUT=false
+```
+
+- Progress: `docs/development/N3W_T1_BROKER_OTA_V1_3_BOTA092_STARTUP_DISPATCH_REPAIR_PROGRESS_20261129.md`
+- Native local execution entry: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_ENTRY_20261129.md`
+- After S4 passes: S5 deployment preparation and fresh read-only baseline, S6 representative active Broker-only interrupted-transaction reboot/recovery, S7 final acceptance and archive. T1 mutation and reboot require separate explicit authorization.
+- Current local Mac is Intel, upgraded to macOS 15; Homebrew installer rejected Intel, MacPorts and Colima are installed. Docker daemon works, but remote Docker Hub downloads timed out or TLS failed. Use existing native Colima Python environment and native Linux filesystem, not a Python container. A skipped/external-env test is not a pass; full CI/Docker integration remains separate.
+- No new T1 result after the BOTA-09.1 physical evidence. No product source modification in this alignment.
+
 ## Current pointer
 
 Repository production authority remains distinct from the spare-T1 R8 validation runtime.

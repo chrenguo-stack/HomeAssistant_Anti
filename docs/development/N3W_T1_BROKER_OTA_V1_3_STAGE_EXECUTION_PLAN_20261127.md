@@ -10,7 +10,7 @@
 
 ```text
 PLAN_ID=N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA_PLAN_20261127
-PLAN_VERSION=1.6
+PLAN_VERSION=1.8
 PLAN_STATUS=CLOSED
 
 LONG_TERM_GOAL=完成 T1_Core_Stack OTA V1.3 全栈四组件（Manager、HomeAssistant、Broker、Updater）及多组件整套提交的产品级交付
@@ -206,3 +206,30 @@ STAGE_EXIT_CRITERIA=
 | v1.7 | `d679188` / 本提交 | 完成 `BOTA-09.1` 独立只读复核全部 8 项加固修复（`ConditionPathExists=|` 双触发、`B4->B9` 状态转换与 `HEALTHY` 检查、`legacy_static` 半写入回滚重入、HA↔Broker 双向互斥、`STAGING` 态 `staged_inode` 幂等认领、DynSec 组成员/优先级语义补全、负向探针白名单、标准部署包纳入两份 Broker drop-in），本地干净全量 CI `432 passed, 2 skipped, 0 failed`、`systemd-analyze verify` 零告警，重建确定性候选包 `ha-recovery.pyz` `3dbd3dde...`（`manifest.json` `d71c03d9...`）并同步更正 Batch 1 归属措辞与新对话交接文档 | 将独立复核指出的所有恢复阻断与缺口在进入 S1 多组件编排前一次性闭环 | 见 `N3W_T1_BROKER_OTA_V1_3_BOTA09_FINAL_ACCEPTANCE_CLOSURE_20261127.md` 与 `N3W_T1_CORE_STACK_OTA_V1_3_POST_BROKER_ROADMAP_AND_NEW_CHAT_HANDOFF_20261128.md` |
 
 任何增加、删除、重排任务节点或范围变化都必须先修改本文件并留下 Git 记录。
+
+## 7. 2026-11-29 — Authorized post-closure follow-up BOTA-09.1 / BOTA-09.2
+
+The original BOTA-01 through BOTA-09 task chain and historical acceptance record remain intact. The user requested BOTA-09.1 lightweight physical revalidation, then explicitly entered BOTA-09.2 after the new finding. This supplemental active task does not authorize downstream MOTA, Updater self-update, R9, R10, merge, release or production rollout.
+
+```text
+FOLLOWUP_STATUS=ACTIVE
+TASK_ID=BOTA-09.2
+PRECONDITIONS=BOTA091_LIVE_REVERIFY_COMPLETED_WITH_OPEN_FINDING
+CURRENT_SUBTASK=S4_NATIVE_LINUX_VALIDATION
+TASK_CHAIN=S1_BASELINE -> S2_SOURCE_REPAIR -> S3_REGRESSION_AUTHORING -> S4_NATIVE_LINUX_VALIDATION_AND_EXACT_BUILD -> S5_DEPLOYMENT_PREPARATION_AND_AUTHORIZED_DEPLOY -> S6_AUTHORIZED_ACTIVE_BROKER_ONLY_RECOVERY -> S7_FINAL_ACCEPTANCE_ARCHIVE
+S1=PASS
+S2=COMMITTED
+S3=AUTHORED_NOT_RUN
+S4=PENDING
+S5=PENDING
+S6=PENDING
+S7=PENDING
+PRODUCT_SOURCE_HEAD=bd16b73e02b8252f4d5291a2a78af202da3b8b48
+EXIT_CRITERIA=RED reproduces original dispatch defect; GREEN focused and applicable regression pass; safety and deterministic build verified; exact deployed candidate passes representative active Broker-only reboot recovery under explicit authorization; final evidence archived
+NEXT_TASK=BOTA-09.2_S4
+STOP_BOUNDARY=No T1 mutation or reboot before fresh read-only baseline, exact validated candidate and explicit authorization; no downstream tasks or merge
+```
+
+Progress: `docs/development/N3W_T1_BROKER_OTA_V1_3_BOTA092_STARTUP_DISPATCH_REPAIR_PROGRESS_20261129.md`.
+Native Linux execution entry: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_ENTRY_20261129.md`.
+Historical PLAN_STATUS=CLOSED describes the original stage, not this new active follow-up. The current follow-up remains open.
