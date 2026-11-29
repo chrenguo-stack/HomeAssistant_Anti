@@ -1577,7 +1577,13 @@ def main(
             )
         if pending_only and status == "NO_PENDING_RECOVERY":
             status = _dispatch_pending_candidate(store, runtime)
-        if status == "NO_PENDING_RECOVERY":
+        startup_broker_idle = False
+        if not pending_only and status == "NO_PRE_CUTOVER_RECOVERY":
+            # The default boot entrypoint uses a different HA no-work status.
+            # Only dispatch Broker when HA has no nonterminal transaction.
+            current = store.read()
+            startup_broker_idle = current is None or current["status"] in {"COMMITTED", "ROLLED_BACK"}
+        if status == "NO_PENDING_RECOVERY" or startup_broker_idle:
             from n3w_t1_core_updater_broker import BrokerOtaEngine
             from n3w_t1_core_updater_broker_state import BrokerStateStore
             broker_result = BrokerOtaEngine(
