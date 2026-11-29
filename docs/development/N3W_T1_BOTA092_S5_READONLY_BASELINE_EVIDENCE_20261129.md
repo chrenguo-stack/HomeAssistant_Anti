@@ -51,10 +51,15 @@ a2b1c31276986d1bfb6f46e6e016663cf95fdf7ad30558c5444f53d187954e20 ota-broker-cert
 56122da602fb46af0b3fba6b839dab9cd7ac54905b163a6ed18e124fc14910e2 ota-ha-recovery.conf
 ```
 
-S5.3 collection passed; exact 13-file match against locally retained predecessor manifest is pending (old PYZ itself matches). Do not re-access T1 merely to compare these captured hashes. S5.2 remains open: no associated PR-triggered CI runs returned by available query; absence is not a CI failure or proof of no manual runs. Repository skill Live Validation Efficiency requires repository CI before live deployment. Target-binding workflow includes both S4 skipped checks. Manager A-to-B workflow contains original historical pre-U1 check. Both support manual dispatch. Obtain applicable success on the exact product tree (docs-only successor acceptable only with proven unchanged source tree); no need to rebuild existing frozen HA image indiscriminately. No workflow dispatch capability available in current GitHub connector. Do not bypass these gates.
+S5.3 collection passed; exact 13-file match against the operator-returned predecessor manifest has subsequently passed. Do not re-access T1 merely to compare these captured hashes. S5.2 remains open: no associated PR-triggered CI runs returned by available query; absence is not a CI failure or proof of no manual runs. Repository skill Live Validation Efficiency requires repository CI before live deployment. Target-binding workflow includes both S4 skipped checks. Manager A-to-B workflow contains original historical pre-U1 check. Both support manual dispatch. Obtain applicable success on the exact product tree (docs-only successor acceptable only with proven unchanged source tree); no need to rebuild existing frozen HA image indiscriminately. No workflow dispatch capability available in current GitHub connector. Do not bypass these gates.
 
-S5.4=BLOCKED_PENDING_PAYLOAD_MATCH_CI_AND_SEPARATE_WRITE_AUTHORIZATION
+S5.3=PASS_READONLY_BASELINE_AND_PAYLOAD_MATCH
+S5.4=BLOCKED_PENDING_CI_AND_SEPARATE_WRITE_AUTHORIZATION
 S6=NOT_AUTHORIZED
 MERGE=false
 RELEASE=false
 MOTA_ENTRY=false
+
+## Manifest comparison closure
+
+Operator returned both local manifests (schema gh.n3w-t1-ha-recovery-install/1). Predecessor source d679188b707c3c7af10f5382176cef98da4ff1f8; candidate source bd16b73e02b8252f4d5291a2a78af202da3b8b48. Compared all 13 names and SHA256 values with the archived live observation: predecessor match 13/13, candidate unchanged 12/13, exactly one intentional difference ha-recovery.pyz (new b04760b7e4b876d12d52180e23e89077eddeb74542ede80303e150c1feb19333). No unexpected drift. S4 already verified manifest byte hashes; this comparison is of operator-returned parsed contents, not an independent read of local manifest bytes. Read-only baseline closure is scoped to the collected checks, not fresh MQTT authentication or guard execution. Revalidate critical baseline at authorized deployment; no further T1 access needed for this comparison. CI and explicit write authorization remain open.
