@@ -1,12 +1,10 @@
-## Current T1 Core Stack OTA product architecture — V1.2, 2026-11-20
+## Current T1 Core Stack OTA product architecture — V1.4, 2026-11-30
 
-Use [T1 Core Stack OTA V1.2](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.2_20261119.md) as the design authority for implementation and acceptance.
-Sections 1, 3, 5, 6, 9, 10 and 11 cover the product contract, recovery and release acceptance.
-The executable OTA code and live runtime have yet to align with V1.2. For the active route,
-read the [current state](N3W_CURRENT_STATE.md) before using the historical R4/R5 sections below
-or the old OTA stack (#807, #809, #810 and #811). Earlier live authorizations do not carry forward.
+Use [T1 Core Stack OTA V1.4](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md) as the sole current OTA product design authority. Fixed architecture commit: 338acf7c2b935a5643696363011c4b09585acc4b; archive PR #8 remains open draft and unmerged until separately authorized.
+The active task chain is [N3W_T1_SINGLE_COMPONENT_OTA_V1_4_STAGE_EXECUTION_PLAN_20261130.md](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_STAGE_EXECUTION_PLAN_20261130.md). Current State and State Index bind the current coordinate. The old V1.2 section and R4/R5 details below are historical evidence only.
+The GitHub repository is the durable shared workspace. Local Mac clones are not source authority; do not reset, delete, or overwrite historical workspaces to perform remote source rebind. Local fast checks, GitHub CI, isolated Linux/Docker and T1 live gates remain distinct.
 
-## Stable updater authority — PR #788 mandatory-USB HA OTA R4 clean successor, 2026-11-06
+## Historical stable updater authority — PR #788 mandatory-USB HA OTA R4 clean successor, 2026-11-06
 
 ```text
 PROJECT_WORKING_CONTEXT_VERSION=1.9
