@@ -58,6 +58,10 @@ jobs:
             tools/n3w_t1_core_updater_v2_state.py \
             tools/n3w_t1_core_updater_components.py \
             tools/n3w_t1_core_updater_a1_policy.py \
+            tools/n3w_t1_core_updater_broker.py \
+            tools/n3w_t1_core_updater_broker_acceptance.py \
+            tools/n3w_t1_core_updater_broker_backup.py \
+            tools/n3w_t1_core_updater_broker_state.py \
             tools/n3w_t1_core_updater_ha_usb.py \
             tools/n3w_t1_core_updater_ha_usb_state.py \
             tools/n3w_t1_core_updater_ha_usb_media.py \
@@ -201,6 +205,17 @@ jobs:
               "n3w_t1_core_updater_v2_state.py",
               "n3w_t1_core_updater_components.py",
               "n3w_t1_core_updater_a1_policy.py",
+              "n3w_t1_core_updater_broker.py",
+              "n3w_t1_core_updater_broker_acceptance.py",
+              "n3w_t1_core_updater_broker_backup.py",
+              "n3w_t1_core_updater_broker_state.py",
+              "n3w_t1_core_updater_ha_acceptance.py",
+              "n3w_t1_core_updater_ha_data_evidence.py",
+              "n3w_t1_core_updater_ha_monitoring_evidence.py",
+              "n3w_t1_core_updater_ha_recovery_deploy.py",
+              "n3w_t1_core_updater_ha_recovery_startup.py",
+              "n3w_t1_core_updater_ha_usb_state.py",
+              "n3w_t1_core_updater_ha_usb.py",
               "n3w_t1_portable_image_identity.py",
           )
           for name in updater_modules:
@@ -543,6 +558,17 @@ jobs:
               "n3w_t1_core_updater_v2_state.py",
               "n3w_t1_core_updater_components.py",
               "n3w_t1_core_updater_a1_policy.py",
+              "n3w_t1_core_updater_broker.py",
+              "n3w_t1_core_updater_broker_acceptance.py",
+              "n3w_t1_core_updater_broker_backup.py",
+              "n3w_t1_core_updater_broker_state.py",
+              "n3w_t1_core_updater_ha_acceptance.py",
+              "n3w_t1_core_updater_ha_data_evidence.py",
+              "n3w_t1_core_updater_ha_monitoring_evidence.py",
+              "n3w_t1_core_updater_ha_recovery_deploy.py",
+              "n3w_t1_core_updater_ha_recovery_startup.py",
+              "n3w_t1_core_updater_ha_usb_state.py",
+              "n3w_t1_core_updater_ha_usb.py",
               "n3w_t1_portable_image_identity.py",
           )
           for name in updater_modules:
