@@ -41,8 +41,12 @@ from n3w_t1_core_updater_v2_common import (
     COMPONENTS,
     IMAGE_BINDINGS,
     IMAGE_PREFIXES,
+    converge_broker_compose,
+    converge_broker_env,
     converge_homeassistant_compose,
     converge_homeassistant_env,
+    restore_broker_compose,
+    restore_broker_env,
     restore_homeassistant_compose,
     restore_homeassistant_env,
     rewrite_component_env,
@@ -86,8 +90,9 @@ MQTT_IDENTITY_FILES = {
 
 
 class LocalHost:
-    def __init__(self) -> None:
+    def __init__(self, *, allow_boot_starting: bool = False) -> None:
         self._component_guard_fd: int | None = None
+        self._allow_boot_starting = allow_boot_starting
 
     def _run(
         self,
@@ -327,10 +332,12 @@ class LocalHost:
             check=False,
         )
         state = state_result.stdout.decode().strip()
-        if state_result.returncode not in {0, 1} or state not in {
-            "running",
-            "degraded",
-        }:
+        acceptable_states = {"running", "degraded"}
+        if self._allow_boot_starting:
+            # Recovery may itself be part of systemd's boot transaction.
+            # All component-specific health gates below remain mandatory.
+            acceptable_states.add("starting")
+        if state_result.returncode not in {0, 1} or state not in acceptable_states:
             raise UpdaterError("system_state_not_acceptable")
 
         failed_result = self._run(
@@ -612,7 +619,7 @@ class LocalHost:
         mode = self.image_binding_modes_v2()[component]
         if mode == "dynamic":
             return
-        if component == "homeassistant" and mode == "legacy_static":
+        if component in {"homeassistant", "broker"} and mode == "legacy_static":
             return
         raise UpdaterError(
             f"{component}_runtime_template_convergence_required"
@@ -790,6 +797,7 @@ class LocalHost:
 
     def observe_state_v2(self) -> dict[str, Any]:
         owner_state = self._systemctl("is-active", SERVICES_UNIT)
+        broker_owner_state = self._systemctl("is-active", BROKER_UNIT)
         counts = {
             name: self._running_count(name)
             for name in ("manager", "homeassistant", "broker")
@@ -797,6 +805,7 @@ class LocalHost:
         bindings, binding_modes = self._image_binding_authority_v2()
         base = {
             "services_owner_state": owner_state,
+            "broker_owner_state": broker_owner_state,
             "running_counts": counts,
             "image_bindings": bindings,
             "image_binding_modes": binding_modes,
@@ -811,6 +820,17 @@ class LocalHost:
             return {
                 **base,
                 "application_state": "stopped",
+                "snapshot": None,
+                "health_state": "NOT_RUNNING",
+            }
+        if (
+            owner_state in {"inactive", "failed"}
+            and broker_owner_state in {"inactive", "failed"}
+            and counts == {"manager": 0, "homeassistant": 0, "broker": 0}
+        ):
+            return {
+                **base,
+                "application_state": "broker_and_services_stopped",
                 "snapshot": None,
                 "health_state": "NOT_RUNNING",
             }
@@ -835,6 +855,35 @@ class LocalHost:
             "snapshot": None,
             "health_state": "FAILED",
         }
+
+    def docker_volume_names(self) -> tuple[str, ...]:
+        raw = self._run(
+            ("docker", "volume", "ls", "--format", "{{.Name}}"),
+            timeout=30,
+        ).stdout.decode()
+        return tuple(sorted(line.strip() for line in raw.splitlines() if line.strip()))
+
+    def root_available_bytes(self, path: Path = Path("/var/lib")) -> int:
+        stats = os.statvfs(path)
+        return int(stats.f_bavail * stats.f_frsize)
+
+    def broker_listener_endpoints(self, port: int) -> tuple[str, ...]:
+        raw = self._run(
+            ("ss", "-H", "-ltn", "sport", "=", f":{port}"),
+            timeout=15,
+        ).stdout.decode()
+        endpoints: list[str] = []
+        for line in raw.splitlines():
+            parts = line.split()
+            if len(parts) >= 4:
+                endpoints.append(parts[3])
+        return tuple(sorted(endpoints))
+
+    def broker_ingress_guard_active(self) -> bool:
+        return self._systemctl("is-active", BROKER_INGRESS_GUARD_UNIT) == "active"
+
+    def broker_cert_lifecycle_active(self) -> bool:
+        return self._systemctl("is-active", CERT_LIFECYCLE_UNIT) == "active"
 
     def inspect_v2(self) -> dict[str, Any]:
         snapshot = self.observe_v2()
@@ -1084,10 +1133,15 @@ class LocalHost:
             raise UpdaterError(verify_error)
         return sha256_bytes(observed)
 
-    def _converge_homeassistant_binding(
+    def _converge_component_binding(
         self,
+        component: str,
         expected: str,
     ) -> str:
+        if component not in {"homeassistant", "broker"}:
+            raise UpdaterError(
+                f"{component}_runtime_template_convergence_required"
+            )
         if (
             COMPOSE.is_symlink()
             or not COMPOSE.is_file()
@@ -1097,19 +1151,29 @@ class LocalHost:
             raise UpdaterError("compose_authority_invalid")
         original_compose = COMPOSE.read_bytes()
         original_env = COMPOSE_ENV.read_bytes()
+        converge_env = (
+            converge_homeassistant_env
+            if component == "homeassistant"
+            else converge_broker_env
+        )
+        converge_compose = (
+            converge_homeassistant_compose
+            if component == "homeassistant"
+            else converge_broker_compose
+        )
         try:
-            updated_env = converge_homeassistant_env(
+            updated_env = converge_env(
                 original_env,
                 expected,
                 expected,
             )
-            updated_compose = converge_homeassistant_compose(
+            updated_compose = converge_compose(
                 original_compose,
                 expected,
             )
         except Exception as error:
             raise UpdaterError(
-                "homeassistant_binding_convergence_invalid"
+                f"{component}_binding_convergence_invalid"
             ) from error
         try:
             env_sha = self._replace_product_file(
@@ -1137,11 +1201,23 @@ class LocalHost:
                 )
             except Exception as restore_error:
                 raise UpdaterError(
-                    "homeassistant_binding_convergence_restore_failed"
+                    f"{component}_binding_convergence_restore_failed"
                 ) from restore_error
             raise UpdaterError(
-                "homeassistant_binding_convergence_failed"
+                f"{component}_binding_convergence_failed"
             ) from error
+
+    def _converge_homeassistant_binding(
+        self,
+        expected: str,
+    ) -> str:
+        return self._converge_component_binding("homeassistant", expected)
+
+    def _converge_broker_binding(
+        self,
+        expected: str,
+    ) -> str:
+        return self._converge_component_binding("broker", expected)
 
     def rewrite_component_image(
         self,
@@ -1153,11 +1229,14 @@ class LocalHost:
             raise UpdaterError("component_invalid")
         mode = self.image_binding_modes_v2()[component]
         if mode == "legacy_static":
-            if component != "homeassistant":
+            if component not in {"homeassistant", "broker"}:
                 raise UpdaterError(
                     f"{component}_runtime_template_convergence_required"
                 )
-            self._converge_homeassistant_binding(expected)
+            if component == "homeassistant":
+                self._converge_homeassistant_binding(expected)
+            else:
+                self._converge_broker_binding(expected)
             original = COMPOSE_ENV.read_bytes()
             try:
                 updated = rewrite_component_env(
@@ -1212,7 +1291,10 @@ class LocalHost:
                     predecessor,
                 )
             return
-        if predecessor_mode != "legacy_static" or component != "homeassistant":
+        if predecessor_mode != "legacy_static" or component not in {
+            "homeassistant",
+            "broker",
+        }:
             raise UpdaterError("predecessor_binding_mode_unsupported")
         if (
             COMPOSE.is_symlink()
@@ -1223,19 +1305,29 @@ class LocalHost:
             raise UpdaterError("compose_authority_invalid")
         original_compose = COMPOSE.read_bytes()
         original_env = COMPOSE_ENV.read_bytes()
+        restore_compose = (
+            restore_homeassistant_compose
+            if component == "homeassistant"
+            else restore_broker_compose
+        )
+        restore_env = (
+            restore_homeassistant_env
+            if component == "homeassistant"
+            else restore_broker_env
+        )
         try:
-            restored_compose = restore_homeassistant_compose(
+            restored_compose = restore_compose(
                 original_compose,
                 predecessor,
             )
-            restored_env = restore_homeassistant_env(
+            restored_env = restore_env(
                 original_env,
                 predecessor,
                 expected_current,
             )
         except Exception as error:
             raise UpdaterError(
-                "homeassistant_binding_restore_invalid"
+                f"{component}_binding_restore_invalid"
             ) from error
         try:
             self._replace_product_file(
@@ -1251,7 +1343,7 @@ class LocalHost:
             rendered = self.render_compose()
             services = rendered.get("services")
             service = (
-                services.get("homeassistant")
+                services.get(component)
                 if isinstance(services, dict)
                 else None
             )
@@ -1260,7 +1352,7 @@ class LocalHost:
                 or service.get("image") != predecessor
             ):
                 raise UpdaterError(
-                    "homeassistant_binding_restore_render_invalid"
+                    f"{component}_binding_restore_render_invalid"
                 )
         except Exception as error:
             try:
@@ -1276,9 +1368,9 @@ class LocalHost:
                 )
             except Exception as restore_error:
                 raise UpdaterError(
-                    "homeassistant_binding_restore_recovery_failed"
+                    f"{component}_binding_restore_recovery_failed"
                 ) from restore_error
-            raise UpdaterError("homeassistant_binding_restore_failed") from error
+            raise UpdaterError(f"{component}_binding_restore_failed") from error
 
     def stop_broker(self) -> None:
         self._run(("systemctl", "stop", BROKER_UNIT), timeout=120)
@@ -1364,7 +1456,9 @@ class LocalHost:
             raise UpdaterError("component_invalid")
         if component == "broker":
             self.start_broker()
-            self.start_services()
+            self.start_services(
+                readiness_timeout=HOMEASSISTANT_SERVICES_READINESS_TIMEOUT_SECONDS,
+            )
             return
         if component == "homeassistant":
             self.start_services(

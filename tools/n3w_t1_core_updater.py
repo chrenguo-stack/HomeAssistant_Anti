@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Sequence
 
+from n3w_t1_core_updater_broker import BrokerOtaEngine
 from n3w_t1_core_updater_common import STATUS_SCHEMA, Target, UpdaterError
 from n3w_t1_core_updater_core import CoreUpdater
 from n3w_t1_core_updater_host import LocalHost
@@ -44,6 +45,18 @@ def parser() -> argparse.ArgumentParser:
     rollback.add_argument("--confirmation", required=True)
     sub.add_parser("status")
     sub.add_parser("runtime-state")
+    broker_prepare = sub.add_parser("broker-prepare")
+    broker_prepare.add_argument("--target-manifest", type=Path, required=True)
+    broker_prepare.add_argument("--baseline-manifest", type=Path, required=True)
+    broker_prepare.add_argument("--image-tar", type=Path, required=True)
+    broker_install = sub.add_parser("broker-install")
+    broker_install.add_argument("--authorization-id", required=True)
+    broker_install.add_argument("--confirmation", required=True)
+    broker_recover = sub.add_parser("broker-recover")
+    broker_recover.add_argument("--pending-only", action="store_true")
+    sub.add_parser("broker-status")
+    sub.add_parser("broker-check-start")
+    sub.add_parser("broker-check-cert-lifecycle")
     return command
 
 
@@ -72,6 +85,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     legacy = CoreUpdater(host, StateStore())
     v2_store = V2StateStore()
     v2 = MultiComponentCoreUpdater(host, v2_store)
+    broker = BrokerOtaEngine(host=host)
     v2_operation = False
     try:
         if args.command == "inspect":
@@ -137,6 +151,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "runtime-state":
             v2_operation = True
             result = v2.runtime_state()
+        elif args.command == "broker-prepare":
+            v2_operation = True
+            result = broker.prepare(
+                ComponentTarget.load(args.target_manifest),
+                UpgradeBaseline.load(args.baseline_manifest),
+                args.image_tar,
+            )
+        elif args.command == "broker-install":
+            v2_operation = True
+            result = broker.install(
+                authorization_id=args.authorization_id,
+                confirmation=args.confirmation,
+            )
+        elif args.command == "broker-recover":
+            v2_operation = True
+            result = broker.advance_or_recover(pending_only=args.pending_only)
+        elif args.command == "broker-status":
+            v2_operation = True
+            result = broker.status()
+        elif args.command == "broker-check-start":
+            return 0 if broker.check_broker_start() else 1
+        elif args.command == "broker-check-cert-lifecycle":
+            return 0 if broker.check_cert_lifecycle_allowed() else 1
         else:
             raise UpdaterError("command_unknown")
     except Exception as error:
@@ -151,7 +188,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "reason": safe_reason(error),
                     "t1_mutation": (
                         "UNKNOWN"
-                        if args.command in {"apply", "rollback"}
+                        if args.command in {"apply", "rollback", "broker-install", "broker-recover"}
                         else False
                     ),
                 },

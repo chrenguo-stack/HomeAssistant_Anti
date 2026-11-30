@@ -22,6 +22,7 @@ from n3w_t1_core_updater_v2_common import (
     UpdaterV2Error,
     converge_homeassistant_compose,
     converge_homeassistant_env,
+    converge_homeassistant_ota_version_env,
     parse_image_bindings,
     restore_homeassistant_compose,
     restore_homeassistant_env,
@@ -613,6 +614,37 @@ def test_homeassistant_binding_transition_rejects_ambiguous_env():
         )
 
 
+def test_homeassistant_ota_installed_version_is_bound_to_same_env_as_image():
+    payload = (
+        f"GH_HOMEASSISTANT_IMAGE={OLD['homeassistant']}\n"
+    ).encode()
+    bound = converge_homeassistant_ota_version_env(
+        payload,
+        OLD["homeassistant"],
+    )
+    assert b"GH_N3W_T1_OTA_INSTALLED_VERSION=2026.10.0\n" in bound
+
+    updated = rewrite_component_env(
+        bound,
+        "homeassistant",
+        OLD["homeassistant"],
+        NEW["homeassistant"],
+    )
+    assert f"GH_HOMEASSISTANT_IMAGE={NEW['homeassistant']}\n".encode() in updated
+    assert b"GH_N3W_T1_OTA_INSTALLED_VERSION=2026.11.0\n" in updated
+
+    with pytest.raises(UpdaterV2Error, match="homeassistant_ota_version_env_drift"):
+        rewrite_component_env(
+            bound.replace(
+                b"GH_N3W_T1_OTA_INSTALLED_VERSION=2026.10.0",
+                b"GH_N3W_T1_OTA_INSTALLED_VERSION=2026.9.0",
+            ),
+            "homeassistant",
+            OLD["homeassistant"],
+            NEW["homeassistant"],
+        )
+
+
 def test_generic_env_binding_rewrites_only_selected_component():
     payload = (
         "PRIVATE=unchanged\n"
@@ -1181,7 +1213,7 @@ def test_runtime_rejects_unsupported_image_platform(monkeypatch):
         host._runtime("manager")
 
 
-def test_legacy_static_homeassistant_is_transaction_upgradeable(monkeypatch):
+def test_legacy_static_homeassistant_and_broker_are_transaction_upgradeable(monkeypatch):
     host = hostmod.LocalHost()
     monkeypatch.setattr(
         host,
@@ -1195,11 +1227,22 @@ def test_legacy_static_homeassistant_is_transaction_upgradeable(monkeypatch):
 
     host.assert_component_upgradeable("manager")
     host.assert_component_upgradeable("homeassistant")
+    host.assert_component_upgradeable("broker")
+
+    monkeypatch.setattr(
+        host,
+        "image_binding_modes_v2",
+        lambda: {
+            "manager": "legacy_static",
+            "homeassistant": "dynamic",
+            "broker": "dynamic",
+        },
+    )
     with pytest.raises(
         Exception,
-        match="broker_runtime_template_convergence_required",
+        match="manager_runtime_template_convergence_required",
     ):
-        host.assert_component_upgradeable("broker")
+        host.assert_component_upgradeable("manager")
 
 
 def test_broker_certificate_lifecycle_lock_is_exclusive(
@@ -1257,7 +1300,7 @@ def test_broker_adapter_preserves_owner_order(monkeypatch):
     monkeypatch.setattr(
         host,
         "start_services",
-        lambda: events.append("start-application"),
+        lambda **kwargs: events.append("start-application"),
     )
 
     host.quiesce_component("broker")

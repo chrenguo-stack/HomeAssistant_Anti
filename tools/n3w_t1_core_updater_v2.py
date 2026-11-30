@@ -98,7 +98,10 @@ class MultiComponentCoreUpdater:
         application_state = observed.get("application_state")
         health_state = str(observed.get("health_state") or "FAILED")
 
-        if application_state == "stopped":
+        if application_state == "stopped" or (
+            component == "broker"
+            and application_state == "broker_and_services_stopped"
+        ):
             if binding == predecessor and binding_mode == predecessor_mode:
                 return "APPLICATION_STOPPED_PREDECESSOR", "NOT_RUNNING"
             if (
@@ -350,7 +353,7 @@ class MultiComponentCoreUpdater:
                 "verify_or_load_exact_target_image",
                 f"quiesce_{target.component}_production_owner",
                 *(
-                    ["converge_homeassistant_runtime_template"]
+                    [f"converge_{target.component}_runtime_template"]
                     if predecessor_mode == "legacy_static"
                     else []
                 ),
