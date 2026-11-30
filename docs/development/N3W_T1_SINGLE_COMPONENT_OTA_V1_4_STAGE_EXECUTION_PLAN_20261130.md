@@ -72,6 +72,25 @@ RELEASE=false
 - KNOWN_FAILURES：该文件不是四个内容冲突文件；Broker 版本包含 BOTA-09.2 scoped findings，应作为候选最新版本逐项核对后继承，保持未分配 KF 编号的两项 BOTA finding 不擅自编号。
 - 其余 Broker-only 文档、BOTA 证据、HA pre-R9 closure、测试与执行包均保留原始历史路径；执行包不因此获得重新执行授权。
 
+
+### S1-01 source audit — refined exact findings (static review, not runtime reproduction)
+
+| ID | 精确源码证据 | 结论 | S1 disposition |
+|---|---|---|---|
+| F01 | CLI legacy apply、Generic V2 apply、Broker prepare 接受本地 raw target JSON；ComponentTarget / legacy Target 本身不验证发布签名；signed_release.py 当前只验证 HA-only 发布 | CONFIRMED_SOURCE_GAP：三组件存在绕过统一签名准入的直接入口 | S1-02 将签名发布准入置于所有写入口之前；旧入口 fail-closed 或只保留内部受限调用 |
+| F02 | legacy StateStore.prepare_new 只检查 manager-upgrade.json；V2、HA、Broker store 已相互检查 V2/legacy/HA/Broker 账本 | CONFIRMED_SOURCE_GAP：旧 Manager 入口可忽略另一组件已准备但未终结的事务 | S1-03 只补 legacy Manager 跨账本检查；不重写已有 V2/HA/Broker 检查 |
+| F03 | CoreUpdater._rollback_locked 与 MultiComponentCoreUpdater.rollback 均接受 COMMITTED | CONFIRMED_SOURCE_GAP：已提交业务事务仍可被显式 rollback | S1-03 禁止回滚 COMMITTED；历史恢复只允许非终态/恢复责任场景 |
+| F04 | Broker _controlled_broker_start_window 只写 transaction_id；check_broker_start 只比较 token 内容；SIGKILL 不执行 finally，/run token 会留在同一 boot | CONFIRMED_SOURCE_GAP：同 boot 进程死亡后可能保留启动许可 | S1-03 复用现有全局锁/活执行者证据；增加 same-boot SIGKILL + stale-token 回归 |
+| F05 | Broker _install_locked 在消费授权前核对 Broker predecessor / image ID，但未将当前 Manager/HA peer runtime 与 prepare 时的 pre_peer_runtime 比较 | CONFIRMED_SOURCE_GAP：准备后 peer 漂移可能在安装前未被拒绝 | S1-05 在 claim/stop 前重核完整 peer runtime、binding mode 与相关合同 |
+| F06 | ha-recovery startup dispatcher 只恢复 HA USB 与 Broker；services-activation 的启动条件只检查 HA/Broker；没有 Manager V2/legacy startup recovery dispatch | CONFIRMED_SOURCE_GAP：Manager 中断/重启事务没有与 HA/Broker 等价的自动接管 | S1-04 在 Manager/HA 服务启动前恢复或阻止 Manager；不可先启动未核验目标 |
+| F07 | production compose 将 Manager SQLite / N3W 状态目录 bind-mount 到 /var/lib/greenhouse-manager；Generic V2 ComponentAdapter 只做组件 quiesce/activate 与 peer 验证，没有 Manager data backup/restore | NEEDS_DATA_IMPACT_PROOF：实际迁移写入及回滚影响尚未证明 | S1-04 检查真实 schema/migration/write path；证明无不兼容写入则不加备份引擎；否则仅补受影响数据的最小本机保护 |
+| F08 | Broker _evaluate_target_acceptance 将 observation/credential load error 转成 FAIL；evaluate_broker_acceptance 只有 PASS/FAIL，所有 failed_checks 进入有限重试后 rollback | CONFIRMED_SOURCE_GAP：观察不可用与业务明确失败被混为一类 | S1-05 使用 PASS / PROVEN_FAIL / EVIDENCE_UNAVAILABLE；保留有限补验，不把观察器异常误判为业务失败 |
+| F09 | Manager t1_ota_manager.py / t1_ota_ipc.py 的 manifest、intent、runtime snapshot 均以 homeassistant 为对象 | CONFIRMED_SCOPE_GAP：现有控制面不是三组件统一入口 | S1-06 扩展现有受限 IPC 与投影；不新增第二个特权控制器 |
+| F10 | stack_release.build_upgrade_plan 可表达多项 UPGRADE；当前 signed_release.py 的唯一已核验调用随后强制 manager KEEP / HA UPGRADE / broker KEEP；未发现多组件执行器 | ARCHITECTURAL_RESIDUE：规划 helper 比 V1.4 宽，但未发现当前多组件执行路径 | S1-02 收敛发布合同/规划输出为恰一项业务组件变更；不实现多组件协调器 |
+| F11 | legacy StateStore、V2StateStore、BrokerStateStore 均对同一 state-root 目录 flock；HaUsbStateStore.lock 委托 V2StateStore.lock；V2/HA/Broker prepare_new 已跨账本检查 | EXISTING_CONTRACT_REUSE：全局互斥原语与大部分交叉账本检查已存在 | S1-03 保留并验证现有目录锁；只补 legacy Manager 检查，不新增平行锁或第五本账 |
+
+以上是 exact source review 的静态结论；尚未在本轮运行新测试或复现同 boot SIGKILL、跨账本竞争、数据迁移及三值验收。未为静态差距擅自分配新的 KF 编号。
+
 ## 3. 目标与范围
 
 ### IN_SCOPE
@@ -142,7 +161,7 @@ ACTIONS：
 - 复用 stack release、signed release、portable identity、ComponentTarget 和现有适配器。
 - 所有产品准入与 PREPARE / INSTALL 二次核对，绑定唯一目标组件、实际前代组合、批准目标、工件摘要/大小/平台、兼容性证据及最低 Updater 版本。
 - 仅允许恰一项业务组件身份变化；零差异、两项/三项差异、合同单独变化、错前代、错包、同名不同摘要、撤回/不可信签名及规则版本不足均 fail-closed。
-- 检查 CLI、Generic V2、legacy Manager、HA、Broker、IPC、systemd、恢复分派及打包入口；执行器边界拒绝旁路，不只隐藏 UI。
+- 检查 CLI、Generic V2、legacy Manager、HA、Broker、IPC、systemd、恢复分派及打包入口；所有 raw target 入口必须先通过签名准入，执行器边界拒绝旁路，不只隐藏 UI。
 - 不新增多组件 planner 或 Stack 事务账本。
 
 EXIT_CRITERIA：三个单组件正例成立；所有非法组合在停服和危险写入前拒绝；不存在旧产品写入口旁路；精确调用链和包内入口有测试。
@@ -154,11 +173,11 @@ STOP_BOUNDARY：若需要放宽 V1.4 或接受多组件变更，停止并重新�
 GOAL：复用现有锁与独立账本，避免事务互踩、旧终态覆盖及错误启动许可。
 
 ACTIONS：
-- 统一 Legacy、Generic V2、HA USB、Broker 账本的有效活动判定和锁内认领；修复旧 prepare_new 不检查其他组件活动事务的差距。
+- 保留现有 state-root 目录 flock 与 V2/HA/Broker 跨账本活动检查；只补 legacy Manager StateStore.prepare_new 对 Generic V2、HA USB、Broker 活动账本的检查，所有读取/认领保持同一锁内。
 - 损坏、未知、权限异常、相互冲突及 FAILED_EMERGENCY 记录 fail-closed；合法历史记录向后兼容。
-- 禁止常规回滚已 COMMITTED 事务；旧事务不能覆盖新事务及其后的合法数据。
+- 同时封闭 legacy CoreUpdater 与 Generic V2 对 COMMITTED 的显式 rollback 入口；已提交事务只能通过新的批准单组件迁移改变，旧事务不能覆盖新事务及其后的合法数据。
 - 明确本笔终态与接受组合的唯一持久权威；组合视图仅为可验证重建投影。
-- 复用 HA 活进程 flock / 单次许可思路，修复 Broker 同 boot SIGKILL 后只凭事务 ID token 仍可能启动的风险。
+- 复用已有 state-root flock 作为活执行者证据，修复 Broker 同 boot SIGKILL 后只凭残留 transaction-ID token 仍可能启动的风险；增加同 boot SIGKILL 回归，不能新增平行 owner 状态机。
 - 保留 HA U3 容量替换特例和 BOTA-09.2 Broker-only startup / boot-starting 约束。
 
 EXIT_CRITERIA：跨组件并发只有一个活动事务；重复请求幂等；A 成功后 B 失败不撤销 A；旧终态不覆盖活动；SIGKILL 残留许可不能错误启动；无第五个账本。
@@ -169,9 +188,9 @@ STOP_BOUNDARY：无法安全识别活动恢复责任时禁止新写入，不手�
 
 GOAL：保留 Generic V2 原语，补齐 Manager 本机备份、切换、恢复与启动接管差距。
 
-ACTIONS：核实真实写入者/owner/挂载/DB WAL-SHM；必要时补静止一致性备份、认证与回读、动态容量及 restore staging、前代镜像可恢复性、首次停服前恢复责任持久化、开机自动恢复分派和幂等接管；按真实数据影响验收，不将观察器异常误报为业务失败。
+ACTIONS：核实真实写入者/owner/挂载/DB WAL-SHM 与 Manager schema/migration；Generic V2 当前没有 Manager data backup/restore，先证明目标更新不会执行不兼容持久写入，只有确实影响受保护数据时才补最小本机备份/恢复。补齐 legacy/V2 Manager 的开机恢复接管，并在 Manager/HA 服务启动前执行或阻断，复用现有恢复原语；恢复失败保持阻断，不先启动未核验目标。
 
-EXIT_CRITERIA：正常更新、目标失败、数据迁移保护、停服前后容量不足及关键中断/重启均有隔离环境证据；另两组件身份不变；未恢复不报告最终 FAILURE。
+EXIT_CRITERIA：正常更新、目标失败、持久数据兼容性/必要保护、停服前后容量不足及 Manager legacy/V2 中断重启恢复均有隔离环境证据；另两组件身份不变；未恢复不报告最终 FAILURE。
 NEXT_TASK=S1-05
 STOP_BOUNDARY：不能约束实际数据写入或不能安全恢复时拒绝候选；不临时强制使用 USB。
 
@@ -181,7 +200,7 @@ GOAL：保留已验收独立引擎，只修 V1.4 真实差距。
 
 ACTIONS：
 - HA：保留签名、USB UUID/工件绑定、U0-U13、动态容量、先释放旧镜像再测量、数据保护、恢复及 pre-R9 两项 false-failure 修复；只补受影响差距。
-- Broker：保留 BOTA-09.2 本机备份、持久恢复责任、启动分派与 boot-starting 修复；补完整组合重核、活执行者许可、准备拒绝/安装失败状态区分、三值验收及受保护数据边界。
+- Broker：保留 BOTA-09.2 本机备份、持久恢复责任、启动分派与 boot-starting 修复；在 INSTALL claim/stop 前重核完整 peer runtime；启动许可需证明 updater 仍存活；验收区分 PROVEN_FAIL 与 EVIDENCE_UNAVAILABLE；保持三值裁决和受保护数据边界。
 - 两者都验证旧终态与活动事务共存、恢复与 UI/status 解耦、独立提交和下一笔回滚不撤销上一笔成功。
 
 EXIT_CRITERIA：受影响定向回归通过；合法静默/观察器异常不误报失败，真实业务故障能拦截；HA 介质和动态容量条件正确；Broker 恢复闭环保持；不把历史候选 PASS 推广到新候选。
