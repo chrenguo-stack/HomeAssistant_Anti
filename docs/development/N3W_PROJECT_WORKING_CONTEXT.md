@@ -6,6 +6,22 @@ The active task chain is [S1 Single-Component OTA Stage Execution Plan](N3W_T1_S
 
 GitHub is the durable engineering workspace. Remote GitHub refs, pull requests, CI and evidence commits are authoritative for remote development. A Mac local clone is not a prerequisite for source review, branch creation or GitHub Actions CI; inspect local state only when local-only artifacts or a local execution environment are required. Never treat the absence of local status output as proof that a local worktree is clean.
 
+## Stable V1.3 capacity contracts retained by V1.4
+
+V1.4 explicitly inherits the V1.3 stable-operation, automatic-recovery, protected-data, dynamic-capacity and impact-based acceptance principles. The following capacity contract remains current:
+
+```text
+USB_PRODUCT_MIN_CAPACITY_GB=16
+USB_MEASURED_USABLE_CAPACITY_MIN_BYTES=15032385536
+PER_OPERATION_DYNAMIC_USB_CAPACITY=true
+STATIC_GENERIC_USB_RESERVE=false
+TARGET_SIZE_SOURCE=APPROVED_EXACT_MANIFEST
+PREDECESSOR_SIZE_SOURCE=READONLY_ACTUAL_EXPORT_MEASUREMENT
+PROTECTED_DATA_SIZE_SOURCE=QUIESCED_SAME_PIPELINE_COUNT_ONLY_MEASUREMENT
+```
+
+Each variable-size USB write re-reads free space immediately before that write. The 14 GiB value is a measured filesystem admission floor, not proof that a particular transaction fits. Only HA image updates require the bound USB; Manager and Broker use their local recovery path and reject insufficient capacity. HA never assumes that two full image versions must coexist internally: verify the predecessor recovery point, release the old image under the approved transaction, measure actual released space, then admit the target import. Preserve existing files on the USB; do not format or delete user data.
+
 Historical HA R8, Broker BOTA-09.2 and MOTA refs remain immutable evidence. Preserve their exact scope and do not promote historical artifacts or authorizations into current product execution. Production T1, board, USB, credentials, deployment, merge and release remain separate authorization boundaries.
 
 ---
