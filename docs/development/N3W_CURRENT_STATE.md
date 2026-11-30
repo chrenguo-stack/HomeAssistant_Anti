@@ -135,30 +135,11 @@ rejection of stale ancestry or source drift. Historical public-safe closure and 
 documents are archived byte-for-byte. No T1, USB, Docker, service, production runtime or board
 mutation occurs. R5 remains a separate real-T1 read-only authorization boundary.
 
-## Task-navigation framework — scaffold ready, task chain pending
+## Historical task-navigation scaffold (superseded by S1 V1.4 plan)
 
-The repository now separates long-term task planning from current-state and handoff snapshots.
-The governance authority is [STAGE_EXECUTION_PLAN_STANDARD.md](STAGE_EXECUTION_PLAN_STANDARD.md);
-specific long-task chains will be created later from
-[STAGE_EXECUTION_PLAN_TEMPLATE.md](templates/STAGE_EXECUTION_PLAN_TEMPLATE.md).
+The original unbound scaffold below this point has been superseded by the active S1 master plan recorded at the top of this file. Its former UNBOUND / FRAMEWORK_READY_TASKS_PENDING values are historical and are not current status.
 
-```text
-TASK_NAVIGATION_FRAMEWORK=READY
-STAGE_EXECUTION_PLAN_STANDARD=docs/development/STAGE_EXECUTION_PLAN_STANDARD.md
-STAGE_EXECUTION_PLAN_TEMPLATE=docs/development/templates/STAGE_EXECUTION_PLAN_TEMPLATE.md
-
-ACTIVE_STAGE_EXECUTION_PLAN=UNBOUND
-ACTIVE_STAGE_EXECUTION_PLAN_SHA=UNBOUND
-ACTIVE_STAGE_ID=UNBOUND
-CURRENT_TASK_ID=UNBOUND
-NEXT_TASK_ID=UNBOUND
-TASK_CHAIN_STATUS=FRAMEWORK_READY_TASKS_PENDING
-TASK_CHAIN_MUTATION_ALLOWED=false
-```
-
-This scaffold does **not** replace or reinterpret the technical OTA state below. Until a concrete
-master Stage Execution Plan is populated and bound, existing architecture authority, exact
-`NEXT_ONE_GATE` facts, authorization boundaries and fresh evidence remain unchanged.
+Current binding: N3W_T1_SINGLE_COMPONENT_OTA_V1_4_STAGE_EXECUTION_PLAN_20261130.md; blob 683b1980a71dd6cc3bbbd7d64b8a886d7371858f; ACTIVE on the S1 review branch. Current coordinate: S1 / S1-01; next S1-02 after S1-01 exit criteria pass. TASK_CHAIN_STATUS=ALIGNED.
 
 ## Historical state archive
 
