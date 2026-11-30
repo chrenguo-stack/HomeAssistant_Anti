@@ -83,7 +83,7 @@ RELEASE=false
 | F04 | Broker _controlled_broker_start_window 只写 transaction_id；check_broker_start 只比较 token 内容；SIGKILL 不执行 finally，/run token 会留在同一 boot | CONFIRMED_SOURCE_GAP：同 boot 进程死亡后可能保留启动许可 | S1-03 复用现有全局锁/活执行者证据；增加 same-boot SIGKILL + stale-token 回归 |
 | F05 | Broker _install_locked 在消费授权前核对 Broker predecessor / image ID，但未将当前 Manager/HA peer runtime 与 prepare 时的 pre_peer_runtime 比较 | CONFIRMED_SOURCE_GAP：准备后 peer 漂移可能在安装前未被拒绝 | S1-05 在 claim/stop 前重核完整 peer runtime、binding mode 与相关合同 |
 | F06 | ha-recovery startup dispatcher 只恢复 HA USB 与 Broker；services-activation 的启动条件只检查 HA/Broker；没有 Manager V2/legacy startup recovery dispatch | CONFIRMED_SOURCE_GAP：Manager 中断/重启事务没有与 HA/Broker 等价的自动接管 | S1-04 在 Manager/HA 服务启动前恢复或阻止 Manager；不可先启动未核验目标 |
-| F07 | production compose 将 Manager SQLite / N3W 状态目录 bind-mount 到 /var/lib/greenhouse-manager；Generic V2 ComponentAdapter 只做组件 quiesce/activate 与 peer 验证，没有 Manager data backup/restore | NEEDS_DATA_IMPACT_PROOF：实际迁移写入及回滚影响尚未证明 | S1-04 检查真实 schema/migration/write path；证明无不兼容写入则不加备份引擎；否则仅补受影响数据的最小本机保护 |
+| F07 | production compose 将 /var/lib/greenhouse-manager/manager 与 /var/lib/greenhouse-manager/n3w bind-mount；history_store.py schema v2 通过 rename/copy/drop 旧表，credential_lifecycle.py 复制后 drop 旧表，replay_registry.py 对 schema_version 严格拒绝不匹配；Generic V2 ComponentAdapter 只有 quiesce/activate/peer verify，没有 data backup/restore | CONFIRMED_DATA_RECOVERY_GAP_FOR_AFFECTED_MIGRATIONS：目标启动可能修改持久 DB，而镜像回滚不会恢复 DB | S1-04 绑定实际目标 schema/migration；对任何非向后兼容迁移，在首次停服前备份真实受影响 DB/目录并验证可恢复；仅当候选证明不迁移或向后兼容时才免备份，不新建通用备份引擎 |
 | F08 | Broker _evaluate_target_acceptance 将 observation/credential load error 转成 FAIL；evaluate_broker_acceptance 只有 PASS/FAIL，所有 failed_checks 进入有限重试后 rollback | CONFIRMED_SOURCE_GAP：观察不可用与业务明确失败被混为一类 | S1-05 使用 PASS / PROVEN_FAIL / EVIDENCE_UNAVAILABLE；保留有限补验，不把观察器异常误判为业务失败 |
 | F09 | Manager t1_ota_manager.py / t1_ota_ipc.py 的 manifest、intent、runtime snapshot 均以 homeassistant 为对象 | CONFIRMED_SCOPE_GAP：现有控制面不是三组件统一入口 | S1-06 扩展现有受限 IPC 与投影；不新增第二个特权控制器 |
 | F10 | stack_release.build_upgrade_plan 可表达多项 UPGRADE；当前 signed_release.py 的唯一已核验调用随后强制 manager KEEP / HA UPGRADE / broker KEEP；未发现多组件执行器 | ARCHITECTURAL_RESIDUE：规划 helper 比 V1.4 宽，但未发现当前多组件执行路径 | S1-02 收敛发布合同/规划输出为恰一项业务组件变更；不实现多组件协调器 |
@@ -190,7 +190,7 @@ STOP_BOUNDARY：无法安全识别活动恢复责任时禁止新写入，不手�
 
 GOAL：保留 Generic V2 原语，补齐 Manager 本机备份、切换、恢复与启动接管差距。
 
-ACTIONS：核实真实写入者/owner/挂载/DB WAL-SHM 与 Manager schema/migration；Generic V2 当前没有 Manager data backup/restore，先证明目标更新不会执行不兼容持久写入，只有确实影响受保护数据时才补最小本机备份/恢复。补齐 legacy/V2 Manager 的开机恢复接管，并在 Manager/HA 服务启动前执行或阻断，复用现有恢复原语；恢复失败保持阻断，不先启动未核验目标。
+ACTIONS：核实真实写入者/owner/挂载/DB WAL-SHM 与 Manager schema/migration；Generic V2 当前没有 Manager data backup/restore。现有 Manager 运行时包含真实 SQLite schema migration（包括旧表 rename/copy/drop）和严格 schema-version gate；对任何非向后兼容迁移，必须在首次停服前备份实际受影响数据库并验证恢复。只有候选证明不迁移或迁移严格向后兼容时才免备份；不为未受影响目录复制数据，也不新建通用备份引擎。补齐 legacy/V2 Manager 的开机恢复接管，并在 Manager/HA 服务启动前执行或阻断，复用现有恢复原语；恢复失败保持阻断，不先启动未核验目标。
 
 EXIT_CRITERIA：正常更新、目标失败、持久数据兼容性/必要保护、停服前后容量不足及 Manager legacy/V2 中断重启恢复均有隔离环境证据；另两组件身份不变；未恢复不报告最终 FAILURE。
 NEXT_TASK=S1-05
