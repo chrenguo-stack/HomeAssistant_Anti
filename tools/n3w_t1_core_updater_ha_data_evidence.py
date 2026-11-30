@@ -62,19 +62,39 @@ def read_local_database(path: Path) -> Iterator[sqlite3.Connection]:
     ):
         raise UpdaterV2Error("ha_usb_data_evidence_database_invalid")
     wal = header[18:20] == b"\2\2"
+    present: dict[str, bool] = {}
     for suffix in ("-wal", "-shm", "-journal"):
         sibling = path.with_name(path.name + suffix)
-        required = wal and suffix != "-journal"
-        if sibling.is_symlink() or (
-            (sibling.exists() or required) and not stat.S_ISREG(sibling.lstat().st_mode)
-        ):
+        if sibling.is_symlink() or (sibling.exists() and not stat.S_ISREG(sibling.lstat().st_mode)):
             raise UpdaterV2Error("ha_usb_data_evidence_sidecar_invalid")
-    # Read the active database and its WAL. Immutable mode can hide recent commits.
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as connection:
+        present[suffix] = sibling.exists()
+    if not wal or (present["-wal"] and present["-shm"]):
+        # Read the active database and its WAL. Immutable mode can hide recent commits.
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as connection:
+            connection.execute("PRAGMA query_only=ON")
+            deadline = time.monotonic() + 2
+            connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1_000)
+            yield connection
+        return
+    if present["-wal"] or present["-shm"]:
+        raise UpdaterV2Error("ha_usb_data_evidence_sidecar_invalid")
+    # A cleanly closed WAL database keeps every commit in the main file. A plain
+    # read-only open would create root-owned -wal/-shm files beside a database
+    # owned by another service, so read it as immutable and prove afterwards
+    # that no writer appeared and the main file did not change while reading.
+    before = path.lstat()
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=1)) as connection:
         connection.execute("PRAGMA query_only=ON")
         deadline = time.monotonic() + 2
         connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1_000)
         yield connection
+    after = path.lstat()
+    if (
+        any(path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-shm"))
+        or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+        != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
+    ):
+        raise UpdaterV2Error("ha_usb_data_evidence_database_changed")
 
 
 class HaProtectedDataEvidence:

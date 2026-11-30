@@ -13,6 +13,7 @@ import pytest
 
 from n3w_t1_core_updater_broker_acceptance import (
     MqttCredentials,
+    MqttProbeResult,
     evaluate_broker_acceptance,
     is_loopback_only_endpoints,
     mqtt5_connect_probe,
@@ -388,4 +389,120 @@ def test_credential_loaders_bind_exact_client_ids(tmp_path: Path) -> None:
     assert mgr_creds.username == "ghs_sys_manager"
     assert mgr_creds.client_id == "ghs-sys-mgr-cid"
     assert mgr_creds.password == "mgr-secret"
+
+
+@pytest.mark.parametrize(
+    "bad_probe",
+    [
+        MqttProbeResult(connected=False, error_code="mqtt_io_error"),
+        MqttProbeResult(connected=False, error_code="mqtt_connack_type_invalid"),
+        MqttProbeResult(connected=False, error_code="mqtt_connack_invalid"),
+        MqttProbeResult(connected=False, error_code="connection_unavailable"),
+    ],
+)
+def test_negative_probes_reject_io_errors_and_malformed_responses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_probe: MqttProbeResult
+) -> None:
+    import n3w_t1_core_updater_broker_acceptance as acc
+
+    data_dir = _make_broker_dir(tmp_path)
+    expected_dynsec = parse_dynsec_summary(data_dir / DYNSEC_FILENAME)
+    snap, peers = _snapshot()
+
+    def _fake_probe(**kwargs):
+        cid = kwargs["client_id"]
+        if cid == "probe-mgr":
+            return MqttProbeResult(connected=True, connack_reason_code=0, tls_version="TLSv1.3")
+        if cid == "n3w-ota-broker-probe-wrong-sni":
+            return MqttProbeResult(connected=False, error_code="tls_cert_verification_failed")
+        if cid == "probe-ha":
+            return MqttProbeResult(connected=True, connack_reason_code=0)
+        if cid == "n3w-ota-broker-probe-anon-1883":
+            return bad_probe
+        if cid == "n3w-ota-broker-probe-anon-8883":
+            return MqttProbeResult(
+                connected=False,
+                connack_reason_code=135,
+                tls_version="TLSv1.3",
+                error_code="mqtt_connack_rejected:135",
+            )
+        return MqttProbeResult(
+            connected=False,
+            connack_reason_code=135,
+            error_code="mqtt_connack_rejected:135",
+        )
+
+    monkeypatch.setattr(acc, "mqtt5_connect_probe", _fake_probe)
+    report = evaluate_broker_acceptance(
+        snapshot=snap,
+        expected_image_ref="local/n3w-mosquitto:2.1.4-abcdef01",
+        expected_image_id="sha256:" + "3" * 64,
+        expected_runtime_contract_sha256="c" * 64,
+        expected_peer_runtime=peers,
+        expected_docker_volumes=["vol_a"],
+        observed_docker_volumes=["vol_a"],
+        broker_residue_containers=[],
+        port_1883_endpoints=["127.0.0.1:1883"],
+        ingress_guard_active=True,
+        expected_dynsec_summary=expected_dynsec,
+        broker_data_dir=data_dir,
+        expected_owner=None,
+        ha_credentials=MqttCredentials("homeassistant", "ha-pw", "probe-ha"),
+        manager_credentials=MqttCredentials("manager", "mgr-pw", "probe-mgr"),
+        ca_file=tmp_path / "ca.crt",
+        tls_server_name="armbian",
+    )
+    assert report["verdict"] == "FAIL"
+    assert "negative_anonymous_and_bad_auth" in report["failed_checks"]
+
+
+def test_negative_8883_probe_requires_established_tls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import n3w_t1_core_updater_broker_acceptance as acc
+
+    data_dir = _make_broker_dir(tmp_path)
+    expected_dynsec = parse_dynsec_summary(data_dir / DYNSEC_FILENAME)
+    snap, peers = _snapshot()
+
+    def _fake_probe(**kwargs):
+        cid = kwargs["client_id"]
+        if cid == "probe-mgr":
+            return MqttProbeResult(connected=True, connack_reason_code=0, tls_version="TLSv1.3")
+        if cid == "n3w-ota-broker-probe-wrong-sni":
+            return MqttProbeResult(connected=False, error_code="tls_cert_verification_failed")
+        if cid == "probe-ha":
+            return MqttProbeResult(connected=True, connack_reason_code=0)
+        if cid == "n3w-ota-broker-probe-anon-8883":
+            # Missing TLS version on 8883 must NOT pass as valid MQTT-layer rejection
+            return MqttProbeResult(connected=False, tls_version=None, error_code="mqtt_peer_closed")
+        return MqttProbeResult(
+            connected=False,
+            connack_reason_code=135,
+            error_code="mqtt_connack_rejected:135",
+        )
+
+    monkeypatch.setattr(acc, "mqtt5_connect_probe", _fake_probe)
+    report = evaluate_broker_acceptance(
+        snapshot=snap,
+        expected_image_ref="local/n3w-mosquitto:2.1.4-abcdef01",
+        expected_image_id="sha256:" + "3" * 64,
+        expected_runtime_contract_sha256="c" * 64,
+        expected_peer_runtime=peers,
+        expected_docker_volumes=["vol_a"],
+        observed_docker_volumes=["vol_a"],
+        broker_residue_containers=[],
+        port_1883_endpoints=["127.0.0.1:1883"],
+        ingress_guard_active=True,
+        expected_dynsec_summary=expected_dynsec,
+        broker_data_dir=data_dir,
+        expected_owner=None,
+        ha_credentials=MqttCredentials("homeassistant", "ha-pw", "probe-ha"),
+        manager_credentials=MqttCredentials("manager", "mgr-pw", "probe-mgr"),
+        ca_file=tmp_path / "ca.crt",
+        tls_server_name="armbian",
+    )
+    assert report["verdict"] == "FAIL"
+    assert "negative_anonymous_and_bad_auth" in report["failed_checks"]
+
 

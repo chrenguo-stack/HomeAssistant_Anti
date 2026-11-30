@@ -1,3 +1,26 @@
+### 2026-11-29 — BOTA-09.2 Broker-only startup dispatch gap (GUARDED_SCOPED_LAB)
+
+- Evidence: BOTA-09.1 exact candidate d679188b707c3c7af10f5382176cef98da4ff1f8, real reboot with terminal HA ledger temporarily absent. Both systemd conditions matched; startup exited 0 and emitted NO_PRE_CUTOVER_RECOVERY. Broker terminal ledger unchanged and stack HEALTHY. Retry only shown starting; active recovery not proven.
+- Root cause: non-pending HA resume returns NO_PRE_CUTOVER_RECOVERY; startup only dispatched Broker on NO_PENDING_RECOVERY.
+- Repair head bd16b73e02b8252f4d5291a2a78af202da3b8b48; regression head f860da6821398647670a7fc928044c61a0086bcb. Actual default and retry CLI regression with B7 interruption, no-work and terminal immutability, HA priority. RED reproduced original defect, GREEN 12/12 passed, corrected native applicable full regression 459 passed, 2 skipped, 1 deselected, plus 9 tool unit tests passed. Exact new candidate bound. Physical closure verified on successor dc64425087557fa3d6c3d9e099aa6ba9b8fa980b; attempt02 startup direct recovery PASS with absent HA ledger and same transaction. See S7 report; scope limited to tested scenario.
+- Evidence: docs/development/N3W_T1_BROKER_OTA_V1_3_BOTA092_STARTUP_DISPATCH_REPAIR_PROGRESS_20261129.md. No new numeric KF ID assigned pending shared registry reconciliation.
+
+### 2026-11-29 — BOTA-09.2 boot-global health gate false failure (GUARDED_SCOPED_LAB)
+
+- Attempt01 startup and first retry failed before global systemd boot completion; second retry completed and restored health. Historical exact exception masked as UpdaterError; structural starting-state rejection independently reproduced.
+- Repair dc64425087557fa3d6c3d9e099aa6ba9b8fa980b permits starting only for Broker recovery dispatch, keeps critical component gates and strict normal admission. RED 6 expected failures; GREEN 26 focused, 471 full applicable passes. New exact PYZ b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733 deployed and Attempt02 startup direct B7 recovery PASS. Do not restore global boot-completion dependency or drop component-specific gates; preserve HA precedence and terminal immutability.
+- Evidence: docs/development/N3W_T1_BOTA092_S6_ATTEMPT02_AND_S7_FINAL_CLOSURE_20261129.md. No numeric KF ID assigned pending shared registry reconciliation. Deferred remote CI/external-input tests not passed; scoped lab guard closure only.
+
+### 2026-11-29 — Local Colima Docker Hub network blockage (environment, OPEN)
+
+- MacPorts/Colima restored after Intel macOS reinstall; VM and daemon work. Docker Hub image pull failed before pytest. Guest Python 3.12.3 and dependency preparation operator-reported PASS.
+- Workaround: native guest Linux filesystem test entry docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_ENTRY_20261129.md. No Docker Hub dependency for focused simulated rollback or bundle build; Docker integration gate not replaced. Network root cause and persistent DNS repair not established. Do not retry obsolete Docker test or upgrade Mac Python to address this error.
+
+### 2026-11-29 — Native Linux regression execution environment (WORKAROUND_VERIFIED)
+
+- Attempt 01: 47 failed (42 permission-admission related, 3 history related, 2 missing origin). Retry with full local Git history, verified Anti origin and shell-local umask 022: 459 passed, zero failures, no product source change. Two skips and historical U1 deselection remain explicitly recorded. Exact original umask not returned; Docker Hub connectivity remains OPEN.
+- Guard: native checkout must have full history, verified origin, correct fixture ownership and no group/other write permissions; preserve product security checks. Evidence and candidate: docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_PASS_CANDIDATE_BINDING_20261129.md.
+
 ### 2026-11-22 T1 OTA V1.2 R7 · 已初始化主机仍被要求保留出厂镜像
 
 - **现象**：备用 T1 使用 PR #815 的 `84da7cd68e2f` 观察包执行 R7 只读预检。`n3wfc4-provision-resume.service` 返回 2，日志归类为 Docker 找不到出厂 Home Assistant 镜像。现场复查也找不到出厂 Manager 镜像，出厂 Broker 镜像仍可查询。HA HTTP 与两项 MQTT 认证探测已有响应，完整运行基线停在 `relevant_failed_units`。

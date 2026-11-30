@@ -1577,11 +1577,17 @@ def main(
             )
         if pending_only and status == "NO_PENDING_RECOVERY":
             status = _dispatch_pending_candidate(store, runtime)
-        if status == "NO_PENDING_RECOVERY":
+        startup_broker_idle = False
+        if not pending_only and status == "NO_PRE_CUTOVER_RECOVERY":
+            # The default boot entrypoint uses a different HA no-work status.
+            # Only dispatch Broker when HA has no nonterminal transaction.
+            current = store.read()
+            startup_broker_idle = current is None or current["status"] in {"COMMITTED", "ROLLED_BACK"}
+        if status == "NO_PENDING_RECOVERY" or startup_broker_idle:
             from n3w_t1_core_updater_broker import BrokerOtaEngine
             from n3w_t1_core_updater_broker_state import BrokerStateStore
             broker_result = BrokerOtaEngine(
-                host=runtime, store=BrokerStateStore(store.root)
+                host=LocalHost(allow_boot_starting=True), store=BrokerStateStore(store.root)
             ).advance_or_recover(pending_only=pending_only)
             if broker_result.get("status") != "NO_PENDING_RECOVERY":
                 status = f"BROKER_{broker_result.get('status')}"
@@ -1606,7 +1612,10 @@ def main(
             print(json.dumps({"status": status}))
             # Never expose subprocess output, paths, or arbitrary exception text.
             code = str(error) if isinstance(error, (UpdaterError, UpdaterV2Error)) else ""
-            if re.fullmatch(r"(?:ha|broker)_[a-z0-9_]{1,190}", code) is None:
+            if (
+                code != "system_state_not_acceptable"
+                and re.fullmatch(r"(?:ha|broker)_[a-z0-9_]{1,190}", code) is None
+            ):
                 code = type(error).__name__
             print(json.dumps({"failure_reason": code}), file=sys.stderr)
         return 1

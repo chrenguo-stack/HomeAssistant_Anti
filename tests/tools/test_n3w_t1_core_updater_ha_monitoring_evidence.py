@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from n3w_t1_core_updater_ha_acceptance import (
     NATURAL_MONITORING_METHOD, SELF_TEST_MONITORING_METHOD, HaAcceptanceEvidence, LocalHaAcceptanceObserver,
+    monitoring_self_test_qualified,
 )
 from n3w_t1_core_updater_common import UpdaterError
 import n3w_t1_core_updater_ha_monitoring_evidence as monitoring_module
@@ -352,12 +353,49 @@ def test_natural_only_baseline_remains_fail_closed_without_fallback(scenario):
         observer.capture_baseline({})
 
 
-def test_fallback_with_no_proof_defers_install_even_with_natural_traffic(scenario):
+@pytest.mark.parametrize("unavailable", [
+    HaAcceptanceEvidence("EVIDENCE_UNAVAILABLE"),
+    HaAcceptanceEvidence("PROVEN_FAIL"),
+    HaAcceptanceEvidence("PASS", None),
+    HaAcceptanceEvidence("PASS", "not-a-sha"),
+])
+def test_natural_traffic_proceeds_when_fallback_self_test_unavailable(monkeypatch, scenario, unavailable):
+    import n3w_t1_core_updater_ha_usb as ha_usb
+
+    actions = []
+
+    def exercise():
+        actions.append("request")
+        return unavailable
+
+    observer = LocalHaAcceptanceObserver(
+        scenario.observer, SimpleNamespace(capture=lambda: {"history": None, "pairing": None}),
+        monitoring_method=NATURAL_MONITORING_METHOD, self_test=exercise,
+    )
+    baseline = observer.capture_baseline({})
+    assert baseline.monitoring_method == NATURAL_MONITORING_METHOD
+    assert baseline.monitoring_fallback_sha256 is None
+    assert baseline.checks["monitoring_path"]
+    assert actions == ["request"]
+
+    state = {"monitoring_method": baseline.monitoring_method}
+    assert monitoring_self_test_qualified(state) is False
+    assert monitoring_self_test_qualified({**state, "monitoring_fallback_sha256": None}) is False
+    assert monitoring_self_test_qualified({**state, "monitoring_fallback_sha256": "x"}) is False
+
+    monkeypatch.setattr(ha_usb, "validate_transaction_document", lambda document: document)
+    target = {"target_acceptance": state}
+    assert _observe_target(observer, target, "monitoring_path", fallback=True).verdict == "EVIDENCE_UNAVAILABLE"
+    assert actions == ["request"]
+
+
+def test_no_natural_traffic_and_no_self_test_proof_still_defers_install(scenario):
     observer = LocalHaAcceptanceObserver(
         scenario.observer, SimpleNamespace(capture=lambda: {"history": None, "pairing": None}),
         monitoring_method=NATURAL_MONITORING_METHOD,
         self_test=lambda: HaAcceptanceEvidence("EVIDENCE_UNAVAILABLE"),
     )
+    scenario.receipt["records"] = []
     with pytest.raises(UpdaterV2Error, match="ha_usb_monitoring_fallback_unavailable"):
         observer.capture_baseline({})
 

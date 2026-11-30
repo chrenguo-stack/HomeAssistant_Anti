@@ -1,3 +1,93 @@
+### 2026-11-29 — BOTA-09.2 scoped lab acceptance CLOSED_PASS; exact startup recovery PASS
+
+This active follow-up supersedes the historical BOTA-09 closure pointer for this branch only. BOTA-08 physical evidence remains valid for its tested source and scenarios; BOTA-09.1 lightweight revalidation found a startup dispatch gap. No production authority has changed.
+
+```text
+CURRENT_STATE=BOTA092_CLOSED_PASS_SCOPED_LAB
+ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA
+STAGE_STATUS=FOLLOWUP_CLOSED_PASS_SCOPED_LAB
+CURRENT_TASK_ID=BOTA-09.2
+CURRENT_SUBTASK=S7_CLOSED_PASS_SCOPED_LAB
+NEXT_TASK_ID=STOP_BEFORE_SEPARATELY_AUTHORIZED_DOWNSTREAM
+NEXT_TASK_BLOCKED=true
+TARGET_REPOSITORY=chrenguo-stack/HomeAssistant_Anti
+BRANCH=feat/t1-broker-ota-v1-3-20261127
+MASTER_TASK_DOCUMENT=docs/development/N3W_T1_BROKER_OTA_V1_3_STAGE_EXECUTION_PLAN_20261127.md
+BOTA091_LIVE_REVERIFY=COMPLETED_WITH_OPEN_FINDING
+BOTA091_ARCHIVE_HEAD=01a3191ef1b2ba5f461fadbf5cb13b8ca986677a
+BOTA092_RED_HEAD=f860da6821398647670a7fc928044c61a0086bcb
+BOTA092_PRODUCT_SOURCE_HEAD=dc64425087557fa3d6c3d9e099aa6ba9b8fa980b
+BOTA092_BOOT_HEALTH_RED_HEAD=055105d7cfee7d455e144bd059260eb85b17cbfd
+BOTA092_BOOT_HEALTH_LOCAL_VALIDATION=PASS_OPERATOR_REPORTED
+BOTA092_SOURCE_REPAIR=COMMITTED
+BOTA092_PREVIOUS_REGRESSION_TESTS=PASS_459_2_SKIP_1_DESELECTED
+BOTA092_REGRESSION_TESTS=PASS_471_2_SKIP_1_DESELECTED
+BOTA092_LOCAL_CI=PASS_APPLICABLE_SCOPE
+BOTA092_EXACT_CANDIDATE=PASS
+BOTA092_CANDIDATE_PYZ_SHA256=b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733
+BOTA092_CANDIDATE_PYZ_SIZE=631412
+BOTA092_CANDIDATE_MANIFEST_SHA256=5617fdc1cf4a9ee7d14968b07a82a0a86da8dce686e16398e2120407d5d99801
+BOTA092_PREVIOUS_PYZ_SHA256=b04760b7e4b876d12d52180e23e89077eddeb74542ede80303e150c1feb19333
+BOTA092_PREVIOUS_PYZ_SIZE=630958
+BOTA092_PREVIOUS_MANIFEST_SHA256=7592e71a884d2b408b8d497c57aa5fcb064c0c8194efa4f4cd8f5a99dedbebe6
+BOTA092_FULL_ACCEPTANCE=CLOSED_PASS_SCOPED_LAB
+PRODUCTION_RELEASE_ACCEPTANCE=NOT_ESTABLISHED
+SPARE_T1_LAST_OBSERVED_HEALTH=APPLICATION_STACK_HEALTH_PASS_STARTUP_DIRECT_RECOVERY
+SPARE_T1_OS_WIDE_HEALTH=NOT_REMEASURED
+SPARE_T1_LIVE_SOURCE_HEAD=dc64425087557fa3d6c3d9e099aa6ba9b8fa980b
+SPARE_T1_LIVE_PYZ_SHA256=b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733
+SPARE_T1_LAST_RECORDED_BOOT_ID=e0c7eff4-345f-4576-b520-071138b9c330
+SPARE_T1_BROKER_TERMINAL_SHA256=886e8e72691eb47af1fd9d1d1c125613a92076c0b46f43da7944355a8060fb14
+SPARE_T1_HA_LEDGER_RESTORED=true
+LOCAL_ENV=MACPORTS_COLIMA_UBUNTU_24_04_AMD64_PYTHON_3_12_3
+LOCAL_NATIVE_DEPENDENCIES=OPERATOR_REPORTED_PASS
+DOCKER_HUB_PULL=BLOCKED_NETWORK
+NATIVE_VALIDATION_ENTRY=EXECUTED_WITH_ENVIRONMENT_CORRECTION_PASS
+GITHUB_WORKFLOW_STATUS=DEFERRED_NOT_PASS
+S5_VALIDATION_ROUTE=LOCAL_EQUIVALENT_SCOPED_LAB
+NEXT_ACTION=STOP_FOLLOWUP_CLOSED_SEPARATE_AUTH_REQUIRED_FOR_DOWNSTREAM
+S5_READONLY_AUTHORIZED_AND_COMPLETED=true
+S5_READONLY_BASELINE=PASS_COLLECTED_SCOPE
+S5_PREDECESSOR_MANIFEST_MATCH=PASS_13_OF_13
+S5_CANDIDATE_CHANGED_PAYLOAD_COUNT=1
+S5_DEPLOYMENT_AUTHORIZED_AND_COMPLETED=true
+S5_DEPLOYMENT=PASS_OPERATOR_REPORTED_SCOPED
+S5_ATTEMPT01=STOP_BEFORE_REPLACE
+S5_ATTEMPT02=PASS
+S5_T1_MUTATION=true
+S6_ATTEMPT01_AUTHORIZED_AND_EXECUTED=true
+S6_ATTEMPT01=NOT_PASS_STARTUP_FAILED_RETRY_PASS
+S5_SUPPLEMENTAL_REDEPLOY_AUTHORIZED_AND_COMPLETED=true
+S5_SUPPLEMENTAL_REDEPLOY=PASS
+S6_ATTEMPT02_AUTHORIZED_AND_COMPLETED=true
+S6_ATTEMPT02=PASS_STARTUP_DIRECT_RECOVERY
+S7=CLOSED_PASS_SCOPED_LAB
+S6_FURTHER_LIVE_AUTHORIZED=false
+T1_ACCESS_AUTHORIZED=false
+S4_EVIDENCE_CLOSURE=PASS_OPERATOR_REPORTED_LOG_BINDINGS
+FURTHER_T1_MUTATION_AUTHORIZED=false
+MERGE=false
+RELEASE=false
+PRODUCTION_ROLLOUT=false
+```
+
+- Progress: `docs/development/N3W_T1_BROKER_OTA_V1_3_BOTA092_STARTUP_DISPATCH_REPAIR_PROGRESS_20261129.md`
+- Native local execution entry: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_ENTRY_20261129.md`
+- S4 result and evidence: `docs/development/N3W_T1_BOTA092_NATIVE_LINUX_VALIDATION_PASS_CANDIDATE_BINDING_20261129.md` (459 pytest passes, 9 unittest passes, 0 failures; 2 skips and 1 deselection recorded). GitHub CI and skipped checks remain unverified and deferred per scoped lab admission; S5 exact candidate now deployed.
+- Next: BOTA-09.2 follow-up closed; stop before separately authorized downstream work. Current user boundary requires explicit authorization before any T1 access; writes and reboot need separate bounded authorization.
+- Current local Mac is Intel, upgraded to macOS 15; Homebrew installer rejected Intel, MacPorts and Colima are installed. Docker daemon works, but remote Docker Hub downloads timed out or TLS failed. Use existing native Colima Python environment and native Linux filesystem, not a Python container. A skipped/external-env test is not a pass; full CI/Docker integration remains separate.
+- S5 read-only evidence: `docs/development/N3W_T1_BOTA092_S5_READONLY_BASELINE_EVIDENCE_20261129.md`. Live 13/13 predecessor payloads match; candidate differs only in PYZ. No T1 mutation, fresh authenticated MQTT/guard tests not performed. Historical read-only baseline, followed by separately authorized S5 deployment PASS under local route; remote CI deferred, not passed. No product source modification in this alignment.
+
+- User-approved local route restoration: `docs/development/N3W_T1_BOTA092_LOCAL_VALIDATION_ROUTE_RESTORATION_20261129.md`. Three external-input tests reviewed and deferred, not passed. PR #7 remains draft; remote migration and merge conflict debt retained before merge/release. S5.4–S5.5 completed with explicit write/rollback authorization; S6 separate.
+
+- S5 deployment closure: `docs/development/N3W_T1_BOTA092_S5_DEPLOYMENT_CLOSURE_20261129.md`. Attempt 02 exact digest, three guards before/after, both existing authenticated MQTT session log checks, unchanged 12 payloads/terminal ledgers/DynSec/containers and OTA control restoration PASS. Private predecessor backup retained. No fresh CONNECT, no separately printed new boot ID or HTTP status; active recovery remains unproven. No further T1 access authorized.
+
+- S6 attempt 01: actual B7 SIGKILL and reboot, startup dispatch and guarded activation PASS, startup completion FAIL; first retry also failed, second retry completed B10B at boot monotonic 207.686 s; application HEALTHY, DynSec and HA/Manager ledgers intact. See `docs/development/N3W_T1_BOTA092_S6_BOOT_HEALTH_GATE_FINDING_20261129.md`. Both failures preceded global boot completion; structural boot-state gate defect identified, exact historical error code not proven. New test-only head 055105d7cfee7d455e144bd059260eb85b17cbfd; new repair source dc64425087557fa3d6c3d9e099aa6ba9b8fa980b scopes systemd starting allowance to Broker recovery dispatch; preserves all component checks and strict normal admission. The original repair-pending state is superseded by the local validation closure below. Old S4/S5 evidence is historical and valid for deployed bd16b73e only. No new live write/reboot authorized; S7 blocked.
+
+- Boot-health repair native validation and exact binding: `docs/development/N3W_T1_BOTA092_BOOT_HEALTH_LOCAL_VALIDATION_PASS_20261129.md`. RED expected 6 failures, 6 passes; focused 26 passed; full applicable 471 passed, 2 skipped, 1 deselected, zero failures; tools unittest 9 passed; safety and deterministic 13-file bundle verified, only PYZ changes. Candidate SHA256 b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733 (631412 bytes), manifest 5617fdc1cf4a9ee7d14968b07a82a0a86da8dce686e16398e2120407d5d99801. Operator reported evidence. Local scope PASS; prior deferred tests and remote CI debt remain. Deployment/reboot require new bounded authorization, S7 blocked.
+
+- Final scoped S6/S7 closure: `docs/development/N3W_T1_BOTA092_S6_ATTEMPT02_AND_S7_FINAL_CLOSURE_20261129.md`. User authorized exact redeployment and B7 reboot. Redeploy PASS; only PYZ changed to b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733. Changed boot e0c7eff4-345f-4576-b520-071138b9c330, tx ddec1ccc42d53c42f38867c43c513a6d96925885309108ec4a53f2d8baf9997e; startup ConditionResult=yes, exit 0/success, BROKER_ROLLED_BACK, retry status empty. Terminal SHA 886e8e72691eb47af1fd9d1d1c125613a92076c0b46f43da7944355a8060fb14; Broker data/stack health/guards/HA restoration/terminal immutability PASS. Operator-reported final collection; no raw attempt02 prepare stdout, no new OS-wide health observation. S7 scoped lab acceptance closed; remote CI and external-input checks remain deferred, HA hardening physical follow-up and cross-lineage packaging remain open before affected release/merge. No downstream authorization.
+
 ## Current T1 Core Stack authority
 
 Repository production authority remains distinct from the spare-T1 R8 validation runtime.
@@ -35,11 +125,15 @@ BOTA_09_CLOSURE_DOC=docs/development/N3W_T1_BROKER_OTA_V1_3_BOTA09_FINAL_ACCEPTA
 FINAL_ACCEPTANCE_VERDICT=PASS
 STAGE_EXIT_CRITERIA_MET=6/6
 
-CONVERGED_PRODUCT_SOURCE_HEAD=626f6c80a650ba58f96d69a510a03090df7ae8d8
+CONVERGED_PRODUCT_SOURCE_HEAD=d679188b707c3c7af10f5382176cef98da4ff1f8
+BOTA08_LIVE_TESTED_SOURCE_HEAD=626f6c80a650ba58f96d69a510a03090df7ae8d8
 KF_160_STATUS=GUARDED
-LIVE_RECOVERY_PYZ_SHA256=6d49417ee2917cfc17c85ef3032e1ae4dfbd17e2d95751bead970bb4fca94686
-LIVE_RECOVERY_PYZ_SIZE=623157
-CANDIDATE_MANIFEST_SHA256=211ed2299b2b909404b214ddd1577d93a391ecd01ac6105fd46ab7ff7797f655
+LIVE_TESTED_RECOVERY_PYZ_SHA256=6d49417ee2917cfc17c85ef3032e1ae4dfbd17e2d95751bead970bb4fca94686
+LIVE_TESTED_RECOVERY_PYZ_SIZE=623157
+BOTA091_CANDIDATE_PYZ_SHA256=3dbd3dde031c3192efa4e2bd0ff9c91b317e4ca246f99fad7491ae60f1a8abab
+BOTA091_CANDIDATE_PYZ_SIZE=628904
+BOTA091_CANDIDATE_MANIFEST_SHA256=d71c03d99e87c84b18a9e3b9fa3773be852f5d138c2074e6af0b5b59d8341eb9
+BOTA091_LOCAL_CI=432_PASSED_2_SKIPPED_0_FAILED
 DROPIN_BROKER_ACTIVATION_SHA256=505345c5749906919542df4746c19a4c74f3ba6ddd9ace91e53ce32ca299bfdc
 DROPIN_BROKER_CERT_LIFECYCLE_SHA256=a2b1c31276986d1bfb6f46e6e016663cf95fdf7ad30558c5444f53d187954e20
 FROZEN_BROKER_214_MANIFEST_SHA256=74cefdd3008e9fea0829ef191ad4d483d12a0704e1018ce57ccfb8ab36d5e481
@@ -58,13 +152,13 @@ BATCH3_DISTINCT_BOOT_IDS=12f3f772-55b3-4f25-accc-3f6e7498914a->dcfca7ef-43a9-4cf
 UNARCHIVED_CRITICAL_RESULT_COUNT=0
 IMPORTANT_CHAT_ONLY_ARTIFACT_COUNT=0
 GITHUB_STATE_ALIGNED=true
-NEXT_ACTION=STOP_BROKER_OTA_STAGE_CLOSED_SEPARATE_AUTH_REQUIRED_FOR_MULTI_COMPONENT_UPDATER_SELF_UPDATE_R9_R10
+NEXT_ACTION=STOP_BROKER_OTA_STAGE_CLOSED_OPTIONAL_BOTA091_LIVE_REVERIFY_OR_START_MOTA01
 MERGE=false
 RELEASE=false
 PRODUCTION_ROLLOUT=false
 ```
 
-`BOTA-01` through `BOTA-09` are all **CLOSED_PASS**, closing stage `N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA` with **6/6 `STAGE_EXIT_CRITERIA` met** and hardware defect **`KF-160`** **`GUARDED`** (`626f6c80...`, deterministic `ha-recovery.pyz` `6d49417e...` re-verified bit-for-bit against repository HEAD). Across 9 live spare-T1 transactions in `BOTA-08` Batches 1–3, spare T1 proved: (1) atomic `legacy_static -> dynamic` upgrade `2.1.2-3184566d -> 2.1.4-5d96ab48` (`B10A_COMMITTED`, 8/8 V1.3 §6 security & business checks PASS); (2) pre-stop `B2` and post-stop `B5` dynamic `/` capacity shortage fail-closed; (3) real fault-injection `B10B_ROLLED_BACK` with canary file/role elimination and ext4 `renameat2(RENAME_EXCHANGE)` atomic directory swap (`799985 -> 60306`); (4) `B5` stopped-Broker `SIGKILL`, `B9 DATA_RESTORE PUBLISHED` secondary `SIGKILL` (`duplicate_overwrite_skipped=true`, `60306 -> 39 -> 39`), `B7` `SIGKILL` + real `systemctl reboot` #1 autonomous boot recovery (`39 -> 60328`), and symmetric `B10A_COMMITTED` + real `systemctl reboot` #2 byte-identical immutability (`066c1a82...`, 0 volumes, 3/3 guards open, `homeassistant-usb-upgrade.json` untouched `f99faf6d...`). Follow-up note recorded for downstream Updater packaging/R10 (`ConditionPathExists=|/var/lib/n3w-t1-core-updater/broker-upgrade.json` for fresh devices with zero prior HA OTA history). Execution stops cleanly at stage closure.
+`BOTA-01` through `BOTA-09` (plus `BOTA-09.1` independent-review hardening `d679188b...`, `432 passed, 2 skipped, 0 failed`) are **CLOSED_PASS**, closing stage `N3W_T1_CORE_STACK_OTA_V1_3_BROKER_OTA` with **6/6 `STAGE_EXIT_CRITERIA` met** and hardware defect **`KF-160`** **`GUARDED`**. Across 9 live spare-T1 transactions in `BOTA-08` Batches 1–3 (Batch 1 `b56361c8 -> 6d49417e` `B8 -> B10A` live recovery; Batches 2 & 3 on `6d49417e`), spare T1 proved all tested scenarios (`legacy_static -> dynamic`, 8/8 V1.3 §6 checks, B2/B5 `/` capacity guards, real fault-injection `renameat2` rollback, `B5`/`B9` `SIGKILL`, `B7` + post-`B10A` real reboots). Subsequent `BOTA-09.1` (`d679188b...`, standard 13-file candidate `ha-recovery.pyz` `3dbd3dde...`, `manifest.json` `d71c03d9...`) closed all 8 independent-review findings (`ConditionPathExists=|` fresh-device boot triggers, `B4 -> B9` & `HEALTHY` check, `legacy_static` half-written re-entry, HA↔Broker bidirectional mutex, `STAGING` `staged_inode` swap-claim idempotency, DynSec group/priority semantics, negative probe strict whitelist, and standard deploy bundle Broker drop-ins). Optional lightweight spare-T1 re-verification of `3dbd3dde...` (including fresh-device no-`homeassistant-usb-upgrade.json` boot recovery) is recommended under separate authorization before production rollout or live multi-component execution.
 
 ### 2026-11-27 — R8V13-13 & R8V13-14 CLOSED_PASS: All 5 interruption/reboot boundaries PASS, KF-159 GUARDED, and R8 V1.3 physical acceptance CLOSED (PASS)
 
