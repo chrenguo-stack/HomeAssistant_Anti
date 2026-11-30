@@ -32,7 +32,6 @@
   - Manager package import-closure failure：run [46380063125](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46380063125)。
   - PR #12 最后一次 exact-head 检查：Manager [46380756644](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46380756644)，HA target binding [46380757135](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46380757135)。两者最后观察时仍在运行。
 - 两个失败 Manager 包产物必须隔离、禁止复用：artifact `15358087395` / SHA256 `bff699642d09961f5c756857dae8659df1cd82a00eadb949c82a0b2b9c9e805a`；artifact `15358137661` / SHA256 `0bb8dbf0277702bddf448beb711709cdbc93d46cd8fc385c6f95270ea90f38b5`。二者的 PYZ import closure 均失败。
-- 当前 handoff PR：本文件所在 PR 将在提交后补入精确编号/HEAD。
 
 ## 3. 下一步
 
