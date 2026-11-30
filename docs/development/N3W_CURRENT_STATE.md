@@ -1,6 +1,56 @@
-### 2026-11-29 — BOTA-09.2 scoped lab acceptance CLOSED_PASS; exact startup recovery PASS
+## Current T1 Core Stack OTA authority — V1.4 / S1 active plan (2026-11-30)
 
-This active follow-up supersedes the historical BOTA-09 closure pointer for this branch only. BOTA-08 physical evidence remains valid for its tested source and scenarios; BOTA-09.1 lightweight revalidation found a startup dispatch gap. No production authority has changed.
+V1.4 fixed architecture source: [N3W T1 Core Stack OTA V1.4](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md), commit `338acf7c2b935a5643696363011c4b09585acc4b`, blob `ce0612ae183bb4ac315b528d90f1bdb9d7ea8c8e`. This supersedes the V1.2 OTA authority statement below; V1.2 entries remain historical and are not current design authority. The V1.4 document is present on the S1 planning branch; PR #8 remains independently OPEN/DRAFT and is not merged.
+
+Active task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), branch `docs/n3w-t1-ota-v1-4-s1-master-plan-20261130`, exact plan blob `de861153e5040e64c922e942b9d9e5e088dd29f9`. The plan is ACTIVE and follows `STAGE_EXECUTION_PLAN_STANDARD.md`.
+
+```text
+CURRENT_T1_CORE_STACK_OTA_ARCHITECTURE=docs/development/N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md
+ARCHITECTURE_VERSION=V1.4
+ARCHITECTURE_COMMIT=338acf7c2b935a5643696363011c4b09585acc4b
+ARCHITECTURE_STATUS=APPROVED_ARCHIVED_NOT_MERGED_TO_MAIN
+CURRENT_AUTHORITY_MANIFEST=infra/n3w-t1/production/t1-core-stack-current.json
+CURRENT_REPOSITORY_PRODUCT_SOURCE_HEAD=5b32e1ae82104a42f9e4e6907fe44d9172e87615
+CURRENT_REPOSITORY_MANAGER=local/greenhouse-manager:fresh-5b32e1ae8210
+CURRENT_REPOSITORY_HOMEASSISTANT=local/n3w-homeassistant:2026.10.0-0c73235a
+CURRENT_REPOSITORY_BROKER=local/n3w-mosquitto:2.1.2-3184566d
+HISTORICAL_CLEAN_REFERENCE_SOURCE_HEAD=24382caae4a1f5d459297f86e8d18f10a848ca64
+HISTORICAL_CLEAN_REFERENCE_MANAGER=local/greenhouse-manager:fresh-24382caae4a1
+LIVE_DEPLOYMENT_STATE=APPLIED_ACCEPTED
+IMPLEMENTATION_STATUS=S1_CONVERGENCE_IN_PROGRESS
+LIVE_RUNTIME_ALIGNED_TO_V1_4=false
+MASTER_TASK_DOCUMENT=docs/development/N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md
+MASTER_TASK_DOCUMENT_SHA=de861153e5040e64c922e942b9d9e5e088dd29f9
+ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE
+CURRENT_TASK_ID=S1-01
+NEXT_TASK_ID=S1-01
+TASK_CHAIN_STATUS=ALIGNED
+ACTIVE_EXECUTION_SOURCE_HEAD=UNBOUND
+BROKER_ARCHIVE_HEAD=bf98149da1c4d7cf997c87525fb76e7859825b15
+BROKER_PRODUCT_SOURCE_HEAD=dc64425087557fa3d6c3d9e099aa6ba9b8fa980b
+HA_R8_ARCHIVE_HEAD=676985216d6b653ff790d9f1109d0bc48ef15bf2
+HA_R8_PRODUCT_SOURCE_HEAD=8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85
+HISTORICAL_MOTA_HEAD=f553c174a43f032bed00396e113a0598dc572cc8
+MOTA_EXECUTION=STOPPED_HISTORICAL_ONLY
+PR8_MERGED=false
+T1_ACCESS=false
+T1_MUTATION=false
+BOARD_ACCESS=false
+PRODUCT_SOURCE_MUTATION=false
+MERGE=false
+RELEASE=false
+```
+
+S1-01 remains active. GitHub remote refs, PRs, trees and CI are the durable source of truth; a Mac local clone is not a prerequisite for remote source review or GitHub Actions CI. Local status is requested only when a task depends on uncommitted local work or local environment evidence. The S1 planning branch is documentation-only at this point; no product execution source candidate has been selected or tested. The 11 successful workflows on V1.4 documentation PR #8 are documentation checks, not product OTA test evidence.
+
+The four main/Broker overlapping paths are documentation-only: Current State, State Index, Project Working Context, and Stage Execution Plan Template. Main-only CI/security/evidence tooling and Broker/HA source deltas still require candidate-level classification and validation. Do not merge Broker PR #7 or V1.4 PR #8 as part of S1-01 without the separate merge decision.
+
+
+## Historical Broker branch records preserved verbatim except active-state labeling
+
+### Historical snapshot 2026-11-29 — BOTA-09.2 scoped lab acceptance CLOSED_PASS; exact startup recovery PASS
+
+At Broker archive head this was the active follow-up. It is retained here as historical evidence under the V1.4 S1 authority above. BOTA-08 physical evidence remains valid for its tested source and scenarios; BOTA-09.1 lightweight revalidation found a startup dispatch gap. No production authority changed.
 
 ```text
 CURRENT_STATE=BOTA092_CLOSED_PASS_SCOPED_LAB

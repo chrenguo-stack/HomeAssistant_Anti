@@ -414,6 +414,9 @@ Required user action
 
 这样无需反复读取大量提交和日志才能理解状态。
 
+重要测试与实机结果（含 `PASS`/`FAIL`/`STOP` 及授权消费状态）统一写入仓内结构化台账 `docs/test-evidence/index.jsonl`（通过 `tools/record_test_evidence.py` 追加并经 `tools/validate_test_evidence.py` 校验）；PR 评论只保留讨论和指向 `EV-YYYYMMDD-NNN` 的短摘要，不再作为唯一持久记录载体。
+
+
 # Script and Tooling Standards
 
 ## 1. 停止无限增加一次性 Vxx 脚本
@@ -565,12 +568,20 @@ CI 在运行时可继续：
 
 # Documentation and Handoff Efficiency
 
-## 1. 使用现有状态文档和正式交接模板
+## 1. 使用现有状态文档和分级交接模板
 
 当前状态记录在 [N3W_CURRENT_STATE.md](../../development/N3W_CURRENT_STATE.md)，
 通过 [状态索引](../../development/N3W_CURRENT_STATE_INDEX.md)定位相关记录。
-阶段交接使用[正式模板](../../development/templates/NEW_CHAT_HANDOFF_TEMPLATE.md)，只记录本次增量。
-新会话按[最小读取集](../../development/N3W_PROJECT_WORKING_CONTEXT.md#12-minimum-new-chat-read-set)读取适用规则和相关章节。
+
+跨对话续接默认优先使用 [mini handoff 模板 V1.2](../../development/templates/mini-handoff-template.md)，只记录当前停点、GitHub 续接入口、下一动作、fresh rebind 要求和下一会话真正依赖的信息，不复制完整项目历史。
+
+实机/生产写入或恢复、回滚/断电、复杂一次性授权、关键状态 UNKNOWN/UNPROVEN、多个 exact authority、重要故障/误判/源码修复尚未稳定收口、跨执行者接手等情形**不会自动禁止 mini handoff**。出现这些情形时，必须按 mini 模板补充目标、基线、授权状态、exact binding、回滚/恢复入口、最后成功步骤和停止条件等适用信息。
+
+[正式模板 V1.5](../../development/templates/NEW_CHAT_HANDOFF_TEMPLATE.md) 用于用户明确要求正式交接，或补充信息较多、使用完整七部分结构会明显更清晰的情况。模板更长本身不是安全条件；信息完整才是。
+
+两种模板都不替代 GitHub current state、KF、closure 或授权记录，也不授予新权限。新会话按[最小读取集](../../development/N3W_PROJECT_WORKING_CONTEXT.md#12-minimum-new-chat-read-set)读取适用规则和相关章节，并对下一动作真正依赖的状态做 fresh rebind。
+
+跨多轮对话的长任务还必须遵守 [Stage Execution Plan 标准](../../development/STAGE_EXECUTION_PLAN_STANDARD.md)：活动阶段 master plan 定义完整任务链，Current State 只记录当前 Task ID，handoff 只恢复现场。若三者任务坐标不一致，先恢复对齐；不得通过 handoff 或 PR comment 静默改变任务链。
 
 ---
 
@@ -578,17 +589,26 @@ CI 在运行时可继续：
 
 只有影响长期接口、产品边界或安全模型的决策才新增 ADR。普通 bug fix、CI 调整和脚本修复不单独生成冗长设计文档。
 
-## 3. 阶段交接按里程碑生成
+## 3. 阶段交接按风险和里程碑分级
 
-以下时机才生成完整交接：
+默认规则：
 
-- 阶段门通过；
-- 生产状态变化；
-- 需要切换对话且上下文接近上限；
-- 出现必须长期保留的新阻塞；
-- 用户明确要求。
+- **普通对话切换**：GitHub 对齐后输出 mini handoff；
+- **复杂/高风险边界**：仍可使用 mini handoff，但必须补齐对应的实机/生产、授权、回滚/恢复和 exact authority 信息；
+- **信息较多或用户明确要求正式交接**：使用正式模板 V1.5；
+- **无需切换对话**：不为了形式额外生成 handoff。
 
-普通 PR 完成后只更新适用的状态增量和必要记录。
+以下情况必须**补充完整信息**，而不是强制改用正式模板：
+
+- 实机、生产或发布状态变化；
+- 回滚、断电、恢复或部分写入现场跨对话；
+- 存在下一会话需要执行的一次性授权；
+- 出现必须长期保留的新阻塞，且 current state 不能单独表达执行边界；
+- 需要多个 SHA / artifact / transaction / runtime authority 才能安全继续。
+
+用户明确要求正式交接时，按用户要求使用正式模板 V1.5。否则只要 mini handoff 已把下一会话安全续接所需信息完整写明，就无需因为风险类别本身切换模板。
+
+普通 PR、普通 CI 等待或常规源码开发切换，继续只更新适用状态增量和必要记录，并使用 mini handoff。
 
 # Live Validation Efficiency
 

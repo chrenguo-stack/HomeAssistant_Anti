@@ -1,9 +1,14 @@
-## Current T1 Core Stack OTA product architecture — V1.3, 2026-11-23
+## Current T1 Core Stack OTA design authority — V1.4 (2026-11-30)
 
-Use [T1 Core Stack OTA V1.3](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.3_20261123.md) as the design authority for future implementation and acceptance.
-V1.3 supersedes V1.2 while preserving V1.2 as historical evidence.
+The sole current OTA product design authority is [T1 Core Stack OTA V1.4](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md), fixed at commit `338acf7c2b935a5643696363011c4b09585acc4b`, blob `ce0612ae183bb4ac315b528d90f1bdb9d7ea8c8e`. It supersedes the V1.2 authority statement and associated execution route below; V1.2 material remains historical only. The V1.4 document is archived on the S1 planning branch; PR #8 is still open and unmerged.
 
-Stable V1.3 capacity conventions:
+The active task chain is [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), exact plan blob `de861153e5040e64c922e942b9d9e5e088dd29f9`. Read Current State for the active coordinate. S1 is a single-component convergence effort; it does not restore the historical MOTA multi-component coordinator or introduce joint rollback.
+
+GitHub is the durable engineering workspace. Remote GitHub refs, pull requests, CI and evidence commits are authoritative for remote development. A Mac local clone is not a prerequisite for source review, branch creation or GitHub Actions CI; inspect local state only when local-only artifacts or a local execution environment are required. Never treat the absence of local status output as proof that a local worktree is clean.
+
+## Stable V1.3 capacity contracts retained by V1.4
+
+V1.4 explicitly inherits the V1.3 stable-operation, automatic-recovery, protected-data, dynamic-capacity and impact-based acceptance principles. The following capacity contract remains current:
 
 ```text
 USB_PRODUCT_MIN_CAPACITY_GB=16
@@ -15,13 +20,19 @@ PREDECESSOR_SIZE_SOURCE=READONLY_ACTUAL_EXPORT_MEASUREMENT
 PROTECTED_DATA_SIZE_SOURCE=QUIESCED_SAME_PIPELINE_COUNT_ONLY_MEASUREMENT
 ```
 
-Every variable-size USB write must re-read current free space immediately before that operation. Fixed constants may cover only explicitly bounded metadata/filesystem overhead. If protected-data capacity becomes insufficient after first stop, predecessor service recovery has priority and the capacity cause remains durably observable.
+Each variable-size USB write re-reads free space immediately before that write. The 14 GiB value is a measured filesystem admission floor, not proof that a particular transaction fits. Only HA image updates require the bound USB; Manager and Broker use their local recovery path and reject insufficient capacity. HA never assumes that two full image versions must coexist internally: verify the predecessor recovery point, release the old image under the approved transaction, measure actual released space, then admit the target import. Preserve existing files on the USB; do not format or delete user data.
 
-Exact source heads, CI status, live transaction phase and one-shot authorization state are volatile and belong in [current state](N3W_CURRENT_STATE.md), not in this stable working-context file.
+Historical HA R8, Broker BOTA-09.2 and MOTA refs remain immutable evidence. Preserve their exact scope and do not promote historical artifacts or authorizations into current product execution. Production T1, board, USB, credentials, deployment, merge and release remain separate authorization boundaries.
 
-Pre-stop target/predecessor space blocks are stable waiting states: timer wakes may re-measure free bytes but may not repeat the write while the gate still fails. A user who must change to a larger USB can issue a fresh PREPARE; only that pre-stop capacity-blocked U3 may be replaced, and its prior transaction/USB contents remain archived. Post-stop protected-data capacity failure restores the predecessor before presenting the failure.
+---
 
-Current repository implementation is on PR #824. Live transaction phase, deployed updater revision, one-shot authority state, exact artifact binding, and next live gate are volatile; do not freeze them in this working-context file. Before any R8 live continuation, read [current state](N3W_CURRENT_STATE.md), [current state index](N3W_CURRENT_STATE_INDEX.md), and the current V1.3 handoff. Historical statements that the live transaction was still U1 are superseded; never rerun PREPARE, reactivate a retired prepare authority, or use the retired static-reserve U1→U4 command based on an older handoff.
+## Current T1 Core Stack OTA product architecture — V1.2, 2026-11-20
+
+Use [T1 Core Stack OTA V1.2](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.2_20261119.md) as the design authority for implementation and acceptance.
+Sections 1, 3, 5, 6, 9, 10 and 11 cover the product contract, recovery and release acceptance.
+The executable OTA code and live runtime have yet to align with V1.2. For the active route,
+read the [current state](N3W_CURRENT_STATE.md) before using the historical R4/R5 sections below
+or the old OTA stack (#807, #809, #810 and #811). Earlier live authorizations do not carry forward.
 
 ## Stable updater authority — PR #788 mandatory-USB HA OTA R4 clean successor, 2026-11-06
 
@@ -1265,7 +1276,7 @@ The user explicitly paused before `chip-id` / `flash-id` and requested a new-cha
 # N3W_PROJECT_WORKING_CONTEXT
 
 > Status: durable public project working context  
-> Version: `N3W_PROJECT_WORKING_CONTEXT_VERSION=1.10`
+> Version: `N3W_PROJECT_WORKING_CONTEXT_VERSION=1.12`
 > Scope: N3-W development for the greenhouse monitoring system  
 > Repository: `chrenguo-stack/HomeAssistant`
 
@@ -1319,13 +1330,15 @@ Formal handoff template authority is separate from historical standard authority
 
 ```text
 SOLE_VALID_HANDOFF_TEMPLATE=docs/development/templates/NEW_CHAT_HANDOFF_TEMPLATE.md
-SOLE_VALID_HANDOFF_TEMPLATE_VERSION=1.4
+SOLE_VALID_HANDOFF_TEMPLATE_VERSION=1.5
 OLDER_HANDOFF_TEMPLATE_VERSIONS=INVALID_FOR_NEW_HANDOFF_GENERATION
 HISTORICAL_TEMPLATE_COPIES=HISTORICAL_EVIDENCE_ONLY
 HISTORICAL_STANDARD_MAY_NOT_REACTIVATE_OLD_TEMPLATE=true
 ```
 
-A historical commit may remain authoritative for a process standard while its bundled historical handoff template is obsolete. Use V1.4 for new formal handoffs. V1.3 and earlier templates and their completed records remain historical evidence. A pinned execution or process contract retains its own scope and safety requirements.
+A historical commit may remain authoritative for a process standard while its bundled historical handoff template is obsolete. Use V1.5 for new formal handoffs. V1.4 and earlier templates and their completed records remain historical evidence. A pinned execution or process contract retains its own scope and safety requirements.
+
+Long-task navigation is governed separately by `docs/development/STAGE_EXECUTION_PLAN_STANDARD.md`. When an active stage has a master Stage Execution Plan, that document is the sole task-chain authority; `N3W_CURRENT_STATE.md` records only the current Task ID, and handoffs only restore the last stop point. Do not silently mutate a long-task chain through a handoff, PR comment, or current-state prose. The initial framework may remain `UNBOUND` until the user and project populate a concrete stage plan.
 
 ---
 
@@ -1682,12 +1695,19 @@ Private working context is maintained outside the public repository and may be l
 
 ## 11. What belongs in a handoff
 
-Use the [formal template](templates/NEW_CHAT_HANDOFF_TEMPLATE.md) to record the
-current task and stop point, exact evidence needed to resume, proven and pending
-facts, authorization and limits, the next complete task, and what is archived.
-Use the applicable addenda for CI, artifacts, physical baselines, rollback, or
-production authorities. A complete handoff may still be waiting for evidence
-or authorization.
+Use the [mini handoff template](templates/mini-handoff-template.md) as the
+default concise continuation record when it can carry all information needed to
+resume safely. High-risk status alone does not forbid mini handoff. When live or
+physical mutation, production recovery, one-shot authorization, rollback,
+UNKNOWN/UNPROVEN state, or multiple exact authorities are involved, add the
+corresponding target, baseline, authorization, rollback/recovery and exact-binding
+details required by the mini template.
+
+Use the [formal template](templates/NEW_CHAT_HANDOFF_TEMPLATE.md) when the user
+explicitly asks for a formal handoff or when the required supplemental information
+is clearer in the full seven-part structure. Template length is not a safety gate;
+information completeness is. A complete handoff may still be waiting for evidence
+or authorization, but it must state that condition explicitly.
 
 Continue development, review, testing, and archiving within the authorized scope.
 Explicit stage, authorization, and recovery boundaries in the current execution
@@ -1702,12 +1722,16 @@ where the physical operation requires one.
 1. Read the current handoff and applicable `AGENTS.md` instructions, including the
    rules required by those instructions. For stable N3-W working context, select
    the sections relevant to the task and reuse the version already read.
-2. Read the handoff's named documents and sections, plus any exact execution or
-   handoff standard it binds. Use [current state](N3W_CURRENT_STATE.md) for the
-   active route, [the index](N3W_CURRENT_STATE_INDEX.md) for locating evidence,
+2. If the handoff names a `MASTER_TASK_DOCUMENT`, read that Stage Execution Plan
+   before interpreting the handoff's next action. Confirm the current Task ID and
+   next-task chain against the master plan. If the current framework is explicitly
+   `UNBOUND`, do not invent a task chain from chat history.
+3. Read the handoff's other named documents and sections, plus any exact execution
+   or handoff standard it binds. Use [current state](N3W_CURRENT_STATE.md) for the
+   active coordinate, [the index](N3W_CURRENT_STATE_INDEX.md) for locating evidence,
    and [known failures](KNOWN_FAILURES_AND_REGRESSION_GUARDS.md) for applicable
    guards. Start with the relevant sections or entries.
-3. Recheck the minimum current repository or approved runtime state needed for
+4. Recheck the minimum current repository or approved runtime state needed for
    the next action. Expand the read set when evidence is missing or conflicts,
    or when the task or applicable repository instructions require it.
 
