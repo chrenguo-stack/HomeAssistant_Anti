@@ -48,10 +48,24 @@ PR12_LAST_OBSERVED_CI_AT=2026-11-30T09:01:27Z
 PR12_CI_POLL_LIMIT=3_REACHED_NO_REPOLL_SAME_SHA
 PR12_CI_PENDING_S1_RELEVANT=MANAGER_A_TO_B,HA_2026_10_4_TARGET_BINDING
 PR12_CI_PENDING_OTHER=C07_NODE_RETIREMENT,M2_NODE_AUTH_BOARD_LAB
-S1_01_STATUS=IN_PROGRESS_DOCUMENTS_ARCHIVED_AWAITING_FAST_CI
-S1_02_STATUS=NOT_STARTED
-CURRENT_TASK_ID=S1-01
-NEXT_TASK_ID=S1-01
+S1_01_VALIDATED_HEAD=8e6690c5cb55a866925dcc9c0297e7da1d8e9883
+S1_01_VALIDATED_TREE=9dc22f2d2f30e53a5175258a4517a8d5a7166eeb
+S1_01_ARCHIVE_COMMITS=589519378225034244253a130b3cd30dd996f0b2,cbdcc9f10140e4e4fe18bbd159e96d55895a9a4c,8e6690c5cb55a866925dcc9c0297e7da1d8e9883
+S1_01_CI_STATUS=ALL_S1_RELEVANT_PASS
+S1_01_CI_RUN_IDS=46459920379,46459920621,46459920563,46459920443,46459920556,46459920425,46459920517
+S1_01_NEW_EVIDENCE_IDS=EV-20261130-003,EV-20261130-004,EV-20261130-005
+S1_02_START_SOURCE_COMMIT=a93987d29254470770949f13c435382611190f48
+S1_02_START_SOURCE_TREE=7eafb4196b783b1aed9aae6db2707230f00e4560
+S1_02_START_BRANCH_HEAD=FRESH_REBIND_PR12_HEAD_AFTER_S1_01_ARCHIVE
+S1_01_STATUS=COMPLETE_BASELINE_CONVERGENCE_ONLY
+S1_02_STATUS=READY_NOT_STARTED
+CURRENT_TASK_ID=S1-02
+NEXT_TASK_ID=S1-02
+S1_01_VALIDATED_HEAD=8e6690c5cb55a866925dcc9c0297e7da1d8e9883
+S1_01_VALIDATED_TREE=9dc22f2d2f30e53a5175258a4517a8d5a7166eeb
+S1_02_START_SOURCE_COMMIT=a93987d29254470770949f13c435382611190f48
+S1_02_START_SOURCE_TREE=7eafb4196b783b1aed9aae6db2707230f00e4560
+S1_02_START_BRANCH_HEAD=FRESH_REBIND_PR12_HEAD_AFTER_S1_01_ARCHIVE
 TASK_ALIGNMENT=PASS
 MOTA_EXECUTION=STOPPED_HISTORICAL_ONLY
 PRODUCT_SOURCE_MUTATION_IN_S1_01=false
@@ -147,11 +161,24 @@ CI 绿灯不替代源码审查、实验室验证或实机证据。重要合并�
 - 证据范围为备用 T1 的 scoped lab acceptance CLOSED_PASS_SCOPED_LAB；远端 Broker GitHub workflow 仍为 DEFERRED_NOT_PASS，不能提升为生产发布验收。
 
 ### 4.5 PR #12 CI 与证据债务
-- PR #13 handoff 记录的 PR #12 精确旧 head a93987d29254470770949f13c435382611190f48：23 success、4 pending、4 skipped、0 failure；最后观察时间 2026-11-30T09:01:27Z。三次轮询上限已到，本轮不再轮询该 SHA。
-- S1 相关 pending：Manager A-to-B package workflow 和 HA 2026.10.4 target-binding workflow；C-07 node retirement 与 M2 node-auth board lab pending 不属于 S1 OTA 产品验证。
-- EV-20261130-001 记录上游 artifact API 曾查询错误仓库；EV-20261130-002 记录 Manager PYZ 初始漏打包四个 Broker 模块。后续 workflow 已修正上游仓库和模块闭包，但最终 package/target-binding 仍须新代码提交触发的新 CI 关闭。旧失败 package artifact 不得复用。
-- 相关失败/最后观察 run：Manager artifact lookup 46379413037、HA target binding 46379413219、Manager package import closure 46380063125；旧 head 最后观察 Manager 46380756644、HA 46380757135。不得对旧 SHA 重新轮询。
-- 本轮文档提交产生的新 CI 只证明文档、安全和当前权威一致性检查，不替代上述两个产品 package workflow。
+- PR #13 handoff 记录的旧精确 head a93987d29254470770949f13c435382611190f48：23 success、4 pending、4 skipped、0 failure；最后观察时间 2026-11-30T09:01:27Z。三次轮询上限已到，不再轮询该 SHA。
+- 旧 head 的 S1 相关 pending 为 Manager A-to-B package workflow 和 HA 2026.10.4 target-binding workflow；C-07 node retirement 与 M2 node-auth board lab pending 不属于 S1 OTA 产品验证。
+- EV-20261130-001 记录上游 artifact API 曾查询错误仓库；EV-20261130-002 记录 Manager PYZ 初始漏打包四个 Broker 模块。后续 workflow 已修正上游仓库和模块闭包；旧失败 package artifacts 不得复用。
+- 相关旧失败/最后观察 run：Manager artifact lookup 46379413037、HA target binding 46379413219、Manager package import closure 46380063125；旧 head 最后观察 Manager 46380756644、HA 46380757135。不得对旧 SHA 重新轮询。
+
+### 4.5.1 S1-01 新验证 head 的 CI 终态
+验证 head 为 commit 8e6690c5cb55a866925dcc9c0297e7da1d8e9883 / tree 9dc22f2d2f30e53a5175258a4517a8d5a7166eeb。该 head 相对 a93987d 只含文档/证据索引修复，产品源码未变。S1 相关新 CI 终态如下：
+- Manager A-to-B run 46459920379：PASS；source job 290 passed；exact-manager-slice PASS；KF-144 successor package PASS；pre-U1 V2 simulation 1 passed。
+- KF-144 Manager package artifact 15398266883，digest SHA256 162480dae2ebc5a80655b8fb8ecab0bea0fd0e38393bac852b5dbdd2acc51d05；target image ID sha256:9547078268e5f2550b46583abbd87d9f0a6bbaa727a0af2c19379ca906954867；target tar SHA256 bbce0ee5c399b2fbc315dcf34affb6391f54864144faba4f9efb983b160c8734；updater PYZ SHA256 a13f115ee086a943083e009315a84c22f529dbbb62f905e7c116b536c82dfb9a。该包经过上传、重新下载、ZIP 完整性、PYZ 摘要与 --help 执行验证。
+- 独立旧 exact-manager-slice package artifact 15397414486，digest SHA256 0e3e5c292266a19fef128207ef3fec2b9e3613fed0515f5f46d8e31ca28b7277；它绑定 manager-5b32 旧目标，不得与 KF-144 新目标包混淆。
+- HA target-binding run 46459920621：PASS；精确上游 artifact 13391983948 / digest df95749cec1e48796d2cf3241d19739601fe7be78c48638284d10eec786e4fd2；目标 archive SHA256 eba1da958fc9c759c30d1cb34445c364e895bcd8d5e6c0d8392ab6849ece9973、835309535 bytes；签名分发冻结 HA archive 测试 1 passed；HA recovery artifact 15398131129，digest SHA256 4d03156fa1a38d60181334d0e2a54a82d850b08c4c68b85062a709678a4ae382。
+- HA exact artifact CI run 46459920563：PASS。
+- Current Authority run 46459920443：PASS；一致性报告 PASS，回归测试 15 passed，accepted live authority contract PASS。
+- Public repository safety run 46459920556：PASS；Fast source/exact closure run 46459920425：PASS；T1 deployment gate run 46459920517：PASS。
+- 两次文档索引回归已记录并修复：EV-20261130-003（遗漏 historical clean reference）和 EV-20261130-004（未保留精确大小写的 Live upgrade accepted 测试替换标记）；最终验证记录为 EV-20261130-005。
+- 这些新 head 包验证只证明现有 a939 产品源码基线的构建/打包/入口和 CI 合同；不代表 V1.4.1 功能验收或生产发布。S1-02 首个相关源码变更仍须重新触发 Manager A-to-B 与 HA target-binding。
+
+本轮文档提交的 CI 证明文档、安全、Current Authority 与候选构建包检查通过；不替代 S1-02 源码改造后的新 head package CI。
 
 ### 4.6 MOTA
 MOTA 实施保持 STOPPED_HISTORICAL_ONLY。f553c174a43f032bed00396e113a0598dc572cc8 相对 Broker archive 的 blob 树差异只有四份 MOTA 设计与计划文档，非 docs 源码差异为零；未发现可执行协调器。保留历史提交和文档，不恢复实现、不合并、不删除、不重写。
@@ -176,12 +203,12 @@ TASK_CHAIN_MUTATION_ALLOWED=false
 
 ~~~text
 TASK_ID=S1-01
-TASK_STATUS=IN_PROGRESS_DOCUMENTS_ARCHIVED_AWAITING_FAST_CI
+TASK_STATUS=COMPLETE_BASELINE_CONVERGENCE_ONLY
 GOAL=建立 V1.4.1 唯一权威、活动 master plan 与可执行精确源码基线
 PRECONDITIONS=V1.4.1 架构、三组件审计、独立复核及 HA/Broker 固定历史证据已重新绑定
 ACTIONS=同步 V1.4.1 架构、S1 主计划、Current State、State Index 和 handoff；核对 main/HA R8/Broker/MOTA 文件树；复核 PR #12 候选与构建打包入口、关键测试及证据范围；导入 PR #13 的结构化 CI 根因记录；明确唯一实施分支和执行源码 commit/tree
 EXIT_CRITERIA=唯一实施分支与 V1.4.1 架构/计划/状态/交接一致；执行源码 commit/tree 精确绑定；HA/Broker/Manager 源码差异和证据范围已分类；无未分类产品源码漂移；适用文档/安全/当前权威检查通过；旧产品 CI pending 被准确记录且不冒充 PASS；MOTA 明确停止
-EVIDENCE=固定 refs、Git tree/blob 比较、PR #12、PR #13、EV-20261130-001/002、文档 CI、候选 commit/tree、差异和适用范围记录
+EVIDENCE=固定 refs、Git tree/blob 比较、PR #12、PR #13、EV-20261130-001～005、文档/安全/Current Authority CI、Manager/HA package CI、候选 commit/tree、差异和适用范围记录
 NEXT_TASK=S1-02
 STOP_BOUNDARY=本任务不修改产品源码/测试/workflow；不合并 main/PR #7/#8/#10；不访问 T1/板卡；产品 package pending 不得被描述为通过
 ~~~
@@ -190,9 +217,9 @@ STOP_BOUNDARY=本任务不修改产品源码/测试/workflow；不合并 main/PR
 
 ~~~text
 TASK_ID=S1-02
-TASK_STATUS=NOT_STARTED
+TASK_STATUS=READY_NOT_STARTED
 GOAL=所有产品写入口都只能执行一个经签名及批准组合验证的组件目标
-PRECONDITIONS=S1-01 完成；从 PR #12 最新分支头启动；产品源码初始 commit/tree 固定为 a93987d / 7eafb419
+PRECONDITIONS=S1-01 完成；从 S1-01 最终文档归档后的 PR #12 最新分支头启动；产品源码基线固定为 a93987d / tree 7eafb419，S1-01 未修改产品源码
 ACTIONS=复用现有签名发布、组合身份、ComponentTarget 与 HA 专用限制；PREPARE/INSTALL 双重本地重核；约束旧 Generic V2/legacy 直接 apply 旁路；核验包和部署入口可达性；首个相关源码提交重新触发 Manager A-to-B 与 HA target-binding CI
 INSTALL_RECHECK=INSTALL 时重新验证本地缓存的签名索引/发布包、组件与组合身份、当前前代及 peer 身份、兼容性、执行器版本、授权、恢复材料和容量；全部必要可信材料本地存在且重核通过时允许离线安装，不额外要求联网刷新索引；缺失/过期/不匹配时必须在停服前拒绝
 EXIT_CRITERIA=三种单组件正例通过；零差异、合同单独变化、多组件变化、错组合/错工件/不可信签名/同名冲突均在停服前拒绝；离线 INSTALL 重核通过；无旧产品写入口旁路；两个相关 package workflow 在新源码 head 上真实通过
@@ -328,7 +355,7 @@ S1 源码/实验室闭环与生产发布就绪分开。源级安全、自动恢�
 
 ## 8. Current State / Handoff 绑定
 
-Current State、State Index 和本计划使用相同 V1.4.1 架构提交、S1 计划 blob、唯一实施分支、执行源码 commit/tree、历史证据范围和 CI pending 记录。handoff 指向同一分支与本计划；恢复会话时先重新读取 PR #12 最新 head，不把文档归档提交误作产品源码提交。
+Current State、State Index 和本计划使用相同 V1.4.1 架构提交、S1 计划 blob、唯一实施分支、执行源码 commit/tree、历史证据范围和新 head CI 结果。handoff 指向同一分支与本计划；恢复会话时先重新读取 PR #12 最新 head，不把文档归档提交误作产品源码提交。
 
 ~~~text
 MASTER_TASK_DOCUMENT=docs/development/N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md
@@ -338,11 +365,11 @@ IMPLEMENTATION_BRANCH=integrate/n3w-t1-ota-v1-4-s1-clean-successor-20261130
 IMPLEMENTATION_PR=12
 ACTIVE_EXECUTION_SOURCE_HEAD=a93987d29254470770949f13c435382611190f48
 ACTIVE_EXECUTION_SOURCE_TREE=7eafb4196b783b1aed9aae6db2707230f00e4560
-CURRENT_TASK_ID=S1-01
-NEXT_TASK_ID=S1-01
+CURRENT_TASK_ID=S1-02
+NEXT_TASK_ID=S1-02
 TASK_CHAIN_STATUS=ALIGNED
 S1_01_STATUS=IN_PROGRESS_DOCUMENTS_ARCHIVED_AWAITING_FAST_CI
-S1_02_STATUS=NOT_STARTED
+S1_02_STATUS=READY_NOT_STARTED
 PR12_CI_LAST_OBSERVED=23_SUCCESS_4_PENDING_4_SKIPPED_0_FAILURE
 PR12_CI_LAST_OBSERVED_AT=2026-11-30T09:01:27Z
 PR12_CI_POLL_LIMIT=3_REACHED
