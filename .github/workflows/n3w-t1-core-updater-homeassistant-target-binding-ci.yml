@@ -172,6 +172,7 @@ jobs:
       SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       TARGET_MANIFEST: infra/n3w-t1/upgrades/homeassistant-2026.10.4.json
       COMPATIBILITY_REVIEW: infra/n3w-t1/upgrades/homeassistant-2026.10.4-compatibility-review.json
+      UPSTREAM_REPOSITORY: "chrenguo-stack/HomeAssistant"
       UPSTREAM_RUN_ID: "41976542377"
       UPSTREAM_ARTIFACT_ID: "13391983948"
       UPSTREAM_ARTIFACT_NAME: n3w-t1-core-updater-homeassistant-2026.10.4-arm64-fb7cfc857003ace3d368521d76ca2320ba399736
@@ -194,7 +195,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/upstream-artifacts.json"
+          gh api "repos/$UPSTREAM_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/upstream-artifacts.json"
           python - "$RUNNER_TEMP/upstream-artifacts.json" "$TARGET_MANIFEST" <<'PY'
           import json
           import os
@@ -226,7 +227,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
+          repository: ${{ env.UPSTREAM_REPOSITORY }}
           run-id: ${{ env.UPSTREAM_RUN_ID }}
           name: ${{ env.UPSTREAM_ARTIFACT_NAME }}
           path: ${{ runner.temp }}/upstream
