@@ -1,5 +1,9 @@
 ## Current T1 Core Stack OTA authority index — V1.4 / S1 (2026-11-30)
 
+- Current accepted stack authority: [t1-core-stack-current.json](../../infra/n3w-t1/production/t1-core-stack-current.json), product source `5b32e1ae82104a42f9e4e6907fe44d9172e87615`; Manager `local/greenhouse-manager:fresh-5b32e1ae8210`; Home Assistant `local/n3w-homeassistant:2026.10.0-0c73235a`; Broker `local/n3w-mosquitto:2.1.2-3184566d`; live state `APPLIED_ACCEPTED`.
+- Historical clean reference: source `24382caae4a1f5d459297f86e8d18f10a848ca64`; Manager `local/greenhouse-manager:fresh-24382caae4a1`.
+
+
 - Product design authority: [T1 Core Stack OTA V1.4](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md), exact commit `338acf7c2b935a5643696363011c4b09585acc4b`, blob `ce0612ae183bb4ac315b528d90f1bdb9d7ea8c8e`. Approved and archived; not yet merged to main. The former V1.2 authority statement below is historical.
 - Active task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), exact blob `de861153e5040e64c922e942b9d9e5e088dd29f9`.
 - Active coordinate: `N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE / S1-01`; next task remains S1-01 until the execution source candidate is bound.
