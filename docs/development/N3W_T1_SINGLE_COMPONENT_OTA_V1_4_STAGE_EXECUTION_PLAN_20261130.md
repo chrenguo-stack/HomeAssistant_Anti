@@ -57,7 +57,7 @@ RELEASE=false
 4. 历史 MOTA 远端分支只比 Broker 归档增加四份 MOTA 文档；未发现远端已提交的多组件规划器实现。MOTA-02～09 停止执行，历史分支、提交和证据保留，不恢复旧授权。
 5. main 与 Broker 分支从共同祖先比较：main 变更 23 路径，Broker 变更 252 路径；main 独有 19、Broker 独有 248、重叠且内容不同 4，重叠产品源码为零。四个冲突文档为 Current State、State Index、Project Working Context、Stage Execution Plan Template。Broker 相对共同祖先无文件删除。此为文件树级证据，不等于集成、构建或运行验证。
 6. HA R8 产品源码 8bf8a94... 至 Broker 产品源码 dc644250... 的精确递归文件树差异为 63 个路径，其中 37 个非文档路径：14 个 HA / Updater / shared-core 路径，23 个 Broker 专属 engine / config / systemd / test / historical executor 路径。旧草案中的 35 项估计已纠正。HA 源码是 Broker 产品源码的祖先，Broker 产品源码继承 HA R8 后增加了 Broker 能力和 HA pre-R9 两项 false-failure 修复；仍须逐项复核，不将两侧历史 PASS 自动合并成当前候选 PASS。
-6. HA R8 与 Broker 产品源码之间有 37 个非文档差异，经精确文件树复核，差异共 63 个路径，其中 37 个非文档路径：16 个 HA/Updater/恢复/既有回归相关路径，21 个 Broker 引擎、配置、systemd、测试与历史执行器路径。必须按实际模块、包、测试及接口影响审查；不能将两个历史 PASS 自动合并成当前候选 PASS。
+6. HA R8 与 Broker 产品源码之间有 37 个非文档差异，经精确文件树复核，差异共 63 个路径，其中 37 个非文档路径：14 个 HA/Updater/shared-core 路径，23 个 Broker engine/config/systemd/test/historical executor 路径。必须按实际模块、包、测试及接口影响审查；不能将两个历史 PASS 自动合并成当前候选 PASS。
 7. 操作员提供的 Mac 工作区 HEAD b6f506f... 是 Broker 最新归档的祖先，落后 52 commits；另两个本地分支 de7748da...、b42fd471... 也均为 Broker 归档祖先。未取得完整本地 status / ignored / untracked 输出，因此不声称本地工作区干净。旧工作区不被修改、删除或重置，也不作为远端 S1 源码权威。
 
 
@@ -137,7 +137,7 @@ ACTIONS：
 - 将本计划和状态坐标归档在 GitHub review branch / PR；PR #8 保持独立，不擅自合并。
 - 复核 main、Broker、HA R8/pre-R9、BOTA-09.2、MOTA 的精确 commit、blob、路径、测试与历史证据。
 - 分类 4 个重叠文档；保留 main 的证据账本、安全扫描、CI 和治理规则；保留 Broker/HA 的历史验收事实；不覆盖或删除历史记录。
-- 审查 HA R8 到 Broker 的 35 个非文档差异及 Broker 归档的打包/测试/入口可达性。
+- 审查 HA R8 到 Broker 的 37 个非文档差异及 Broker 归档的打包/测试/入口可达性。
 - 选择非破坏性的 S1 successor/integration candidate；记录父提交、精确产品源码头、冲突解决、保留文件及不纳入项。
 - 完成完整源码入口、打包、调用链及测试债务清单；同步 Current State / Index。
 - 本地 Mac 工作区不是远端只读 rebind、文档提交或 GitHub CI 的前置条件；不执行旧工作区 reset、删除、reclone 或 fast-forward。若后续使用本地开发/测试环境，遵循仓库 local-ai-task-splitting-rules；若要清理或关闭包含本地成果的边界，按 artifact archive rules 完成相应本地/私有工件审计。
@@ -295,7 +295,8 @@ BOARD：本阶段无板端改动，不适用。
 ## 11. Current State / Handoff 绑定
 
 MASTER_TASK_DOCUMENT=docs/development/N3W_T1_SINGLE_COMPONENT_OTA_V1_4_STAGE_EXECUTION_PLAN_20261130.md
-MASTER_TASK_DOCUMENT_SHA=<由同一提交中的 Current State 绑定实际 blob SHA>
+MASTER_TASK_DOCUMENT_SHA=BOUND_BY_CURRENT_STATE_AND_INDEX
+PLAN_SELF_BLOB_SHA_NOT_EMBEDDED=TRUE（避免文档自引用；精确 blob SHA 由 Current State / Index 绑定）
 ACTIVE_STAGE_ID=S1
 CURRENT_TASK_ID=S1-01
 NEXT_TASK_ID=S1-02
