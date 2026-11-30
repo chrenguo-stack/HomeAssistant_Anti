@@ -209,13 +209,6 @@ jobs:
               "n3w_t1_core_updater_broker_acceptance.py",
               "n3w_t1_core_updater_broker_backup.py",
               "n3w_t1_core_updater_broker_state.py",
-              "n3w_t1_core_updater_ha_acceptance.py",
-              "n3w_t1_core_updater_ha_data_evidence.py",
-              "n3w_t1_core_updater_ha_monitoring_evidence.py",
-              "n3w_t1_core_updater_ha_recovery_deploy.py",
-              "n3w_t1_core_updater_ha_recovery_startup.py",
-              "n3w_t1_core_updater_ha_usb_state.py",
-              "n3w_t1_core_updater_ha_usb.py",
               "n3w_t1_portable_image_identity.py",
           )
           for name in updater_modules:
@@ -562,13 +555,6 @@ jobs:
               "n3w_t1_core_updater_broker_acceptance.py",
               "n3w_t1_core_updater_broker_backup.py",
               "n3w_t1_core_updater_broker_state.py",
-              "n3w_t1_core_updater_ha_acceptance.py",
-              "n3w_t1_core_updater_ha_data_evidence.py",
-              "n3w_t1_core_updater_ha_monitoring_evidence.py",
-              "n3w_t1_core_updater_ha_recovery_deploy.py",
-              "n3w_t1_core_updater_ha_recovery_startup.py",
-              "n3w_t1_core_updater_ha_usb_state.py",
-              "n3w_t1_core_updater_ha_usb.py",
               "n3w_t1_portable_image_identity.py",
           )
           for name in updater_modules:
