@@ -83,6 +83,7 @@ jobs:
       package_artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
     env:
       CONTROL_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+      UPSTREAM_REPOSITORY: "chrenguo-stack/HomeAssistant"
       UPSTREAM_RUN_ID: "41826182757"
       UPSTREAM_ARTIFACT_NAME: "n3w-t1-fresh-exact-arm64-5b32e1ae82104a42f9e4e6907fe44d9172e87615"
       TARGET_MANIFEST: "infra/n3w-t1/upgrades/manager-5b32e1ae8210.json"
@@ -99,7 +100,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/upstream-artifacts.json"
+          gh api "repos/$UPSTREAM_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/upstream-artifacts.json"
           python - "$RUNNER_TEMP/upstream-artifacts.json" "$TARGET_MANIFEST" "$UPSTREAM_ARTIFACT_NAME" <<'PY'
           import json
           import sys
@@ -129,7 +130,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
+          repository: ${{ env.UPSTREAM_REPOSITORY }}
           run-id: ${{ env.UPSTREAM_RUN_ID }}
           name: ${{ env.UPSTREAM_ARTIFACT_NAME }}
           path: ${{ runner.temp }}/upstream
@@ -383,6 +384,7 @@ jobs:
       package_artifact_digest: ${{ steps.upload-kf144.outputs.artifact-digest }}
     env:
       CONTROL_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+      UPSTREAM_REPOSITORY: "chrenguo-stack/HomeAssistant"
       UPSTREAM_RUN_ID: "45173188918"
       UPSTREAM_ARTIFACT_ID: "14818431290"
       UPSTREAM_ARTIFACT_NAME: "n3w-t1-fresh-exact-arm64-1cae18039eeedb7f6dea2e3e352df26dd488a30e"
@@ -408,7 +410,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/kf144-upstream-artifacts.json"
+          gh api "repos/$UPSTREAM_REPOSITORY/actions/runs/$UPSTREAM_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/kf144-upstream-artifacts.json"
           python - "$RUNNER_TEMP/kf144-upstream-artifacts.json" <<'PY'
           import json
           import os
@@ -432,7 +434,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
+          repository: ${{ env.UPSTREAM_REPOSITORY }}
           run-id: ${{ env.UPSTREAM_RUN_ID }}
           name: ${{ env.UPSTREAM_ARTIFACT_NAME }}
           path: ${{ runner.temp }}/kf144-upstream
