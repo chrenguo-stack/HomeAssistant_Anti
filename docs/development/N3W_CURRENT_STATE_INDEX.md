@@ -1,8 +1,20 @@
 ## Current T1 Core Stack authority index
 
-### 2026-11-20 — T1 Core Stack OTA V1.2 architecture authority
+### 2026-11-30 — T1 Core Stack OTA V1.4 authority and S1 plan binding
 
-- Product architecture: [T1 Core Stack OTA V1.2](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.2_20261119.md). Implementation and live alignment are pending.
+- Sole current OTA product architecture: [T1 Core Stack OTA V1.4](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md), fixed commit 338acf7c2b935a5643696363011c4b09585acc4b, blob ce0612ae183bb4ac315b528d90f1bdb9d7ea8c8e.
+- V1.4 archive PR: [#8](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/8), OPEN / DRAFT / MERGEABLE / NOT MERGED. Do not describe main as already switched.
+- Master task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_STAGE_EXECUTION_PLAN_20261130.md), blob 3f40a4d3961b6202e8ea079f399e1f8b797ff349, version 1.0, ACTIVE on the S1 review branch.
+- Current coordinate: S1 / S1-01 source successor binding; next S1-02 only after S1-01 exit criteria pass. TASK_ALIGNMENT=PASS.
+- Fixed product evidence: Broker archive bf98149da1c4d7cf997c87525fb76e7859825b15; Broker product source dc64425087557fa3d6c3d9e099aa6ba9b8fa980b; HA R8 archive 676985216d6b653ff790d9f1109d0bc48ef15bf2; HA product source 8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85.
+- BOTA-09.2 remains CLOSED_PASS_SCOPED_LAB with remote CI DEFERRED_NOT_PASS; HA pre-R9 physical follow-up remains open; historical MOTA implementation is stopped.
+- S1 integration candidate and ACTIVE_EXECUTION_SOURCE_HEAD remain UNBOUND. No product source modification, T1 access, merge, or release is implied.
+- GitHub is the durable shared workspace. The old Mac clone is not source authority and is not being reset, deleted, recloned or modified.
+
+
+### Historical — 2026-11-20 T1 Core Stack OTA V1.2 architecture authority (superseded by V1.4)
+
+- Historical product architecture: [T1 Core Stack OTA V1.2](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.2_20261119.md), superseded by V1.4.
 - Exact design source: [fixed architecture document](https://github.com/chrenguo-stack/HomeAssistant/blob/480afb109de59477b11f6d1cdf794f656eb39805/docs/development/N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.2_20261119.md),
   blob `82479d9723aace8555df0f24550c738b1074c977`.
 - Transition evidence: [fixed handoff](https://github.com/chrenguo-stack/HomeAssistant/blob/b63f391ae6e087a648be17d3fac7dcaafcf6442c/docs/development/N3W_T1_CORE_STACK_OTA_V1_2_ARCHITECTURE_AUTHORITY_TO_MAIN_MERGE_NEW_CHAT_HANDOFF_V1.0_20261120.md).
