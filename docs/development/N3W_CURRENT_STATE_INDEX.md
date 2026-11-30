@@ -42,8 +42,8 @@
 
 - Governance authority: [STAGE_EXECUTION_PLAN_STANDARD.md](STAGE_EXECUTION_PLAN_STANDARD.md).
 - Blank plan source: [STAGE_EXECUTION_PLAN_TEMPLATE.md](templates/STAGE_EXECUTION_PLAN_TEMPLATE.md).
-- Current binding status: `ACTIVE_STAGE_EXECUTION_PLAN=UNBOUND`;
-  `TASK_CHAIN_STATUS=FRAMEWORK_READY_TASKS_PENDING`.
+- Current binding status: `ACTIVE_STAGE_EXECUTION_PLAN=N3W_T1_SINGLE_COMPONENT_OTA_V1_4_STAGE_EXECUTION_PLAN_20261130.md`;
+  `MASTER_TASK_DOCUMENT_SHA=683b1980a71dd6cc3bbbd7d64b8a886d7371858f`; `TASK_CHAIN_STATUS=ALIGNED`; `CURRENT_TASK_ID=S1-01`.
 - The S1 V1.4 plan is the active task-chain authority on this review branch; this index and
   `N3W_CURRENT_STATE.md` point only to its current coordinate.
 - Historical `NEXT_ONE_GATE` records below remain historical unless promoted by the current State and active master plan.
