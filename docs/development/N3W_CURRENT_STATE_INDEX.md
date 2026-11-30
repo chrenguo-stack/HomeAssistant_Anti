@@ -1,3 +1,14 @@
+## Current T1 Core Stack OTA authority index — V1.4 / S1 (2026-11-30)
+
+- Product design authority: [T1 Core Stack OTA V1.4](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md), exact commit `338acf7c2b935a5643696363011c4b09585acc4b`, blob `ce0612ae183bb4ac315b528d90f1bdb9d7ea8c8e`. Approved and archived; not yet merged to main. The former V1.2 authority statement below is historical.
+- Active task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), exact blob `de861153e5040e64c922e942b9d9e5e088dd29f9`.
+- Active coordinate: `N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE / S1-01`; next task remains S1-01 until the execution source candidate is bound.
+- Exact historical sources: HA R8 archive `676985216d6b653ff790d9f1109d0bc48ef15bf2`, HA product source `8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85`; Broker archive `bf98149da1c4d7cf997c87525fb76e7859825b15`, Broker product source `dc64425087557fa3d6c3d9e099aa6ba9b8fa980b`; retired MOTA history `f553c174a43f032bed00396e113a0598dc572cc8`.
+- [V1.4 document PR #8](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/8) remains OPEN/DRAFT, not merged. Its documentation CI does not imply product test success.
+- [Broker archive PR #7](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/7) remains separate and is not merge authority. MOTA implementation remains stopped; history is preserved.
+- GitHub is the durable engineering workspace. A local Mac clone is not a prerequisite for remote Git review or CI. Local inspection is only required when local-only artifacts or environment state materially matter.
+- S1 source integration candidate remains UNBOUND; main-only governance/security/evidence changes and HA/Broker source differences require candidate-level validation before product-source changes.
+
 ## Current T1 Core Stack authority index
 
 ### 2026-11-20 — T1 Core Stack OTA V1.2 architecture authority
