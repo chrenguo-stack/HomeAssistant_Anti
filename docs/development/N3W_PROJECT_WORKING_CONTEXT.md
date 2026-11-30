@@ -1,29 +1,14 @@
-## Current T1 Core Stack OTA design authority — V1.4 (2026-11-30)
+## Current T1 Core Stack OTA design authority — V1.4.1 (2026-11-30)
 
-The sole current OTA product design authority is [T1 Core Stack OTA V1.4](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md), fixed at commit `338acf7c2b935a5643696363011c4b09585acc4b`, blob `ce0612ae183bb4ac315b528d90f1bdb9d7ea8c8e`. It supersedes the V1.2 authority statement and associated execution route below; V1.2 material remains historical only. The V1.4 document is archived on the S1 planning branch; PR #8 is still open and unmerged.
+The sole current OTA product design authority is [T1 Core Stack OTA V1.4.1](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4.1_20261130.md), fixed at commit efd9865e34d16a748b079d99735e72054912a9e0, blob 88d1443ca95384d5277a8491c5c7d81af6e94e34. It supersedes V1.4 and V1.2 as current design authority; earlier versions remain historical only. V1.4.1 is archived on the PR #12 S1 implementation branch and is not merged to main.
 
-The active task chain is [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), exact plan blob `de861153e5040e64c922e942b9d9e5e088dd29f9`. Read Current State for the active coordinate. S1 is a single-component convergence effort; it does not restore the historical MOTA multi-component coordinator or introduce joint rollback.
+The active task chain is [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.1, blob 57fa89386488b9661b3274986499640c4019f513. S1 preserves the original S1-01～S1-08 identifiers and does not restore the historical MOTA multi-component coordinator or introduce joint rollback.
+
+The unique implementation branch is integrate/n3w-t1-ota-v1-4-s1-clean-successor-20261130 (PR #12). The S1 execution source baseline is commit a93987d29254470770949f13c435382611190f48, tree 7eafb4196b783b1aed9aae6db2707230f00e4560. This source binding is a development baseline, not product acceptance or production authority. S1-01 is currently awaiting the new documentation/safety fast CI; S1-02 has not started.
 
 GitHub is the durable engineering workspace. Remote GitHub refs, pull requests, CI and evidence commits are authoritative for remote development. A Mac local clone is not a prerequisite for source review, branch creation or GitHub Actions CI; inspect local state only when local-only artifacts or a local execution environment are required. Never treat the absence of local status output as proof that a local worktree is clean.
 
-## Stable V1.3 capacity contracts retained by V1.4
-
-V1.4 explicitly inherits the V1.3 stable-operation, automatic-recovery, protected-data, dynamic-capacity and impact-based acceptance principles. The following capacity contract remains current:
-
-```text
-USB_PRODUCT_MIN_CAPACITY_GB=16
-USB_MEASURED_USABLE_CAPACITY_MIN_BYTES=15032385536
-PER_OPERATION_DYNAMIC_USB_CAPACITY=true
-STATIC_GENERIC_USB_RESERVE=false
-TARGET_SIZE_SOURCE=APPROVED_EXACT_MANIFEST
-PREDECESSOR_SIZE_SOURCE=READONLY_ACTUAL_EXPORT_MEASUREMENT
-PROTECTED_DATA_SIZE_SOURCE=QUIESCED_SAME_PIPELINE_COUNT_ONLY_MEASUREMENT
-```
-
-Each variable-size USB write re-reads free space immediately before that write. The 14 GiB value is a measured filesystem admission floor, not proof that a particular transaction fits. Only HA image updates require the bound USB; Manager and Broker use their local recovery path and reject insufficient capacity. HA never assumes that two full image versions must coexist internally: verify the predecessor recovery point, release the old image under the approved transaction, measure actual released space, then admit the target import. Preserve existing files on the USB; do not format or delete user data.
-
-Historical HA R8, Broker BOTA-09.2 and MOTA refs remain immutable evidence. Preserve their exact scope and do not promote historical artifacts or authorizations into current product execution. Production T1, board, USB, credentials, deployment, merge and release remain separate authorization boundaries.
-
+## Stable V1.3 capacity contracts retained by V1.4.1
 ---
 
 ## Current T1 Core Stack OTA product architecture — V1.2, 2026-11-20

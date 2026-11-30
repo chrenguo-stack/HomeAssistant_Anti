@@ -1,17 +1,19 @@
-## Current T1 Core Stack OTA authority index — V1.4 / S1 (2026-11-30)
+## Current T1 Core Stack OTA authority index — V1.4.1 / S1 (2026-11-30)
 
-- Current accepted stack authority: [t1-core-stack-current.json](../../infra/n3w-t1/production/t1-core-stack-current.json), product source `5b32e1ae82104a42f9e4e6907fe44d9172e87615`; Manager `local/greenhouse-manager:fresh-5b32e1ae8210`; Home Assistant `local/n3w-homeassistant:2026.10.0-0c73235a`; Broker `local/n3w-mosquitto:2.1.2-3184566d`; live state `APPLIED_ACCEPTED` (Live upgrade accepted).
-- Historical clean reference: source `24382caae4a1f5d459297f86e8d18f10a848ca64`; Manager `local/greenhouse-manager:fresh-24382caae4a1`.
+- Current accepted stack authority remains [t1-core-stack-current.json](../../infra/n3w-t1/production/t1-core-stack-current.json), blob 07ceb3b352f21d925127caa71304cc3b29827fdb; product source 5b32e1ae82104a42f9e4e6907fe44d9172e87615; Manager local/greenhouse-manager:fresh-5b32e1ae8210; Home Assistant local/n3w-homeassistant:2026.10.0-0c73235a; Broker local/n3w-mosquitto:2.1.2-3184566d; live state APPLIED_ACCEPTED / HEALTHY / COMMITTED. Production authority is unchanged and not aligned to V1.4.1.
+- Product design authority: [T1 Core Stack OTA V1.4.1](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4.1_20261130.md), commit efd9865e34d16a748b079d99735e72054912a9e0, blob 88d1443ca95384d5277a8491c5c7d81af6e94e34. V1.4.1 supersedes V1.4 and V1.2; not merged to main.
+- Active task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.1, exact blob 57fa89386488b9661b3274986499640c4019f513.
+- Active coordinate: N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE / S1-01. S1-01 documentation/source-baseline convergence is committed and awaiting new fast CI; S1-02 is not started. Original S1-01～S1-08 numbering is preserved.
+- Unique implementation branch: integrate/n3w-t1-ota-v1-4-s1-clean-successor-20261130, PR #12 OPEN/DRAFT. Branch name retains its historical V1.4 label; current architecture and task content are V1.4.1.
+- Exact execution source: commit a93987d29254470770949f13c435382611190f48, tree 7eafb4196b783b1aed9aae6db2707230f00e4560. This is the S1 implementation baseline, not product acceptance or production source. Intermediate candidate f4c8baa21a1432b7bd964ed320240edf6e55596a / tree abc6848e38c34901ebd4339e4d2c7d1514b4df91 is not active.
+- Historical source/evidence: HA R8 archive 676985216d6b653ff790d9f1109d0bc48ef15bf2, product source 8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85; Broker BOTA-09.2 archive bf98149da1c4d7cf997c87525fb76e7859825b15, product source dc64425087557fa3d6c3d9e099aa6ba9b8fa980b; MOTA history f553c174a43f032bed00396e113a0598dc572cc8 is STOPPED_HISTORICAL_ONLY.
+- PR #12 old head a93987d: last recorded CI 23 success, 4 pending, 4 skipped, 0 failure at 2026-11-30T09:01:27Z. Three-check limit reached; do not poll the same SHA again. S1 pending jobs: Manager A-to-B and HA 2026.10.4 target binding. C-07 and M2 pending are unrelated to S1 OTA product acceptance.
+- Evidence records imported from PR #13: EV-20261130-001 and EV-20261130-002. Initial Manager package artifacts associated with missing Broker module closure are invalid and must not be reused; new package workflows must pass on a new source head.
+- New S1-01 handoff: [N3W_T1_OTA_V1_4_1_S1_01_MINI_HANDOFF_20261130.md](N3W_T1_OTA_V1_4_1_S1_01_MINI_HANDOFF_20261130.md), blob 09e0c46b6b9f8f0954f389ec79408f2b1e9dcc82.
+- [V1.4.1 component gap audit](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/dacd9adad33a1f150b0caa2816af1e07a204d509/docs/development/N3W_T1_V1_4_1_COMPONENT_IMPLEMENTATION_GAP_AUDIT_20261130.md) and [independent review/task plan](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/1c872e0794f7af65420d79477da090c7af61271c/docs/development/N3W_T1_V1_4_1_COMPONENT_AUDIT_REVIEW_AND_TASK_PLAN_20261130.md) remain fixed review inputs.
+- PR #8/#10/#13/#14 remain OPEN/DRAFT historical or superseded pointers; PR #12 is the only active implementation branch. No merge authority is implied.
+- GitHub is the durable engineering workspace. A local Mac clone is not a prerequisite for remote Git review or GitHub Actions CI. No T1/board/USB/runtime/deployment access occurred.
 
-
-- Product design authority: [T1 Core Stack OTA V1.4](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md), exact commit `338acf7c2b935a5643696363011c4b09585acc4b`, blob `ce0612ae183bb4ac315b528d90f1bdb9d7ea8c8e`. Approved and archived; not yet merged to main. The former V1.2 authority statement below is historical.
-- Active task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), exact blob `de861153e5040e64c922e942b9d9e5e088dd29f9`.
-- Active coordinate: `N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE / S1-01`; next task remains S1-01 until the execution source candidate is bound.
-- Exact historical sources: HA R8 archive `676985216d6b653ff790d9f1109d0bc48ef15bf2`, HA product source `8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85`; Broker archive `bf98149da1c4d7cf997c87525fb76e7859825b15`, Broker product source `dc64425087557fa3d6c3d9e099aa6ba9b8fa980b`; retired MOTA history `f553c174a43f032bed00396e113a0598dc572cc8`.
-- [V1.4 document PR #8](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/8) remains OPEN/DRAFT, not merged. Its documentation CI does not imply product test success.
-- [Broker archive PR #7](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/7) remains separate and is not merge authority. MOTA implementation remains stopped; history is preserved.
-- GitHub is the durable engineering workspace. A local Mac clone is not a prerequisite for remote Git review or CI. Local inspection is only required when local-only artifacts or environment state materially matter.
-- S1 source integration candidate remains UNBOUND; main-only governance/security/evidence changes and HA/Broker source differences require candidate-level validation before product-source changes.
 
 
 ## Historical Broker branch records preserved verbatim except active-state labeling

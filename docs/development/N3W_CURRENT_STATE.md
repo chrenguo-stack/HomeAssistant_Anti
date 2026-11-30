@@ -1,15 +1,14 @@
-## Current T1 Core Stack OTA authority — V1.4 / S1 active plan (2026-11-30)
+## Current T1 Core Stack OTA authority — V1.4.1 / S1 active plan (2026-11-30)
 
-V1.4 fixed architecture source: [N3W T1 Core Stack OTA V1.4](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md), commit `338acf7c2b935a5643696363011c4b09585acc4b`, blob `ce0612ae183bb4ac315b528d90f1bdb9d7ea8c8e`. This supersedes the V1.2 OTA authority statement below; V1.2 entries remain historical and are not current design authority. The V1.4 document is present on the S1 planning branch; PR #8 remains independently OPEN/DRAFT and is not merged.
+V1.4.1 fixed architecture source: [N3W T1 Core Stack OTA V1.4.1](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4.1_20261130.md), commit efd9865e34d16a748b079d99735e72054912a9e0, blob 88d1443ca95384d5277a8491c5c7d81af6e94e34. It supersedes V1.4 and V1.2 as current OTA design authority; earlier entries remain historical only. V1.4.1 is archived on the PR #12 implementation branch and is not merged to main.
 
-Active task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), branch `docs/n3w-t1-ota-v1-4-s1-master-plan-20261130`, exact plan blob `de861153e5040e64c922e942b9d9e5e088dd29f9`. The plan is ACTIVE and follows `STAGE_EXECUTION_PLAN_STANDARD.md`.
+Active task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.1, exact plan blob 57fa89386488b9661b3274986499640c4019f513. S1 preserves original S1-01～S1-08 identifiers. S1-01 documentation and source-baseline convergence is committed and awaiting the new documentation/safety fast CI result; S1-02 is not started.
 
-```text
-CURRENT_T1_CORE_STACK_OTA_ARCHITECTURE=docs/development/N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md
-ARCHITECTURE_VERSION=V1.4
-ARCHITECTURE_COMMIT=338acf7c2b935a5643696363011c4b09585acc4b
-ARCHITECTURE_STATUS=APPROVED_ARCHIVED_NOT_MERGED_TO_MAIN
+Production authority remains unchanged: [t1-core-stack-current.json](../../infra/n3w-t1/production/t1-core-stack-current.json), blob 07ceb3b352f21d925127caa71304cc3b29827fdb. Current repository source head remains 5b32e1ae82104a42f9e4e6907fe44d9172e87615; Manager local/greenhouse-manager:fresh-5b32e1ae8210; Home Assistant local/n3w-homeassistant:2026.10.0-0c73235a; Broker local/n3w-mosquitto:2.1.2-3184566d. The recorded live deployment is APPLIED_ACCEPTED / HEALTHY / COMMITTED. This production authority and live runtime are not aligned to V1.4.1 and were not changed by S1-01.
+
+~~~text
 CURRENT_AUTHORITY_MANIFEST=infra/n3w-t1/production/t1-core-stack-current.json
+CURRENT_AUTHORITY_MANIFEST_BLOB=07ceb3b352f21d925127caa71304cc3b29827fdb
 CURRENT_REPOSITORY_PRODUCT_SOURCE_HEAD=5b32e1ae82104a42f9e4e6907fe44d9172e87615
 CURRENT_REPOSITORY_MANAGER=local/greenhouse-manager:fresh-5b32e1ae8210
 CURRENT_REPOSITORY_HOMEASSISTANT=local/n3w-homeassistant:2026.10.0-0c73235a
@@ -17,34 +16,62 @@ CURRENT_REPOSITORY_BROKER=local/n3w-mosquitto:2.1.2-3184566d
 HISTORICAL_CLEAN_REFERENCE_SOURCE_HEAD=24382caae4a1f5d459297f86e8d18f10a848ca64
 HISTORICAL_CLEAN_REFERENCE_MANAGER=local/greenhouse-manager:fresh-24382caae4a1
 LIVE_DEPLOYMENT_STATE=APPLIED_ACCEPTED
-IMPLEMENTATION_STATUS=S1_CONVERGENCE_IN_PROGRESS
-LIVE_RUNTIME_ALIGNED_TO_V1_4=false
+LIVE_RUNTIME_HEALTH=HEALTHY
+LIVE_TRANSACTION_STATUS=COMMITTED
+LIVE_RUNTIME_ALIGNED_TO_V1_4_1=false
+ARCHITECTURE_VERSION=V1.4.1
+ARCHITECTURE_COMMIT=efd9865e34d16a748b079d99735e72054912a9e0
+ARCHITECTURE_BLOB=88d1443ca95384d5277a8491c5c7d81af6e94e34
+ARCHITECTURE_STATUS=APPROVED_ARCHIVED_NOT_MERGED_TO_MAIN
 MASTER_TASK_DOCUMENT=docs/development/N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md
-MASTER_TASK_DOCUMENT_SHA=de861153e5040e64c922e942b9d9e5e088dd29f9
+MASTER_TASK_DOCUMENT_VERSION=1.1
+MASTER_TASK_DOCUMENT_SHA=57fa89386488b9661b3274986499640c4019f513
 ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE
 CURRENT_TASK_ID=S1-01
 NEXT_TASK_ID=S1-01
 TASK_CHAIN_STATUS=ALIGNED
-ACTIVE_EXECUTION_SOURCE_HEAD=UNBOUND
-BROKER_ARCHIVE_HEAD=bf98149da1c4d7cf997c87525fb76e7859825b15
-BROKER_PRODUCT_SOURCE_HEAD=dc64425087557fa3d6c3d9e099aa6ba9b8fa980b
+ACTIVE_IMPLEMENTATION_BRANCH=integrate/n3w-t1-ota-v1-4-s1-clean-successor-20261130
+ACTIVE_IMPLEMENTATION_PR=12
+ACTIVE_IMPLEMENTATION_STATUS=OPEN_DRAFT_NONPRODUCTION
+IMPLEMENTATION_BRANCH_HEAD=FRESH_REBIND_REQUIRED
+IMPLEMENTATION_BRANCH_START_HEAD=a93987d29254470770949f13c435382611190f48
+ACTIVE_EXECUTION_SOURCE_HEAD=a93987d29254470770949f13c435382611190f48
+ACTIVE_EXECUTION_SOURCE_TREE=7eafb4196b783b1aed9aae6db2707230f00e4560
+ACTIVE_EXECUTION_SOURCE_ROLE=S1_BASELINE_ONLY_NOT_PRODUCT_ACCEPTANCE
+INTERMEDIATE_SOURCE_CANDIDATE_COMMIT=f4c8baa21a1432b7bd964ed320240edf6e55596a
+INTERMEDIATE_SOURCE_CANDIDATE_TREE=abc6848e38c34901ebd4339e4d2c7d1514b4df91
+S1_01_STATUS=IN_PROGRESS_DOCUMENTS_ARCHIVED_AWAITING_FAST_CI
+S1_02_STATUS=NOT_STARTED
+S1_02_PACKAGE_CI_GATE=RERUN_MANAGER_A_TO_B_AND_HA_TARGET_BINDING_ON_FIRST_RELEVANT_SOURCE_COMMIT
+PR12_LAST_OBSERVED_CI=23_SUCCESS_4_PENDING_4_SKIPPED_0_FAILURE
+PR12_LAST_OBSERVED_CI_AT=2026-11-30T09:01:27Z
+PR12_CI_POLL_LIMIT=3_REACHED_NO_REPOLL_SAME_SHA
+PR12_CI_PENDING_S1_RELEVANT=MANAGER_A_TO_B,HA_2026_10_4_TARGET_BINDING
+PR12_CI_PENDING_OTHER=C07_NODE_RETIREMENT,M2_NODE_AUTH_BOARD_LAB
 HA_R8_ARCHIVE_HEAD=676985216d6b653ff790d9f1109d0bc48ef15bf2
 HA_R8_PRODUCT_SOURCE_HEAD=8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85
+BROKER_ARCHIVE_HEAD=bf98149da1c4d7cf997c87525fb76e7859825b15
+BROKER_PRODUCT_SOURCE_HEAD=dc64425087557fa3d6c3d9e099aa6ba9b8fa980b
 HISTORICAL_MOTA_HEAD=f553c174a43f032bed00396e113a0598dc572cc8
 MOTA_EXECUTION=STOPPED_HISTORICAL_ONLY
-PR8_MERGED=false
+TEST_EVIDENCE_IDS=EV-20261130-001,EV-20261130-002
+NEW_TEST_EVIDENCE_IDS=NONE_REQUIRED(document-only S1-01; no product tests or live execution)
+HANDOFF_DOCUMENT=docs/development/N3W_T1_OTA_V1_4_1_S1_01_MINI_HANDOFF_20261130.md
+HANDOFF_BLOB_SHA=09e0c46b6b9f8f0954f389ec79408f2b1e9dcc82
+PR8_STATUS=OPEN_DRAFT_SUPERSEDED_BY_V1_4_1
+PR10_STATUS=OPEN_DRAFT_HISTORICAL_PLAN
+PR12_STATUS=OPEN_DRAFT_ACTIVE_IMPLEMENTATION
+PR13_STATUS=OPEN_DRAFT_HISTORICAL_HANDOFF
+PR14_STATUS=OPEN_DRAFT_HISTORICAL_V1_4_REVIEW_HANDOFF
 T1_ACCESS=false
 T1_MUTATION=false
 BOARD_ACCESS=false
 PRODUCT_SOURCE_MUTATION=false
 MERGE=false
 RELEASE=false
-```
+~~~
 
-S1-01 remains active. GitHub remote refs, PRs, trees and CI are the durable source of truth; a Mac local clone is not a prerequisite for remote source review or GitHub Actions CI. Local status is requested only when a task depends on uncommitted local work or local environment evidence. The S1 planning branch is documentation-only at this point; no product execution source candidate has been selected or tested. The 11 successful workflows on V1.4 documentation PR #8 are documentation checks, not product OTA test evidence.
-
-The four main/Broker overlapping paths are documentation-only: Current State, State Index, Project Working Context, and Stage Execution Plan Template. Main-only CI/security/evidence tooling and Broker/HA source deltas still require candidate-level classification and validation. Do not merge Broker PR #7 or V1.4 PR #8 as part of S1-01 without the separate merge decision.
-
+S1-01 只完成 GitHub 分支、源码谱系和文档权威收敛，不代表三组件产品验收。PR #12 旧 head 的两个 S1 相关 package workflow 仍 pending；S1-02 首个相关源码提交必须触发新 CI 并关闭它们，之前不得接受或复用对应 package artifact.
 
 ## Historical Broker branch records preserved verbatim except active-state labeling
 

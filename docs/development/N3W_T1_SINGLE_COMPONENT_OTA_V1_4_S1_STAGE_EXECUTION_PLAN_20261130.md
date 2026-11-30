@@ -1,4 +1,4 @@
-# N3-W T1 Core Stack OTA V1.4 — S1 单组件 OTA 收敛阶段执行计划
+# N3-W T1 Core Stack OTA V1.4.1 — S1 单组件 OTA 收敛阶段执行计划
 
 `STAGE_EXECUTION_PLAN_TEMPLATE_VERSION=1.0`
 
@@ -6,48 +6,91 @@
 
 ## 1. 计划身份与权威
 
-```text
+~~~text
 PLAN_ID=N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE
-PLAN_VERSION=1.0
+PLAN_VERSION=1.1
 PLAN_STATUS=ACTIVE
 LONG_TERM_GOAL=N3W_T1_OTA_PRODUCTIZATION
-STAGE_GOAL=V1_4_SINGLE_COMPONENT_OTA_CONVERGENCE
+STAGE_GOAL=V1_4_1_SINGLE_COMPONENT_OTA_CONVERGENCE
 TASK_CHAIN_MUTATION_ALLOWED=false
-ARCHITECTURE_HEAD=338acf7c2b935a5643696363011c4b09585acc4b
-ARCHITECTURE_BLOB=ce0612ae183bb4ac315b528d90f1bdb9d7ea8c8e
+ARCHITECTURE_VERSION=V1.4.1
+ARCHITECTURE_HEAD=efd9865e34d16a748b079d99735e72054912a9e0
+ARCHITECTURE_BLOB=88d1443ca95384d5277a8491c5c7d81af6e94e34
+V1_4_1_ARCHITECTURE_BRANCH=docs/n3w-t1-ota-v1-4-1-20261130
 MAIN_AT_REBIND=36f9f344e7b2783cd65bad3add4b08abcd7dff78
-BROKER_ARCHIVE_HEAD=bf98149da1c4d7cf997c87525fb76e7859825b15
-BROKER_PRODUCT_SOURCE_HEAD=dc64425087557fa3d6c3d9e099aa6ba9b8fa980b
+COMPONENT_AUDIT_BRANCH=review/n3w-t1-v1-4-1-component-audit-20261130
+COMPONENT_AUDIT_HEAD=dacd9adad33a1f150b0caa2816af1e07a204d509
+COMPONENT_AUDIT_BLOB=8ec8e2b427ac4f4f34fd5429e22e2969d2af0fe5
+INDEPENDENT_REVIEW_BRANCH=review/n3w-t1-v141-audit-followup-plan-20261130
+INDEPENDENT_REVIEW_HEAD=1c872e0794f7af65420d79477da090c7af61271c
+INDEPENDENT_REVIEW_BLOB=a534983613641f393f2d1d312fa07ff7ff2fc574
+IMPLEMENTATION_PR=12
+IMPLEMENTATION_BRANCH=integrate/n3w-t1-ota-v1-4-s1-clean-successor-20261130
+IMPLEMENTATION_BRANCH_HEAD_AT_S1_01_START=a93987d29254470770949f13c435382611190f48
+EXECUTION_SOURCE_COMMIT=a93987d29254470770949f13c435382611190f48
+EXECUTION_SOURCE_TREE=7eafb4196b783b1aed9aae6db2707230f00e4560
+INTERMEDIATE_SOURCE_COMMIT=f4c8baa21a1432b7bd964ed320240edf6e55596a
+INTERMEDIATE_SOURCE_TREE=abc6848e38c34901ebd4339e4d2c7d1514b4df91
 HA_R8_ARCHIVE_HEAD=676985216d6b653ff790d9f1109d0bc48ef15bf2
+HA_R8_ARCHIVE_TREE=7be2298d67b0c273ad035789fb8b2a1cd0f99814
 HA_R8_PRODUCT_SOURCE_HEAD=8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85
+HA_R8_PRODUCT_SOURCE_TREE=a931dac178c89bab11d5aed12b53035d2e0dba4e
+BROKER_ARCHIVE_HEAD=bf98149da1c4d7cf997c87525fb76e7859825b15
+BROKER_ARCHIVE_TREE=135cc7536c8703c07e7bd23275550f863019d93f
+BROKER_PRODUCT_SOURCE_HEAD=dc64425087557fa3d6c3d9e099aa6ba9b8fa980b
+BROKER_PRODUCT_SOURCE_TREE=d0edfce345776dcf28a5a15645790fd9ee5b30d7
 HISTORICAL_MOTA_HEAD=f553c174a43f032bed00396e113a0598dc572cc8
-ACTIVE_EXECUTION_SOURCE_HEAD=UNBOUND
+HISTORICAL_MOTA_TREE=1ad47c1c926ae6c8a08e7f8b0c653d8fc7d4712d
+ARCHITECTURE_APPENDIX_SOURCE_BASELINE=f553c174a43f032bed00396e113a0598dc572cc8
+ARCHITECTURE_APPENDIX_SOURCE_BASELINE_ROLE=HISTORICAL_MOTA_DOCUMENT_PROVENANCE_ONLY_NOT_EXECUTION_SOURCE
+PR12_LAST_OBSERVED_CI=23_SUCCESS_4_PENDING_4_SKIPPED_0_FAILURE
+PR12_LAST_OBSERVED_CI_AT=2026-11-30T09:01:27Z
+PR12_CI_POLL_LIMIT=3_REACHED_NO_REPOLL_SAME_SHA
+PR12_CI_PENDING_S1_RELEVANT=MANAGER_A_TO_B,HA_2026_10_4_TARGET_BINDING
+PR12_CI_PENDING_OTHER=C07_NODE_RETIREMENT,M2_NODE_AUTH_BOARD_LAB
+S1_01_STATUS=IN_PROGRESS_DOCUMENTS_ARCHIVED_AWAITING_FAST_CI
+S1_02_STATUS=NOT_STARTED
 CURRENT_TASK_ID=S1-01
 NEXT_TASK_ID=S1-01
 TASK_ALIGNMENT=PASS
-```
+MOTA_EXECUTION=STOPPED_HISTORICAL_ONLY
+PRODUCT_SOURCE_MUTATION_IN_S1_01=false
+T1_ACCESS=false
+T1_MUTATION=false
+BOARD_ACCESS=false
+MERGE=false
+RELEASE=false
+~~~
 
-产品技术权威仅为 [T1 Core Stack OTA V1.4](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md)，固定架构提交 `338acf7c2b935a5643696363011c4b09585acc4b`。本计划只定义阶段任务链，不改变产品架构、历史验收结论或授权边界。
+产品架构唯一权威为 [T1 Core Stack OTA V1.4.1](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4.1_20261130.md)，固定提交 efd9865e34d16a748b079d99735e72054912a9e0。V1.4 是历史版本；本计划文件路径保留 PR #10 的原路径以延续链接，正文版本升为 1.1，适用架构为 V1.4.1。
 
-治理依据：[阶段计划标准](STAGE_EXECUTION_PLAN_STANDARD.md)、[阶段计划模板](templates/STAGE_EXECUTION_PLAN_TEMPLATE.md)、[仓库规则](../../AGENTS.md)、[Current State](N3W_CURRENT_STATE.md)、[State Index](N3W_CURRENT_STATE_INDEX.md)、[KNOWN_FAILURES](KNOWN_FAILURES_AND_REGRESSION_GUARDS.md)。
+V1.4.1 附录中的 SOURCE_BASELINE=f553c174a43f032bed00396e113a0598dc572cc8 仅表示历史 MOTA 文档谱系，不代表可执行产品源码。MOTA 实施停止；S1 实际执行源码单独绑定 PR #12 的 a93987d29254470770949f13c435382611190f48 / tree 7eafb4196b783b1aed9aae6db2707230f00e4560。
+
+固定依据：
+- [V1.4.1 架构定稿](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/efd9865e34d16a748b079d99735e72054912a9e0/docs/development/N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4.1_20261130.md)
+- [三组件现状审计](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/dacd9adad33a1f150b0caa2816af1e07a204d509/docs/development/N3W_T1_V1_4_1_COMPONENT_IMPLEMENTATION_GAP_AUDIT_20261130.md)
+- [独立复核与后续任务计划](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/1c872e0794f7af65420d79477da090c7af61271c/docs/development/N3W_T1_V1_4_1_COMPONENT_AUDIT_REVIEW_AND_TASK_PLAN_20261130.md)
 
 固定历史证据：
-- HA R8 / A2 冻结归档：`676985216d6b653ff790d9f1109d0bc48ef15bf2`；产品源码头：`8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85`。
-- Broker BOTA-09.2 归档：`bf98149da1c4d7cf997c87525fb76e7859825b15`；产品源码头：`dc64425087557fa3d6c3d9e099aa6ba9b8fa980b`。
-- 历史 MOTA：`f553c174a43f032bed00396e113a0598dc572cc8`，停止执行，仅保留历史设计、提交与证据。
-- V1.4 文档 PR #8：OPEN / DRAFT / MERGEABLE / NOT MERGED；该 PR 的 11 个工作流 SUCCESS 只证明文档提交适用检查，不证明产品 OTA 测试通过。S1 分支包含固定 V1.4 文档副本；PR #8 独立保留，合并仍是单独决策。
+- HA R8/A2：归档 676985216d6b653ff790d9f1109d0bc48ef15bf2；产品源码 8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85。
+- Broker BOTA-09.2：归档 bf98149da1c4d7cf997c87525fb76e7859825b15；产品源码 dc64425087557fa3d6c3d9e099aa6ba9b8fa980b。
+- PR #12 是唯一活动实施候选。PR #8/#10/#13/#14 保留为 OPEN/DRAFT 历史或被取代的指针；不因本轮改写历史分支。
 
 ## 2. 执行与协作方式
 
-GitHub 是持久工程工作区。源码、测试、阶段计划、状态、失败护栏和关键交接均以 GitHub 精确提交为准；Mac 本地工作区不是开发、审计或 CI 的前置条件。仅当任务明确依赖本地环境、未归档文件或真实设备时才要求本地操作。不得因为未提供本地 `git status` 而阻断纯远端只读审计或 GitHub CI 工作。
+GitHub 是持久工程工作区。源码、测试、阶段计划、状态、失败护栏和交接均以精确 commit/tree/blob 为准；Mac 本地工作区不是纯远端审计、文档修改或 GitHub Actions CI 的前置条件。仅当任务明确依赖本地环境、未归档文件或真实设备时才要求本地操作。
 
-常规顺序：fresh rebind → 小范围源码/文档检查 → 有界提交 → 重新读取提交与 diff → GitHub Actions CI → focused review → 归档。每个精确 CI head 最多主动检查三次；仍 pending 时停止轮询并提供链接。CI 绿灯不替代源码审查。重要合并、main 写入、T1/实机、凭据、部署和发布仍遵守各自授权边界。不得提交秘密、私人运行地址、原始凭据或私有设备身份材料。
+本轮复用 PR #12 的 clean-successor 分支。S1-01 只同步架构、计划、Current State、State Index、handoff 和证据索引，不修改产品源码、产品测试或 CI workflow。S1-02 从本轮归档后的 PR #12 最新分支头继续；产品源码起点仍绑定 a93987d / 7eafb419，不得把文档归档提交误作产品源码提交。
+
+常规顺序：fresh rebind → 小范围源码/文档检查 → 有界提交 → 重新读取提交与 diff → GitHub Actions CI → focused review → 归档。每个精确 CI head 最多主动检查三次；仍 pending 时停止轮询并提供链接。PR #12 旧 head 已达到三次检查上限，本计划只沿用 2026-11-30T09:01:27Z 的最后记录，不再次轮询该 SHA。新文档提交产生的新 CI 按仓库规则检查。
+
+CI 绿灯不替代源码审查、实验室验证或实机证据。重要合并、main 写入、T1/实机、凭据、部署和发布仍遵守各自授权边界。不得提交秘密、私人运行地址、原始凭据或私有设备身份材料。
 
 ## 3. 范围
 
 ### IN_SCOPE
-- V1.4 唯一 OTA 架构权威与 S1 master plan / Current State 绑定。
-- 建立非破坏性、可追溯的 S1 源码集成候选；复核 main、HA R8、Broker BOTA-09.2 的差异、包入口、测试和证据边界。
+- V1.4.1 唯一 OTA 架构权威与 S1 master plan / Current State / State Index / handoff 绑定。
+- 复核 main、HA R8、Broker BOTA-09.2、Manager Generic V2 的源码谱系、构建与打包入口、关键测试和历史证据适用范围。
 - 单组件签名准入、旧写入口治理、共享互斥、独立终态、自动恢复、Manager 单组件恢复、HA/Broker 定向补缺。
 - 统一产品更新入口与只读状态；适用的安全检查、定向回归、构建与实验室验证。
 - 保留已通过且未受改动影响的 HA/Broker 证据，不无条件重跑全部历史测试。
@@ -58,15 +101,64 @@ GitHub 是持久工程工作区。源码、测试、阶段计划、状态、失�
 - 板端固件修改、生产 T1、真实 USB 格式化、生产凭据操作、生产部署及无关重构。
 - 不把 SIGKILL/systemctl reboot 证据描述为真实断电证明。
 
-## 4. 固定谱系核查结论与待绑定项
+## 4. 固定谱系核查结论与执行候选绑定
 
-共同祖先 `4fde1b7c5cc0aa224fa3574b8b4cc638edd93647` 的文件树比较：main 有 23 个变更路径，Broker 归档有 252 个；main 独有 19 项、Broker 独有 248 项、重叠且最终内容不同 4 项，重叠产品源码路径为零。四份冲突均为开发文档：`N3W_CURRENT_STATE.md`、`N3W_CURRENT_STATE_INDEX.md`、`N3W_PROJECT_WORKING_CONTEXT.md`、`templates/STAGE_EXECUTION_PLAN_TEMPLATE.md`。Broker 归档至历史 MOTA 头的差异为四份 MOTA 设计/计划文档；未发现远端 MOTA 规划器实现。
+### 4.1 远端固定引用
+- main：36f9f344e7b2783cd65bad3add4b08abcd7dff78。
+- V1.4.1 架构分支：docs/n3w-t1-ota-v1-4-1-20261130，固定提交 efd9865e34d16a748b079d99735e72054912a9e0。
+- 三组件审计分支：review/n3w-t1-v1-4-1-component-audit-20261130，固定提交 dacd9adad33a1f150b0caa2816af1e07a204d509。
+- 独立复核分支：review/n3w-t1-v141-audit-followup-plan-20261130，固定提交 1c872e0794f7af65420d79477da090c7af61271c。
+- PR #8：V1.4 前版架构，OPEN/DRAFT/未合并，已被 V1.4.1 取代。
+- PR #10：原 V1.4 S1 计划，OPEN/DRAFT/未合并；本分支同路径计划已升级为 V1.4.1 适用的 1.1 版。
+- PR #12：OPEN/DRAFT/唯一活动实施候选；起始 head a93987d29254470770949f13c435382611190f48，tree 7eafb4196b783b1aed9aae6db2707230f00e4560。
+- PR #13：OPEN/DRAFT/旧 V1.4 mini-handoff；EV-20261130-001、EV-20261130-002 已从该分支导入本分支证据索引，新 V1.4.1 S1-01 handoff 取代其续接指针。
+- PR #14：OPEN/DRAFT/旧 V1.4 架构复核交接，作为历史记录保留，不作为当前权威。
 
-上述文件树级结论不是集成验证。S1-01 必须继续逐项复核 main 独有 CI、安全、证据工具及 Broker/HA 35 个非 docs 源码差异，确定候选树和测试覆盖。不得直接整体合并 Broker PR #7（其分支与 main 分叉），不得删除/改写历史分支或冻结证据。当前执行源码头保持 UNBOUND，直到候选树、构建入口和适用测试被精确绑定。
+### 4.2 HA R8 与 Broker BOTA-09.2 的树谱系
+- HA R8 产品源码提交 8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85，tree a931dac178c89bab11d5aed12b53035d2e0dba4e；归档提交 676985216d6b653ff790d9f1109d0bc48ef15bf2，tree 7be2298d67b0c273ad035789fb8b2a1cd0f99814。归档与源码树差异 8 个 blob 路径，其中 2 个非 docs 路径是 R8V13-13 executor 测试和 KF159 PYZ 执行包；归档不能替代产品源码头。
+- Broker BOTA-09.2 产品源码提交 dc64425087557fa3d6c3d9e099aa6ba9b8fa980b，tree d0edfce345776dcf28a5a15645790fd9ee5b30d7；归档提交 bf98149da1c4d7cf997c87525fb76e7859825b15，tree 135cc7536c8703c07e7bd23275550f863019d93f。两者树差异为 6 个 docs blob，产品源码一致。
+- HA R8 产品源码树到 Broker BOTA-09.2 产品源码树的比较为 63 个 blob 路径差异，其中 37 个非 docs 路径。包括 Broker engine/acceptance/backup/state、Broker systemd drop-ins 与 manifest、BOTA07/08 测试及执行包，以及共享 updater、HA recovery、monitoring/data evidence、host runtime binding 的整合变化。此差异是 Broker 分支承载的实际产品整合，不是 HA R8 原样复制；HA R8 历史证据不能自动证明这些变化。
+
+### 4.3 PR #12 候选树和实际产品源码
+- 中间整合候选：commit f4c8baa21a1432b7bd964ed320240edf6e55596a / tree abc6848e38c34901ebd4339e4d2c7d1514b4df91。
+- 唯一实施候选 PR #12：commit a93987d29254470770949f13c435382611190f48 / tree 7eafb4196b783b1aed9aae6db2707230f00e4560。与中间候选相比只有 Manager A-to-B 与 HA target-binding 两个 workflow blob 变化；产品 updater 源码未改变。
+- PR #12 候选与 Broker BOTA-09.2 产品源码树比较为 31 个 blob 路径差异，其中 10 个非 docs 路径全部属于 main 的治理、安全、证据工具或 CI：PR 模板、Manager/HA 两个 workflow、public-repository-safety workflow、AGENTS、test-evidence gate/recorder/validator 及其测试。未发现产品 updater、Manager runtime、HA recovery、Broker engine、systemd、升级 manifest 或对应产品测试的未分类漂移。
+- 关键产品源码 blob 在 Broker 产品树与 PR #12 候选树一致：tools/n3w_t1_core_updater.py、v2.py、v2_common.py、v2_state.py、host.py、broker.py、broker_acceptance.py、broker_backup.py、broker_state.py、ha_recovery_deploy.py、ha_recovery_startup.py；Broker engine 测试和 A2 测试 blob 也一致。
+- 因此 PR #12 是可复用的唯一实施分支；S1 实际执行源码起点精确绑定 a93987d / 7eafb419。这仅表示 S1 实施基线，不表示 V1.4.1 产品验收、生产批准或发布。
+
+### 4.4 构建、打包、测试和证据适用范围
+
+**Manager Generic V2**
+- 代码入口包括 tools/n3w_t1_core_updater.py、v2.py、v2_common.py、v2_state.py、host.py；KF-144 目标为 infra/n3w-t1/upgrades/manager-1cae18039eee-kf144.json，mutation_profile=IMAGE_ONLY_V1，目标镜像 local/greenhouse-manager:fresh-1cae18039eee，前代 local/greenhouse-manager:fresh-44e7d7472714，目标 tar SHA256 bbce0ee5c399b2fbc315dcf34affb6391f54864144faba4f9efb983b160c8734。
+- KF-144 精确上游来源为 chrenguo-stack/HomeAssistant run 45173188918、artifact 14818431290、digest 06baebb16e78f2d919e87cf4fd8bfadae43a59b78970151262fc4ef2d6edc4d4，名称 n3w-t1-fresh-exact-arm64-1cae18039eeedb7f6dea2e3e352df26dd488a30e；本轮只读确认该 artifact 存在且未过期。
+- KF-144 compatibility review canonical SHA256 5046d2e180db6a0c620cfc91a58577d80a9fac2199b7155ff20015ca61caae03；声明 database_migration_required=false、config_migration_required=false、peer/persistent schema compatible、rollback compatible。目标和兼容材料仍须在 S1-02/后续验证中按实际影响复核。
+- Manager A-to-B workflow 的 KF-144 job 从精确上游工件构建 Manager-only package 和 t1-core-updater.pyz；模块清单及 PYZ 包含共享 V2、portable identity 和 Broker engine/acceptance/backup/state 四个模块，不打包 HA/Broker 镜像，不包含秘密，不访问 T1。该 workflow 另有旧 exact-manager-slice job，使用 manager-5b32 manifest、run 41826182757、artifact 13319777217；它与 KF-144 的 run/artifact 45173188918/14818431290 不可混淆。
+- Manager A-to-B source job 执行 updater 模块 py_compile，并运行 legacy/A2、HA USB R1/R2、动态容量、current authority、fresh bootstrap 测试；pre-u1-v2-simulation 单独运行 tests/tools/test_n3w_t1_core_updater_u1_pre_u1_simulation.py。HA R8 的 35 passed 来自 host/greenhouse-manager/tests/runtime/test_t1_ota_manager.py 和 test_t1_ota_ipc.py，验证 Manager/HA 控制面与 IPC，不是 Generic V2 Manager 自身完整升级闭环。
+- PR #12 旧 head 的 Manager A-to-B package workflow 最后记录仍 pending；KF-144 package/target-binding CI 不能宣称已终验。S1-02 首个相关源码提交必须在新 head 触发并关闭该 workflow。EV-20261130-002 中两个失败 package artifacts 禁止复用。
+
+**Home Assistant**
+- target manifest infra/n3w-t1/upgrades/homeassistant-2026.10.4.json 绑定 image local/n3w-homeassistant:2026.10.4-5881590f、archive SHA256 eba1da958fc9c759c30d1cb34445c364e895bcd8d5e6c0d8392ab6849ece9973、upstream run 41976542377、artifact 13391983948、digest df95749cec1e48796d2cf3241d19739601fe7be78c48638284d10eec786e4fd2；本轮只读确认工件存在且未过期。
+- target-binding workflow 验证精确 artifact identity、target/compatibility/portable image binding、Docker image-ID release semantics，构建 ha-recovery.pyz 并归档安装 manifest；受影响测试包括 HA target-binding 测试和 CI contract test。旧 PR #12 head 的 HA target-binding workflow 仍 pending，不能宣称 package 终验通过。
+- HA R8/A2 历史证据：在固定 R8 archive 上 HA updater 408 passed/1 skipped；Manager/HA 控制面 35 passed；recovery PYZ SHA256 a9339b217b72d537d5895cc90c06fe0a8fe6f40476abf790ae5e174cbe1c8e15。这些结果只适用于对应固定源码与 R8 场景。
+
+**Broker**
+- 产品入口为 tools/n3w_t1_core_updater_broker*.py；关键测试为 tests/tools/test_n3w_t1_core_updater_broker*.py。
+- BOTA-09.2 固定源码 dc64425087557fa3d6c3d9e099aa6ba9b8fa980b 的回归为 471 passed、2 skipped、1 deselected，9 unittest passed；PYZ SHA256 b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733，manifest SHA256 5617fdc1cf4a9ee7d14968b07a82a0a86da8dce686e16398e2120407d5d99801。
+- 证据范围为备用 T1 的 scoped lab acceptance CLOSED_PASS_SCOPED_LAB；远端 Broker GitHub workflow 仍为 DEFERRED_NOT_PASS，不能提升为生产发布验收。
+
+### 4.5 PR #12 CI 与证据债务
+- PR #13 handoff 记录的 PR #12 精确旧 head a93987d29254470770949f13c435382611190f48：23 success、4 pending、4 skipped、0 failure；最后观察时间 2026-11-30T09:01:27Z。三次轮询上限已到，本轮不再轮询该 SHA。
+- S1 相关 pending：Manager A-to-B package workflow 和 HA 2026.10.4 target-binding workflow；C-07 node retirement 与 M2 node-auth board lab pending 不属于 S1 OTA 产品验证。
+- EV-20261130-001 记录上游 artifact API 曾查询错误仓库；EV-20261130-002 记录 Manager PYZ 初始漏打包四个 Broker 模块。后续 workflow 已修正上游仓库和模块闭包，但最终 package/target-binding 仍须新代码提交触发的新 CI 关闭。旧失败 package artifact 不得复用。
+- 相关失败/最后观察 run：Manager artifact lookup 46379413037、HA target binding 46379413219、Manager package import closure 46380063125；旧 head 最后观察 Manager 46380756644、HA 46380757135。不得对旧 SHA 重新轮询。
+- 本轮文档提交产生的新 CI 只证明文档、安全和当前权威一致性检查，不替代上述两个产品 package workflow。
+
+### 4.6 MOTA
+MOTA 实施保持 STOPPED_HISTORICAL_ONLY。f553c174a43f032bed00396e113a0598dc572cc8 相对 Broker archive 的 blob 树差异只有四份 MOTA 设计与计划文档，非 docs 源码差异为零；未发现可执行协调器。保留历史提交和文档，不恢复实现、不合并、不删除、不重写。
 
 ## 5. 完整任务链
 
-```text
+~~~text
 TASK_CHAIN=
 S1-01 归档与源谱系绑定
 → S1-02 单组件签名准入和旧写入口收敛
@@ -77,142 +169,184 @@ S1-01 归档与源谱系绑定
 → S1-07 精确候选与实验室回归
 → S1-08 阶段验收与证据归档
 INITIAL_TASK=S1-01
-```
+TASK_CHAIN_MUTATION_ALLOWED=false
+~~~
 
 ### S1-01 — 归档与源谱系绑定
 
-```text
+~~~text
 TASK_ID=S1-01
-GOAL=建立 V1.4 唯一权威、活动 master plan 与可执行精确源码基线
-PRECONDITIONS=V1.4 固定文档和历史 HA/Broker 证据已重新绑定
-ACTIONS=归档本计划并同步 Current State/Index；核对 main/Broker/HA/MOTA 文件树与冲突文档；保留 main 治理、安全扫描、证据索引和有效测试；分类 HA/Broker 非 docs 差异；核对打包、运行入口、历史账本兼容及受影响测试；建立独立 clean successor 候选并绑定 tree/commit；补齐全仓入口审计
-EXIT_CRITERIA=唯一活动计划及当前坐标一致；V1.4 文档在候选中可读；候选来源和每个差异有分类；无未分类源码漂移；适用安全检查通过；执行源码头和归档头精确绑定；MOTA 明确停止
-EVIDENCE=固定 refs、Git tree/blob 比较、PR/CI 链接、候选 commit/tree、差异清单、审计记录
+TASK_STATUS=IN_PROGRESS_DOCUMENTS_ARCHIVED_AWAITING_FAST_CI
+GOAL=建立 V1.4.1 唯一权威、活动 master plan 与可执行精确源码基线
+PRECONDITIONS=V1.4.1 架构、三组件审计、独立复核及 HA/Broker 固定历史证据已重新绑定
+ACTIONS=同步 V1.4.1 架构、S1 主计划、Current State、State Index 和 handoff；核对 main/HA R8/Broker/MOTA 文件树；复核 PR #12 候选与构建打包入口、关键测试及证据范围；导入 PR #13 的结构化 CI 根因记录；明确唯一实施分支和执行源码 commit/tree
+EXIT_CRITERIA=唯一实施分支与 V1.4.1 架构/计划/状态/交接一致；执行源码 commit/tree 精确绑定；HA/Broker/Manager 源码差异和证据范围已分类；无未分类产品源码漂移；适用文档/安全/当前权威检查通过；旧产品 CI pending 被准确记录且不冒充 PASS；MOTA 明确停止
+EVIDENCE=固定 refs、Git tree/blob 比较、PR #12、PR #13、EV-20261130-001/002、文档 CI、候选 commit/tree、差异和适用范围记录
 NEXT_TASK=S1-02
-STOP_BOUNDARY=不合并 main/PR #7/#8；不访问 T1/板卡；谱系、打包或安全边界不明时不做产品源码写入
-```
+STOP_BOUNDARY=本任务不修改产品源码/测试/workflow；不合并 main/PR #7/#8/#10；不访问 T1/板卡；产品 package pending 不得被描述为通过
+~~~
 
 ### S1-02 — 单组件签名准入和旧写入口收敛
 
-```text
+~~~text
 TASK_ID=S1-02
+TASK_STATUS=NOT_STARTED
 GOAL=所有产品写入口都只能执行一个经签名及批准组合验证的组件目标
-PRECONDITIONS=S1-01 执行源码候选固定
-ACTIONS=复用现有签名发布、组合身份、ComponentTarget 与 HA 专用限制；PREPARE/INSTALL 双重重核；约束旧 Generic V2/legacy 直接 apply 旁路；核验包和部署入口可达性
-EXIT_CRITERIA=三种单组件正例通过；零差异、合同单独变化、多组件变化、错组合/错工件/不可信签名/同名冲突均在停服前拒绝；无旧产品写入口旁路
-EVIDENCE=签名、组合身份、入口可达性和正反样本测试
+PRECONDITIONS=S1-01 完成；从 PR #12 最新分支头启动；产品源码初始 commit/tree 固定为 a93987d / 7eafb419
+ACTIONS=复用现有签名发布、组合身份、ComponentTarget 与 HA 专用限制；PREPARE/INSTALL 双重本地重核；约束旧 Generic V2/legacy 直接 apply 旁路；核验包和部署入口可达性；首个相关源码提交重新触发 Manager A-to-B 与 HA target-binding CI
+INSTALL_RECHECK=INSTALL 时重新验证本地缓存的签名索引/发布包、组件与组合身份、当前前代及 peer 身份、兼容性、执行器版本、授权、恢复材料和容量；全部必要可信材料本地存在且重核通过时允许离线安装，不额外要求联网刷新索引；缺失/过期/不匹配时必须在停服前拒绝
+EXIT_CRITERIA=三种单组件正例通过；零差异、合同单独变化、多组件变化、错组合/错工件/不可信签名/同名冲突均在停服前拒绝；离线 INSTALL 重核通过；无旧产品写入口旁路；两个相关 package workflow 在新源码 head 上真实通过
+EVIDENCE=签名、组合身份、入口可达性、离线 INSTALL、正反样本和新 head package CI
 NEXT_TASK=S1-03
-STOP_BOUNDARY=不得放宽 V1.4 兼容策略或允许多组件
-```
+STOP_BOUNDARY=不得放宽 V1.4.1 兼容策略或允许多组件；不得复用 EV-20261130-002 所记录的失败 package artifact
+~~~
 
 ### S1-03 — 全局互斥、独立终态与启动保护
 
-```text
+~~~text
 TASK_ID=S1-03
+TASK_STATUS=NOT_STARTED
 GOAL=复用各组件账本与共享锁，保证事务互斥、独立提交和恢复
 PRECONDITIONS=S1-02 入口合同成立
 ACTIONS=统一活动事务判定和锁内认领；修复 legacy prepare_new 检查；保护已提交终态；禁止常规已提交事务回滚；复用 HA 活进程许可思想补 Broker 启动许可；保留 U3 容量特例及 BOTA-09.2 启动路径
-EXIT_CRITERIA=并发/重复请求仅一笔活动；损坏未知记录 fail-closed；A 成功后 B 失败不撤销 A；SIGKILL 残留许可不能启动错误身份；不新增第五账本
-EVIDENCE=锁/账本/并发/进程许可/旧记录兼容定向测试
+COMMITTED_PROTECTION=一旦事务进入 COMMITTED，后续进程退出、状态查询失败或 UI 断连均不得把它降级为可回滚；恢复只能安全收尾，不得回滚已提交组件
+CROSS_COMPONENT_ISOLATION=A 成功提交后 B 失败，只允许 B 回滚到 B 的前代；必须保留 A 已提交版本及 A 成功后产生的新数据，禁止回滚 A 或恢复 A 的旧数据快照
+EXIT_CRITERIA=并发/重复请求仅一笔活动；损坏未知记录 fail-closed；COMMITTED 不可回滚；A 成功/B 失败保留 A 版本和新数据；SIGKILL 残留许可不能启动错误身份；不新增第五账本
+EVIDENCE=锁/账本/并发/终态保护/双组件顺序失败/进程许可/旧记录兼容定向测试
 NEXT_TASK=S1-04
-STOP_BOUNDARY=不清除未知账本或重置生产状态
-```
+STOP_BOUNDARY=不清除未知账本或重置生产状态；不恢复 MOTA 联合事务
+~~~
 
 ### S1-04 — Manager 单组件恢复补缺
 
-```text
+~~~text
 TASK_ID=S1-04
+TASK_STATUS=NOT_STARTED
 GOAL=Manager 本机更新失败后可自动恢复到本笔前健康状态
 PRECONDITIONS=S1-03 共享事务合同稳定
-ACTIONS=复用 Generic V2 与 A1/adapter；核实真实数据写入者、挂载、数据库伴随文件和容量；建立最小静止备份/恢复点及持久恢复责任；复用幂等启动恢复分派
-EXIT_CRITERIA=正常更新、目标失败、数据变更回滚、容量不足及关键中断恢复均有确定性实验室证据；不恢复未更新组件身份；未恢复不报告最终 FAILURE
-EVIDENCE=Manager/Generic V2、数据静止与伴随文件、隔离 Linux/Docker 测试
+ACTIONS=复用 Generic V2 与 A1/adapter；核实真实数据写入者、挂载、数据库伴随文件和容量；建立最小静止备份/恢复点及持久恢复责任；复用幂等启动恢复分派；补齐旧版恢复后的持续健康证据重核
+CONTINUOUS_PREDECESSOR_CHECK=恢复旧版后如业务证据暂不可用，保持恢复待验证状态并按周期继续取证；跨进程重启继续，不设累计总次数/固定时间上限；等待期间不得重复停服、目录切换、恢复数据或重放授权；证据恢复并证明前代健康后才写入终态
+EXIT_CRITERIA=正常更新、目标失败、数据变更回滚、容量不足及关键中断恢复均有确定性实验室证据；不恢复未更新组件身份；旧版健康补验持续到证据可用；未恢复不报告最终 FAILURE
+EVIDENCE=Manager/Generic V2、数据静止与伴随文件、启动恢复、跨重启持续补验、隔离 Linux/Docker 测试
 NEXT_TASK=S1-05
 STOP_BOUNDARY=不得引入强制 USB 或平行恢复平台
-```
+~~~
 
 ### S1-05 — HA/Broker 定向契约补缺
 
-```text
+~~~text
 TASK_ID=S1-05
-GOAL=保留独立引擎，只修复 V1.4 下的真实差距
+TASK_STATUS=NOT_STARTED
+GOAL=保留独立引擎，只修复 V1.4.1 下的真实差距
 PRECONDITIONS=S1-03/04 稳定
-ACTIONS=保留 HA USB、签名、恢复、pre-R9 自然证据和无 sidecar 修复；修复 Broker 准备拒绝与安装失败语义、持久三值验收、完整组合重核、启动许可及用户数据保护；按实际影响补回归
-EXIT_CRITERIA=单组件更新/回滚符合 V1.4；合法静默不误判失败；真实故障可证明；不撤销此前已提交事务；历史 BOTA-09.2/HA R8 证据仅按其范围继承
-EVIDENCE=受影响 HA/Broker 测试、精确包绑定和历史回归
+ACTIONS=保留 HA USB、签名、恢复、pre-R9 自然证据和无 sidecar 修复；修复 Broker 准备拒绝与安装失败语义、持久三值验收、完整组合重核、启动许可及用户数据保护；补齐 HA INSTALL 离线重核和旧版恢复持续补验；按实际影响补回归
+BROKER_PREPARE_SEMANTICS=准备阶段拒绝必须明确标为 PREPARE_REJECTED，不得伪装成安装失败/ROLLED_BACK，不创建已接受安装事务、不停正式服务、不消费安装授权；只有 INSTALL 已被接受后发生的执行故障才进入安装失败与恢复路径
+THREE_VALUE_ACCEPTANCE=区分 PASS、PROVEN_FAIL、EVIDENCE_UNAVAILABLE；证据暂不可用不等于失败，也不允许无限期伪装为成功
+PROBE_NON_INTERFERENCE=优先使用自然正式收数消息作为健康证据；必要探针必须使用隔离身份/通道，不得与正式采集 client_id 冲突、驱逐正式连接、写入 retained 状态或污染 HA Recorder/历史曲线
+CONTINUOUS_RECOVERY=旧版恢复后继续进行周期性健康补验；跨进程重启持续；等待期间不重复停服/恢复/目录切换/授权消费；不设置固定累计次数或刚性时限
+OFFLINE_INSTALL=INSTALL 重新验证本地可信材料及组件/前代/peer/执行器/授权/恢复点/容量；材料齐全且通过时允许离线开始；材料缺失或不匹配时停服前拒绝
+EXIT_CRITERIA=单组件更新/回滚符合 V1.4.1；Broker prepare reject 与 accepted-install failure 可区分；PASS/PROVEN_FAIL/EVIDENCE_UNAVAILABLE 语义闭合；探针不干扰正式收数；HA/Broker 离线 INSTALL 重核通过；旧版恢复持续补验；不撤销此前已提交事务；历史 BOTA-09.2/HA R8 证据仅按其范围继承
+EVIDENCE=受影响 HA/Broker 测试、精确包绑定、探针非干扰测试、跨重启持续补验和历史回归
 NEXT_TASK=S1-06
 STOP_BOUNDARY=真实 USB、重启、断电、部署需要单独授权
-```
+~~~
 
 ### S1-06 — 统一产品入口与只读状态
 
-```text
+~~~text
 TASK_ID=S1-06
+TASK_STATUS=NOT_STARTED
 GOAL=一个用户入口选择单组件，显示准确状态，宿主恢复独立运行
 PRECONDITIONS=S1-02～05 执行器稳定
 ACTIONS=复用现有 Manager/host IPC/HA update；增加组件选择、检查、准备、安装、只读状态；保持权限边界和旧 HA schema；重复请求不重复安装；前端失联不影响恢复
-EXIT_CRITERIA=一次只选一项；只读状态无副作用；不同组件终态不混淆；USB/维护停机/恢复状态准确显示
+EXIT_CRITERIA=一次只选一项；只读状态无副作用；不同组件终态不混淆；USB/维护停机/恢复状态准确显示；状态查询不推进事务或制造业务证据
 EVIDENCE=IPC、Manager、前端和宿主隔离测试
 NEXT_TASK=S1-07
 STOP_BOUNDARY=不新增第二套 OTA 平台或特权控制器
-```
+~~~
 
 ### S1-07 — 精确候选与实验室回归
 
-```text
+~~~text
 TASK_ID=S1-07
+TASK_STATUS=NOT_STARTED
 GOAL=绑定源码、运行包、测试和支持迁移范围
 PRECONDITIONS=S1-02～06 完成
-ACTIONS=独立源码复核、安全扫描、包入口检查；精确构建 PYZ/镜像/单元；实验室覆盖三组件独立更新/回滚、中断、A 成功 B 失败、数据保护和兼容性；归档 CI 与证据
-EXIT_CRITERIA=适用 CI/测试/构建真实通过；已知故障护栏无退化；未执行/跳过/待实机明确标记发布阻断
-EVIDENCE=source/tree、artifact SHA、manifest、CI、测试索引
+ACTIONS=独立源码复核、安全扫描、包入口检查；精确构建 PYZ/镜像/单元；实验室覆盖三组件独立更新/回滚、中断、A 成功 B 失败、数据保护、离线 INSTALL、Broker 准备拒绝/安装失败、探针非干扰、旧版恢复持续补验和兼容性；归档 CI 与证据
+EXIT_CRITERIA=适用 CI/测试/构建真实通过；已知故障护栏无退化；未执行/跳过/待实机明确标记发布阻断；COMMITTED 事务不可回滚；A 成功后 B 失败不丢失 A 版本和新数据
+EVIDENCE=source/tree、artifact SHA、manifest、CI、测试索引、跨组件隔离与恢复证据
 NEXT_TASK=S1-08
 STOP_BOUNDARY=CI pending 最多检查三次；无实机授权不伪造物理 PASS
-```
+~~~
 
 ### S1-08 — 阶段验收与证据归档
 
-```text
+~~~text
 TASK_ID=S1-08
+TASK_STATUS=NOT_STARTED
 GOAL=S1 独立闭环并为 S2 提供精确输入
 PRECONDITIONS=S1-07 候选与验证闭环
-ACTIONS=复核 V1.4 合同、差距处置、三组件独立终态/恢复、迁移兼容和证据边界；更新 Current State/Index/KF/测试索引；整理 S2 接口但不实施自更新
+ACTIONS=复核 V1.4.1 合同、差距处置、三组件独立终态/恢复、迁移兼容和证据边界；更新 Current State/Index/KF/测试索引；整理 S2 接口但不实施自更新
 EXIT_CRITERIA=无未解决源级阻断；未授权/缺环境的物理和发布债务显式阻断；无关键知识仅存聊天；下一阶段只指向 S2
 EVIDENCE=S1 closure、精确候选、测试/构建/CI/证据索引
 NEXT_TASK=S2
 STOP_BOUNDARY=不提前执行 S2、S3/R9 或 S4/R10
-```
+~~~
+
+## 5.1 V1.4.1 独立复核验收补充（保留原 S1-01～S1-08 编号）
+
+| 条件 | 归属任务 | 必须证明的结果 |
+|---|---|---|
+| Broker 准备拒绝与安装失败分离 | S1-05 | PREPARE_REJECTED 不等于 ROLLED_BACK；准备拒绝不停止服务、不消费 INSTALL 授权；接受 INSTALL 后的故障才进入恢复事务 |
+| 旧版恢复后的持续补验 | S1-04、S1-05、S1-07 | 证据不可用时保持待验证；跨进程重启继续周期取证；无累计总次数和固定超时；等待时不重复停服、恢复或重放授权；证据恢复并证明前代健康后再终态化 |
+| 探针不干扰正式收数 | S1-05、S1-07 | 自然正式消息优先；探针身份隔离；不驱逐正式 client、不写 retained、不污染 HA Recorder/历史曲线 |
+| 离线 INSTALL 重核 | S1-02、S1-05 | INSTALL 时重新验证本地签名材料、目标身份、前代/peer、兼容性、执行器、授权、恢复点和容量；材料本地齐全且通过时允许离线安装；不通过时停服前拒绝 |
+| 已提交事务保护 | S1-03、S1-07 | COMMITTED 不得回滚；进程退出、状态读取失败或 UI 断连不得降级为可回滚 |
+| A 成功后 B 失败 | S1-03、S1-07 | 只回滚 B；保留 A 已提交版本和 A 成功后产生的新数据，不恢复 A 的旧快照 |
 
 ## 6. 阶段退出条件
 
-- 所有产品写入口均执行一次单组件批准迁移。
-- 全局互斥覆盖现有组件账本；独立终态和自动恢复无跨事务撤销。
-- Manager、Broker、HA 适用独立更新/回滚/中断和兼容回归闭合。
-- 统一入口、只读状态、数据保护和 HA USB 合同符合 V1.4。
-- 适用安全扫描、源码复核、实验室验证和证据归档真实完成。
+- 所有产品写入口均执行一次单组件批准迁移；PREPARE 与 INSTALL 均重新核验本地可信材料。
+- 全局互斥覆盖现有组件账本；独立终态和自动恢复无跨事务撤销；COMMITTED 事务不可回滚。
+- A 成功后 B 失败只回滚 B，保留 A 的版本和新数据。
+- Manager、Broker、HA 适用独立更新/回滚/中断和兼容回归闭合；Broker prepare rejection 与 accepted-install failure 分离。
+- 旧版恢复后的健康补验跨进程重启持续进行，不设置累计总次数或刚性超时；等待期间不重复执行破坏性恢复动作。
+- 探针不干扰正式收数；离线 INSTALL 本地重核完整；三值验收不把证据缺失当作成功或失败。
+- 统一入口、只读状态、数据保护和 HA USB 合同符合 V1.4.1。
+- 适用安全扫描、源码复核、实验室验证和证据归档真实完成；CI pending/skip/deselect 不能冒充 PASS。
 - 未授权/未执行的实机和发布路径显式列为阻断，不冒充 PASS。
 - 关键知识均归档；下一阶段只指向 S2。
 
-S1 源码/实验室闭环与生产发布就绪分开。源级安全、自动恢复或必要实验室验证未闭合时，不得将 S1 标记 CLOSED。
+S1 源码/实验室闭环与生产发布就绪分开。源级安全、自动恢复或必要实验室验证未闭合时，不得将 S1 标记 CLOSED.
 
 ## 7. 任务链变更记录
 
 | Revision | Commit | Change | Reason | Current State synchronized |
 |---|---|---|---|---|
-| 1.0 | 本提交 | 建立正式活动任务链；取消本地仓库作为前置条件；以 GitHub 远端固定 refs 为证据 | 统一 GitHub 协作与 CI 流程，不把本地副本状态误当产品权威 | yes |
+| 1.0 | 661f8051e6caf4aa7c8604a1a8e67b7e89c87308 | 建立正式活动任务链；取消本地仓库作为前置条件；以 GitHub 远端固定 refs 为证据 | 统一 GitHub 协作与 CI 流程，不把本地副本状态误当产品权威 | yes |
+| 1.1 | 本轮 S1-01 文档归档提交 | 升级至 V1.4.1；固定唯一执行源码 commit/tree；分类 HA/Broker/Manager 源码与证据；写回六项独立复核验收条件 | V1.4.1 架构定稿及三组件差异复核完成 | pending first-head fast CI |
 
 ## 8. Current State / Handoff 绑定
 
-本计划 blob SHA 将在提交后由 GitHub 返回并复核。Current State / Index 指向该固定 blob/commit。活动源码候选仍 UNBOUND，S1-01 继续负责精确集成谱系闭环。
+Current State、State Index 和本计划使用相同 V1.4.1 架构提交、S1 计划 blob、唯一实施分支、执行源码 commit/tree、历史证据范围和 CI pending 记录。handoff 指向同一分支与本计划；恢复会话时先重新读取 PR #12 最新 head，不把文档归档提交误作产品源码提交。
 
-```text
+~~~text
 MASTER_TASK_DOCUMENT=docs/development/N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md
 MASTER_TASK_DOCUMENT_SHA=SEE_CURRENT_STATE_EXACT_BLOB_BINDING
-ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE
+ARCHITECTURE_HEAD=efd9865e34d16a748b079d99735e72054912a9e0
+IMPLEMENTATION_BRANCH=integrate/n3w-t1-ota-v1-4-s1-clean-successor-20261130
+IMPLEMENTATION_PR=12
+ACTIVE_EXECUTION_SOURCE_HEAD=a93987d29254470770949f13c435382611190f48
+ACTIVE_EXECUTION_SOURCE_TREE=7eafb4196b783b1aed9aae6db2707230f00e4560
 CURRENT_TASK_ID=S1-01
 NEXT_TASK_ID=S1-01
 TASK_CHAIN_STATUS=ALIGNED
-ACTIVE_EXECUTION_SOURCE_HEAD=UNBOUND
+S1_01_STATUS=IN_PROGRESS_DOCUMENTS_ARCHIVED_AWAITING_FAST_CI
+S1_02_STATUS=NOT_STARTED
+PR12_CI_LAST_OBSERVED=23_SUCCESS_4_PENDING_4_SKIPPED_0_FAILURE
+PR12_CI_LAST_OBSERVED_AT=2026-11-30T09:01:27Z
+PR12_CI_POLL_LIMIT=3_REACHED
+MOTA_EXECUTION=STOPPED_HISTORICAL_ONLY
 ARCHITECTURE_MERGED_TO_MAIN=false
 PR8_MERGE_AUTHORIZATION=NOT_GRANTED
 T1_ACCESS=false
@@ -221,4 +355,4 @@ BOARD_ACCESS=false
 PRODUCT_SOURCE_MUTATION=false
 MERGE=false
 RELEASE=false
-```
+~~~
