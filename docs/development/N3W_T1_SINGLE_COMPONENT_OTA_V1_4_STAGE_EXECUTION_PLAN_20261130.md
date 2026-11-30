@@ -56,7 +56,7 @@ RELEASE=false
 3. HA R8 固定归档为 67698521...，产品源码为 8bf8a94...；A2 证据是 408 HA updater pytest passed / 1 skipped、35 Manager OTA tests passed、9 安全单测通过及精确 PYZ 绑定。pre-R9 两项 false-failure 修复有本地等效验证，但物理跟进未闭合。
 4. 历史 MOTA 远端分支只比 Broker 归档增加四份 MOTA 文档；未发现远端已提交的多组件规划器实现。MOTA-02～09 停止执行，历史分支、提交和证据保留，不恢复旧授权。
 5. main 与 Broker 分支从共同祖先比较：main 变更 23 路径，Broker 变更 252 路径；main 独有 19、Broker 独有 248、重叠且内容不同 4，重叠产品源码为零。四个冲突文档为 Current State、State Index、Project Working Context、Stage Execution Plan Template。Broker 相对共同祖先无文件删除。此为文件树级证据，不等于集成、构建或运行验证。
-6. HA R8 与 Broker 产品源码之间有 35 个非文档差异，必须按实际模块、包、测试及接口影响审查；不能将两个历史 PASS 自动合并成当前候选 PASS。
+6. HA R8 与 Broker 产品源码之间有 37 个非文档差异，经精确文件树复核，差异共 63 个路径，其中 37 个非文档路径：16 个 HA/Updater/恢复/既有回归相关路径，21 个 Broker 引擎、配置、systemd、测试与历史执行器路径。必须按实际模块、包、测试及接口影响审查；不能将两个历史 PASS 自动合并成当前候选 PASS。
 7. 操作员提供的 Mac 工作区 HEAD b6f506f... 是 Broker 最新归档的祖先，落后 52 commits；另两个本地分支 de7748da...、b42fd471... 也均为 Broker 归档祖先。未取得完整本地 status / ignored / untracked 输出，因此不声称本地工作区干净。旧工作区不被修改、删除或重置，也不作为远端 S1 源码权威。
 
 ## 3. 目标与范围
