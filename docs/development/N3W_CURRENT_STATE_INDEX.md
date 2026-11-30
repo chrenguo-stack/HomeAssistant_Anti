@@ -1,6 +1,6 @@
 ## Current T1 Core Stack OTA authority index — V1.4 / S1 (2026-11-30)
 
-- Current accepted stack authority: [t1-core-stack-current.json](../../infra/n3w-t1/production/t1-core-stack-current.json), product source `5b32e1ae82104a42f9e4e6907fe44d9172e87615`; Manager `local/greenhouse-manager:fresh-5b32e1ae8210`; Home Assistant `local/n3w-homeassistant:2026.10.0-0c73235a`; Broker `local/n3w-mosquitto:2.1.2-3184566d`; live state `APPLIED_ACCEPTED`.
+- Current accepted stack authority: [t1-core-stack-current.json](../../infra/n3w-t1/production/t1-core-stack-current.json), product source `5b32e1ae82104a42f9e4e6907fe44d9172e87615`; Manager `local/greenhouse-manager:fresh-5b32e1ae8210`; Home Assistant `local/n3w-homeassistant:2026.10.0-0c73235a`; Broker `local/n3w-mosquitto:2.1.2-3184566d`; live state `APPLIED_ACCEPTED` (live upgrade accepted).
 - Historical clean reference: source `24382caae4a1f5d459297f86e8d18f10a848ca64`; Manager `local/greenhouse-manager:fresh-24382caae4a1`.
 
 
