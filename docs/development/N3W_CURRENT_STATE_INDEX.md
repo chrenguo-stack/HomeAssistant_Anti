@@ -4,9 +4,10 @@
 
 - Sole current OTA product architecture: [T1 Core Stack OTA V1.4](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4_20261130.md), fixed commit 338acf7c2b935a5643696363011c4b09585acc4b, blob ce0612ae183bb4ac315b528d90f1bdb9d7ea8c8e.
 - V1.4 archive PR: [#8](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/8), OPEN / DRAFT / MERGEABLE / NOT MERGED. Do not describe main as already switched.
-- Master task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_STAGE_EXECUTION_PLAN_20261130.md), blob 635e50ca482e0931f95d555b2079f2686050b291, version 1.0, ACTIVE on the S1 review branch.
+- Master task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_STAGE_EXECUTION_PLAN_20261130.md), blob 6e290015a3b3f734cbe3156cb746800934495d78, version 1.0, ACTIVE on the S1 review branch.
 - Current coordinate: S1 / S1-01 source successor binding; next S1-02 only after S1-01 exit criteria pass. TASK_ALIGNMENT=PASS.
 - Fixed product evidence: Broker archive bf98149da1c4d7cf997c87525fb76e7859825b15; Broker product source dc64425087557fa3d6c3d9e099aa6ba9b8fa980b; HA R8 archive 676985216d6b653ff790d9f1109d0bc48ef15bf2; HA product source 8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85.
+- Current regression ledger: KNOWN_FAILURES_AND_REGRESSION_GUARDS.md from Broker archive bf98149... (blob a9b20fc51714c20968cd013306ebf6e21d2f90db), through KF-159; BOTA-09.2 two scoped findings remain unnumbered pending registry reconciliation.
 - BOTA-09.2 remains CLOSED_PASS_SCOPED_LAB with remote CI DEFERRED_NOT_PASS; HA pre-R9 physical follow-up remains open; historical MOTA implementation is stopped.
 - S1 integration candidate and ACTIVE_EXECUTION_SOURCE_HEAD remain UNBOUND. No product source modification, T1 access, merge, or release is implied.
 - GitHub is the durable shared workspace. The old Mac clone is not source authority and is not being reset, deleted, recloned or modified.

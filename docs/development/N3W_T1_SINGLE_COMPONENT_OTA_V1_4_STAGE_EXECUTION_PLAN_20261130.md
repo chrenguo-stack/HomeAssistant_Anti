@@ -69,7 +69,7 @@ RELEASE=false
 - Current State / Index：不把 Broker 分支的大型历史快照直接覆盖到 main 的精简状态文件；将 Broker Current State / Index 完整快照作为只读历史归档，现行 Current State / Index 只绑定 V1.4 和 S1 当前坐标，并引用 BOTA-09.2 精确 closure。
 - Project Working Context：以 main 最新治理版本为基础，更新 V1.4 当前架构指针；只选择性吸收 V1.4 仍保留的稳定容量/恢复约束，不回退 main 的 handoff V1.5、Stage Plan 与本地开发治理规则。
 - Stage Execution Plan Template：保留 main 的空白通用模板；将 Broker 模板中已关闭的 R8 活动计划实例独立归档为历史计划文件，保留原始提交/blob 引用，不把已关闭实例继续放在通用模板内。
-- KNOWN_FAILURES：该文件不是四个内容冲突文件；Broker 版本包含 BOTA-09.2 scoped findings，应作为候选最新版本逐项核对后继承，保持未分配 KF 编号的两项 BOTA finding 不擅自编号。
+- KNOWN_FAILURES：该文件不是四个内容冲突文件；本 review branch 已直接继承 Broker 精确文件 blob a9b20fc51714c20968cd013306ebf6e21d2f90db（固定来源 bf98149...）。相对 main 为 +73/-1，增加 BOTA-09.2 两项 scoped findings、Colima/Docker Hub 与 native Linux 环境记录、KF-143 至 KF-159，并修订 KF-078。两项 BOTA finding 仍保持未分配 KF 编号，不擅自编号。
 - 其余 Broker-only 文档、BOTA 证据、HA pre-R9 closure、测试与执行包均保留原始历史路径；执行包不因此获得重新执行授权。
 
 
