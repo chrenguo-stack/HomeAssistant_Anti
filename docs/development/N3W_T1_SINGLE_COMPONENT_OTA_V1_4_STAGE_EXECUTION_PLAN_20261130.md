@@ -56,8 +56,21 @@ RELEASE=false
 3. HA R8 固定归档为 67698521...，产品源码为 8bf8a94...；A2 证据是 408 HA updater pytest passed / 1 skipped、35 Manager OTA tests passed、9 安全单测通过及精确 PYZ 绑定。pre-R9 两项 false-failure 修复有本地等效验证，但物理跟进未闭合。
 4. 历史 MOTA 远端分支只比 Broker 归档增加四份 MOTA 文档；未发现远端已提交的多组件规划器实现。MOTA-02～09 停止执行，历史分支、提交和证据保留，不恢复旧授权。
 5. main 与 Broker 分支从共同祖先比较：main 变更 23 路径，Broker 变更 252 路径；main 独有 19、Broker 独有 248、重叠且内容不同 4，重叠产品源码为零。四个冲突文档为 Current State、State Index、Project Working Context、Stage Execution Plan Template。Broker 相对共同祖先无文件删除。此为文件树级证据，不等于集成、构建或运行验证。
+6. HA R8 产品源码 8bf8a94... 至 Broker 产品源码 dc644250... 的精确递归文件树差异为 63 个路径，其中 37 个非文档路径：16 个 HA / Updater / recovery / regression 路径，21 个 Broker engine / config / systemd / test / historical executor 路径。旧草案中的 35 项估计已纠正。HA 源码是 Broker 产品源码的祖先，Broker 产品源码继承 HA R8 后增加了 Broker 能力和 HA pre-R9 两项 false-failure 修复；仍须逐项复核，不将两侧历史 PASS 自动合并成当前候选 PASS。
 6. HA R8 与 Broker 产品源码之间有 37 个非文档差异，经精确文件树复核，差异共 63 个路径，其中 37 个非文档路径：16 个 HA/Updater/恢复/既有回归相关路径，21 个 Broker 引擎、配置、systemd、测试与历史执行器路径。必须按实际模块、包、测试及接口影响审查；不能将两个历史 PASS 自动合并成当前候选 PASS。
 7. 操作员提供的 Mac 工作区 HEAD b6f506f... 是 Broker 最新归档的祖先，落后 52 commits；另两个本地分支 de7748da...、b42fd471... 也均为 Broker 归档祖先。未取得完整本地 status / ignored / untracked 输出，因此不声称本地工作区干净。旧工作区不被修改、删除或重置，也不作为远端 S1 源码权威。
+
+
+### S1-01 integration candidate — recommended disposition (read-only; not executed)
+
+- 建议以本 S1 review branch 为候选第一父提交，使用 Broker 归档 bf98149... 作为第二父提交，建立独立 source-successor/integration branch；不直接合并 PR #7，也不直接改 main。
+- 该集成属于重要分支合并，尚未执行；必须取得用户明确授权后才能创建两父 merge commit。当前仅完成只读文件树与源码谱系审查。
+- 产品源码处理：保留 Broker 归档内的 37 个非文档差异（16 个 HA/Updater/recovery/regression、21 个 Broker engine/config/systemd/tests/historical executors），与 HA R8 源码祖先关系一致；对实际入口、PYZ、systemd、manifest、测试和包可达性做后续 exact review。
+- Current State / Index：不把 Broker 分支的大型历史快照直接覆盖到 main 的精简状态文件；将 Broker Current State / Index 完整快照作为只读历史归档，现行 Current State / Index 只绑定 V1.4 和 S1 当前坐标，并引用 BOTA-09.2 精确 closure。
+- Project Working Context：以 main 最新治理版本为基础，更新 V1.4 当前架构指针；只选择性吸收 V1.4 仍保留的稳定容量/恢复约束，不回退 main 的 handoff V1.5、Stage Plan 与本地开发治理规则。
+- Stage Execution Plan Template：保留 main 的空白通用模板；将 Broker 模板中已关闭的 R8 活动计划实例独立归档为历史计划文件，保留原始提交/blob 引用，不把已关闭实例继续放在通用模板内。
+- KNOWN_FAILURES：该文件不是四个内容冲突文件；Broker 版本包含 BOTA-09.2 scoped findings，应作为候选最新版本逐项核对后继承，保持未分配 KF 编号的两项 BOTA finding 不擅自编号。
+- 其余 Broker-only 文档、BOTA 证据、HA pre-R9 closure、测试与执行包均保留原始历史路径；执行包不因此获得重新执行授权。
 
 ## 3. 目标与范围
 
