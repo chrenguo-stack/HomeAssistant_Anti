@@ -13,6 +13,7 @@ import n3w_t1_core_updater as updater_cli
 import n3w_t1_core_updater_a1_policy as policy_mod
 import n3w_t1_core_updater_host as hostmod
 import n3w_t1_core_updater_v2 as core
+from n3w_t1_core_updater_release_contract import ReleasePin
 from n3w_t1_core_updater_v2_common import (
     A1_CLASSIFICATION_SHA256,
     APPLY_CONFIRMATION_V2,
@@ -35,7 +36,7 @@ from n3w_t1_core_updater_v2_state import V2StateStore
 
 def stub_release_admission(*_args, **_kwargs):
     """These fixtures exercise the engine with synthetic archives, below signed admission."""
-    return "a" * 64, core.ReleasePin(1, "b" * 64, "c" * 64, "d" * 64)
+    return "a" * 64, ReleasePin(1, "b" * 64, "c" * 64, "d" * 64)
 
 
 @pytest.fixture(autouse=True)

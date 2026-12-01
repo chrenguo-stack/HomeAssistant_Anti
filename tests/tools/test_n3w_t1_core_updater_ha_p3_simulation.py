@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 
 import n3w_t1_core_updater_v2 as core
+from n3w_t1_core_updater_release_contract import ReleasePin
 from n3w_t1_core_updater_v2_common import (
     A1_CLASSIFICATION_SHA256,
     APPLY_CONFIRMATION_V2,
@@ -249,7 +250,7 @@ def _baseline(host: P3Host) -> UpgradeBaseline:
 
 class _P3SimulationUpdater(core.MultiComponentCoreUpdater):
     def _recheck_install_admission(self, *_args, **_kwargs):
-        return "a" * 64, core.ReleasePin(1, "b" * 64, "c" * 64, "d" * 64)
+        return "a" * 64, ReleasePin(1, "b" * 64, "c" * 64, "d" * 64)
 
     def _require_manager_target(self, target: ComponentTarget) -> None:
         if target.component != "homeassistant":

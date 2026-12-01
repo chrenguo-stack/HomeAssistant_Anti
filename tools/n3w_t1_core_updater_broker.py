@@ -5,6 +5,7 @@ import os
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -175,6 +176,17 @@ class BrokerOtaEngine:
                 raise UpdaterV2Error(f"baseline_runtime_contract_drift:{name}")
         self.policy.validate_baseline("broker", policy_doc, baseline.a1_hard_authority)
 
+    def _verify_signed_prepare(
+        self, target: ComponentTarget, baseline_sha: str, pre: dict[str, Any], archive: Path,
+    ) -> dict[str, Any]:
+        from n3w_t1_core_updater_release_contract import LocalComponentInstall
+
+        admission = LocalComponentInstall.read(self.store.root, target, baseline_sha, pre)
+        release = admission.verify_prepare(
+            target, archive, lambda required: self.host.image_storage_available_bytes() >= required,
+        )
+        return {"signed_release": asdict(release.pin), "signed_prepare_sha256": admission.transaction_id}
+
     def prepare(
         self,
         target: ComponentTarget,
@@ -191,7 +203,6 @@ class BrokerOtaEngine:
             raise UpdaterV2Error("broker_target_tar_invalid")
 
         with self.store.lock():
-            self.store.prepare_new()
             adapter = adapter_for("broker")
             pre = self.host.inspect_v2()
             self.host.assert_mutation_safe("broker")
@@ -207,6 +218,9 @@ class BrokerOtaEngine:
             if predecessor_id != pre["runtime"]["broker"]["image_id"]:
                 raise UpdaterV2Error("predecessor_image_authority_drift")
 
+            baseline_sha = sha256_bytes(canonical(baseline.public()))
+            signed_binding = self._verify_signed_prepare(target, baseline_sha, pre, tar_path)
+            self.store.prepare_new()
             pre_volumes = list(self.host.docker_volume_names())
             tx = new_broker_transaction(
                 predecessor_image=predecessor,
@@ -219,9 +233,10 @@ class BrokerOtaEngine:
                 pre_peer_runtime=adapter.peer_runtime_authority(pre),
                 pre_docker_volumes=pre_volumes,
                 target_document=target.public(),
-                baseline_sha256=sha256_bytes(canonical(baseline.public())),
+                baseline_sha256=baseline_sha,
                 max_acceptance_attempts=max_acceptance_attempts,
             )
+            tx.update(signed_binding)
             tx = self.store.write(tx)
 
             # B2: verify tar, check dynamic / capacity, load target (keeping predecessor!)
@@ -310,6 +325,30 @@ class BrokerOtaEngine:
             finally:
                 self.host.release_component_guard()
 
+    def _recheck_install_admission(
+        self, tx: dict[str, Any], pre: dict[str, Any], authorization_id: str,
+    ) -> None:
+        from n3w_t1_core_updater_release_contract import LocalComponentInstall
+
+        target = ComponentTarget.from_document(tx["target"])
+        admission = LocalComponentInstall.read(self.store.root, target, tx["baseline_sha256"], pre)
+        if (
+            tx.get("signed_prepare_sha256") != admission.transaction_id
+            or tx.get("signed_release") != asdict(admission.prepared)
+        ):
+            raise UpdaterV2Error("signed_release_broker_preparation_drift")
+        backup_size = measure_broker_data(
+            self.broker_data_dir, expected_owner=self.expected_broker_owner,
+        )["total_bytes"]
+        required_backup = required_bytes_for_backup(backup_size)
+        admission.verify_install(
+            target, admission.archive_path(), authorization_id=authorization_id,
+            consumed=self.store.was_authorization_consumed(sha256_bytes(authorization_id.encode("utf-8"))),
+            recovery_ready=pre["runtime"]["broker"]["image_id"] == tx["predecessor_image_id"],
+            archive_capacity=lambda _: self.host.root_available_bytes(self.store.root) >= required_backup,
+            transaction_id=tx["transaction_id_sha256"],
+        )
+
     def _install_locked(
         self,
         tx: dict[str, Any],
@@ -328,6 +367,7 @@ class BrokerOtaEngine:
         if self.host.image_id(tx["target_image"]) != tx["target_runtime_image_id"]:
             raise UpdaterV2Error("broker_target_image_missing")
 
+        self._recheck_install_admission(tx, pre, authorization_id)
         tx["authorization_claimed"] = True
         tx["authorization_consumed"] = True
         tx["authorization_id_sha256"] = sha256_bytes(authorization_id.encode("utf-8"))

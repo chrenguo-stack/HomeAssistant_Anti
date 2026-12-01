@@ -39,6 +39,13 @@ from n3w_t1_core_updater_v2_common import (
 )
 
 
+@pytest.fixture(autouse=True)
+def simulated_release_admission(monkeypatch):
+    """Existing engine/recovery scenarios exercise synthetic, unsigned archives."""
+    monkeypatch.setattr(BrokerOtaEngine, "_verify_signed_prepare", lambda *args, **kwargs: {})
+    monkeypatch.setattr(BrokerOtaEngine, "_recheck_install_admission", lambda *args, **kwargs: None)
+
+
 PRED_IMAGE = "local/n3w-mosquitto:2.1.2-3184566d"
 PRED_ID = "sha256:" + "a" * 64
 TARGET_IMAGE = "local/n3w-mosquitto:2.1.4-abcdef01"

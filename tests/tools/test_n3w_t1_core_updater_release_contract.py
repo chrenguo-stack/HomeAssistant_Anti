@@ -517,3 +517,73 @@ def test_manager_product_apply_requires_offline_signed_admission(signer, tmp_pat
         assert result["status"] == "PASS"
         assert store.read()["signed_release"]["release_id"] == release.pin.release_id
         assert host.events == ["quiesce:manager", "rewrite:manager", "activate:manager", "release-guard"]
+
+
+@pytest.mark.parametrize(("fault", "reason"), [
+    (None, None),
+    ("unsigned_prepare", "unprotected_install_archive"),
+    ("legacy_prepared", "broker_preparation_drift"),
+    ("signature_changed", "signature_invalid"),
+    ("wrong_transaction", "install_authorization_invalid"),
+    ("backup_capacity", "capacity_insufficient"),
+])
+def test_broker_product_prepare_and_install_recheck_signed_material(signer, tmp_path, monkeypatch, fault, reason):
+    from n3w_t1_core_updater_broker import BrokerOtaEngine
+    from n3w_t1_core_updater_broker_state import B3, B10A
+    from n3w_t1_core_updater_v2_common import APPLY_CONFIRMATION_V2
+    from test_n3w_t1_core_updater_broker_engine import (
+        PRED_IMAGE, TARGET_IMAGE, _dummy_creds, _FakePolicy, _pass_acceptance, _setup_fixture,
+    )
+
+    host, store, data_dir, target, baseline, unsigned, run_dir = _setup_fixture(tmp_path)
+    host.image_storage_available_bytes = lambda: host.root_free_bytes
+    target = replace(target, target_archive_sha256=sha256_bytes(image_archive(TARGET_IMAGE)))
+    target, destination, release, _ = write_install_bundle(
+        store.root, target, host.inspect_v2(), canonical_sha256(baseline.public()), signer,
+    )
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
+        expected_broker_owner=None, volatile_run_dir=run_dir, acceptance_fn=_pass_acceptance,
+        credentials_loader=_dummy_creds, require_root=False,
+    )
+
+    def no_network(*args, **kwargs):
+        pytest.fail("Broker OTA attempted a network connection in the local simulation")
+
+    monkeypatch.setattr(socket, "create_connection", no_network)
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    if fault == "unsigned_prepare":
+        with pytest.raises(UpdaterV2Error, match=reason):
+            engine.prepare(target, baseline, unsigned)
+        assert store.read() is None
+        assert TARGET_IMAGE not in host.images
+        assert host.quiesce_calls == 0
+        return
+
+    assert engine.prepare(target, baseline, destination / "archive.tar")["phase"] == B3
+    assert host.quiesce_calls == 0
+    tx = store.read()
+    transaction_id = tx["transaction_id_sha256"] if fault != "wrong_transaction" else "0" * 64
+    authorization = "N3W_T1_CORE_UPDATER_BROKER_OFFLINE_TEST"
+    write_install_authorization(destination, release, transaction_id, authorization)
+    if fault == "legacy_prepared":
+        tx.pop("signed_release")
+        tx.pop("signed_prepare_sha256")
+        store.write(tx)
+    elif fault == "signature_changed":
+        (destination / "release.json.sig").write_bytes(b"x" * 64)
+    elif fault == "backup_capacity":
+        host.root_free_bytes = 0
+
+    if reason:
+        with pytest.raises(UpdaterV2Error, match=reason):
+            engine.install(authorization_id=authorization, confirmation=APPLY_CONFIRMATION_V2)
+        assert store.read()["phase"] == B3
+        assert store.read()["authorization_consumed"] is False
+        assert host.quiesce_calls == 0
+        assert host.binding == PRED_IMAGE
+    else:
+        result = engine.install(authorization_id=authorization, confirmation=APPLY_CONFIRMATION_V2)
+        assert result["phase"] == B10A
+        assert host.binding == TARGET_IMAGE
+        assert store.read()["authorization_consumed"] is True

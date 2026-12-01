@@ -346,18 +346,31 @@ class BrokerStateStore:
     def read(self) -> dict[str, Any] | None:
         if not self._existing_root() or not self.path.exists():
             return None
-        if self.path.is_symlink() or not self.path.is_file():
+        return self._read_transaction(self.path)
+
+    def _read_transaction(self, path: Path) -> dict[str, Any]:
+        if path.is_symlink() or not path.is_file():
             raise UpdaterV2Error("broker_tx_invalid")
-        meta = self.path.stat()
+        meta = path.stat()
         if stat.S_IMODE(meta.st_mode) != 0o600:
             raise UpdaterV2Error("broker_tx_metadata_invalid")
         if meta.st_uid != os.getuid():
             raise UpdaterV2Error("broker_tx_owner_invalid")
         try:
-            doc = json.loads(self.path.read_text(encoding="utf-8"))
+            doc = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError) as error:
             raise UpdaterV2Error("broker_tx_invalid") from error
         return validate_broker_transaction(doc)
+
+    def was_authorization_consumed(self, authorization_sha256: str) -> bool:
+        if not self.history.exists() and not self.history.is_symlink():
+            return False
+        self._validate_private_dir(self.history)
+        for path in self.history.glob("*-broker-*.json"):
+            document = self._read_transaction(path)
+            if document["authorization_consumed"] and document.get("authorization_id_sha256") == authorization_sha256:
+                return True
+        return False
 
     def _archive_active(self, document: dict[str, Any]) -> Path:
         self._ensure_dir(self.history)

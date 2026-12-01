@@ -542,11 +542,43 @@ class LocalComponentInstall:
             policy["minimum_index_sequence"],
         )
 
+    def _require_target(self, release: ComponentRelease, target: ComponentTarget) -> None:
+        if (
+            release.component != target.component or release.target_image != target.target_image_ref
+            or release.platform != target.target_platform or release.archive_sha256 != target.target_archive_sha256
+        ):
+            raise UpdaterV2Error("signed_release_install_target_drift")
+
+    def archive_path(self) -> Path:
+        return self.directory / "archive.tar"
+
+    def verify_prepare(
+        self, target: ComponentTarget, archive_path: Path, archive_capacity: Callable[[int], bool],
+    ) -> ComponentRelease:
+        if archive_path != self.archive_path():
+            raise UpdaterV2Error("signed_release_unprotected_install_archive")
+        release = verify_component_release(
+            self.metadata, key=self.key, minimum_sequence=self.minimum_sequence,
+            updater_version=CHECKER_VERSION, updater_capabilities=CHECKER_CAPABILITIES,
+        )
+        self._require_target(release, target)
+        if release.pin != self.prepared:
+            raise UpdaterV2Error("signed_release_prepared_pin_mismatch")
+        if release.predecessor_runtime_sha256 != self.predecessor_runtime_sha256:
+            raise UpdaterV2Error("signed_release_predecessor_drift")
+        if release.compatibility_sha256 != self.compatibility_sha256:
+            raise UpdaterV2Error("signed_release_compatibility_unverified")
+        with _open_local_file(archive_path, protected=True) as archive:
+            if archive_capacity(release.verify_archive(archive)) is not True:
+                raise UpdaterV2Error("signed_release_capacity_insufficient")
+        require_unexpired(release.expires_at_unix)
+        return release
+
     def verify_install(
         self, target: ComponentTarget, archive_path: Path, *, authorization_id: str, consumed: bool,
-        recovery_ready: bool, archive_capacity: Callable[[int], bool],
+        recovery_ready: bool, archive_capacity: Callable[[int], bool], transaction_id: str | None = None,
     ) -> ComponentRelease:
-        if archive_path != self.directory / "archive.tar":
+        if archive_path != self.archive_path():
             raise UpdaterV2Error("signed_release_unprotected_install_archive")
         intent = sha256_bytes(authorization_id.encode("utf-8"))
         grant = signed_object(
@@ -554,7 +586,8 @@ class LocalComponentInstall:
             AUTHORIZATION_SCHEMA, {"transaction_id", "release", "intent_sha256", "expires_at_unix"},
         )
         facts = InstallFacts(
-            self.transaction_id, intent, self.prepared, self.predecessor_runtime_sha256,
+            self.transaction_id if transaction_id is None else transaction_id,
+            intent, self.prepared, self.predecessor_runtime_sha256,
             self.compatibility_sha256,
             InstallAuthorization(grant["transaction_id"], _release_pin(grant["release"]),
                                  grant["intent_sha256"], grant["expires_at_unix"], consumed),
@@ -566,9 +599,5 @@ class LocalComponentInstall:
                 updater_version=CHECKER_VERSION, updater_capabilities=CHECKER_CAPABILITIES,
                 archive_capacity=archive_capacity,
             )
-        if (
-            release.component != target.component or release.target_image != target.target_image_ref
-            or release.platform != target.target_platform or release.archive_sha256 != target.target_archive_sha256
-        ):
-            raise UpdaterV2Error("signed_release_install_target_drift")
+        self._require_target(release, target)
         return release

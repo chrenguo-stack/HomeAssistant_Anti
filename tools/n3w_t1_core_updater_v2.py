@@ -4,11 +4,10 @@ import os
 import time
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from n3w_t1_core_updater_a1_policy import A1Policy, LocalA1Policy
 from n3w_t1_core_updater_components import adapter_for
-from n3w_t1_core_updater_release_contract import LocalComponentInstall, ReleasePin
 from n3w_t1_core_updater_v2_common import (
     APPLY_CONFIRMATION_V2,
     AUTHORIZATION_ID,
@@ -28,6 +27,9 @@ from n3w_t1_core_updater_v2_common import (
     validate_component_candidate,
 )
 from n3w_t1_core_updater_v2_state import V2StateStore
+
+if TYPE_CHECKING:
+    from n3w_t1_core_updater_release_contract import ReleasePin
 
 
 class MultiComponentCoreUpdater:
@@ -404,6 +406,8 @@ class MultiComponentCoreUpdater:
         self, target: ComponentTarget, archive: Path, pre: dict[str, Any], *, baseline_sha: str,
         authorization_id: str, authorization_sha: str, predecessor_available: bool, target_present: bool,
     ) -> tuple[str, ReleasePin]:
+        from n3w_t1_core_updater_release_contract import LocalComponentInstall
+
         admission = LocalComponentInstall.read(self.store.root, target, baseline_sha, pre)
         release = admission.verify_install(
             target, archive, authorization_id=authorization_id,

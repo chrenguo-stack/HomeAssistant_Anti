@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import n3w_t1_core_updater_v2 as core
+from n3w_t1_core_updater_release_contract import ReleasePin
 from n3w_t1_core_updater_v2_common import (
     APPLY_CONFIRMATION_V2,
     ROLLBACK_CONFIRMATION_V2,
@@ -260,7 +261,7 @@ def test_u1_v2_exact_package_against_frozen_pre_u1_reference(
     monkeypatch.setattr(core.os, "geteuid", lambda: 0)
     monkeypatch.setattr(
         updater, "_recheck_install_admission",
-        lambda *args, **kwargs: ("a" * 64, core.ReleasePin(1, "b" * 64, "c" * 64, "d" * 64)),
+        lambda *args, **kwargs: ("a" * 64, ReleasePin(1, "b" * 64, "c" * 64, "d" * 64)),
     )
     applied = updater.apply(
         target,

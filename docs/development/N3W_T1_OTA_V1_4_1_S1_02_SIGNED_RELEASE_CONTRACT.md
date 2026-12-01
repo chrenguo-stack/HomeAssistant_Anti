@@ -44,3 +44,7 @@ Manager 的 Generic V2 `apply` 在原事务锁内读取宿主准备材料，重�
 | `install-authorization.json` | `gh.n3w-t1-ota-install-authorization/1`。字段 `transaction_id`、`release`、`intent_sha256` 和 `expires_at_unix` 绑定一次安装。持久事务和历史保留已消费授权摘要。 |
 
 准备方使用同一宿主锁更新材料，目录和文件仅允许宿主所有者访问。实际运行组合和服务所有权由宿主观测核对。Manager 的恢复准入要求精确前代镜像仍可用且绑定为动态，兼容性证据必须证明镜像回退无需数据库、配置或运行模板迁移。需要载入目标镜像时，使用 Docker 存储的实测可用空间核对归档和层大小。
+
+## Broker 产品入口
+
+Broker 使用同一准备材料布局，组件目录为 `signed-releases/broker/`。 `broker-prepare` 在写入事务和载入镜像前验证签名、当前组合、兼容性、归档和镜像空间，并在 B3 事务保留准备记录摘要及发布绑定。 `broker-install` 在原事务锁内读取 B3 记录，重核同一组材料和已载入镜像身份，然后验证绑定到 Broker 事务 ID 的授权。需要先以当前文件度量确认备份空间。停服后仍按原恢复流程创建并验证一致性备份。
