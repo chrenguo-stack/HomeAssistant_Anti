@@ -33,3 +33,16 @@ EV-20261201-022 记录此检查点。下一步是用静止和动态容量证据�
 - Manager source、exact-manager-slice、KF-144 successor package 和 pre-U1 V2 simulation 均通过。[Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46606492511)
 - HA source 和 exact-binding 均通过。后者验证了冻结 HA 归档。[HA target-binding](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46606492595)
 - 独立 HA exact-artifact 作业跳过。当前权威、仓库安全、快速源码/精确闭环及 T1 部署门禁检查均通过。作业与工件摘要归档为 EV-20261201-024。[独立 HA exact-artifact](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46606492262)
+
+## Manager 静止备份接入与本机恢复
+
+源码 `949e41267c9423bb58c298d14b28ad3d3ddad42f`，tree `f8c8ff08de6f8997f6732ac932a06c4afbe19873`。Manager INSTALL 先核对已加载的启动条件及包能力，再认领现有 Generic V2 事务。安装停止 Manager/HA 的共享服务后核对停服和 Docker 写入者，以本笔事务和目录角色为两份加密归档绑定身份。生产路径沿用宿主系统根密钥。
+
+- 计数使用与加密写入相同的归档流。SQLite 核验副本、加密输出、前代恢复暂存分别检查实际可用空间，并核对共用文件系统上的空间重叠。备份完成后核对归档实写大小、认证摘要与绑定目录。两个恢复点进入同一账本后，才允许发布目标绑定并启动新版。
+- Manager 事务的服务启动条件需要持有进程提供一次性许可，同时验证阶段、镜像引用和本机镜像 ID。缺席或错误许可会阻止启动。已准备的临时归档或残留许可本身不能授权继续。
+- 只要新版尚未写入，空间不足和备份中断路径使用原数据启动旧版。测试从备份中断后的持久记录通过显式 `rollback` 继续，旧版健康验证后才写 `ROLLED_BACK`。
+- 新版写入后失败，先停止必要服务，再用已认证备份恢复两个 Manager 目录。逐目录持久保存暂存 inode 和发布进度，故障注入中断于交换后、发布记录写入前。恢复据实认领已发布目录，避免重复交换。恢复后的 SQLite 主库、WAL、SHM 和最后一笔记录均通过读回；HA/Broker 保留原镜像身份。
+- 改写过的加密归档会拒绝恢复。旧版无法安全启动时事务保持待恢复状态。加密归档和换出的失败目标数据保留在本笔私有目录。
+- 完整回归覆盖 28 个源测试文件，共 605 项通过。冻结 HA 工件用例本地跳过。另对源码构建的恢复 pyz 运行 `--manager-recovery-capability`，确认归档中可加载 Manager 启动守卫。初次完整回归在 `1123513a` 通过 602 项，3 个历史 HA 模拟失败，1 项跳过。根因是通过测试入口运行的历史 HA Generic V2 路径调用了新的 Manager 备份钩子。修正后，Manager 与历史 HA 的 14 项定向场景通过。
+
+EV-20261201-025 和 EV-20261201-026 分别记录初次回归和修正后回归。当前仍需完成开机、定时的自动接管和前代健康证据持续补验。所有数据与中断场景均来自隔离宿主模拟。
