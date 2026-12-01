@@ -361,7 +361,10 @@ class MultiComponentCoreUpdater:
             "actions": [
                 "verify_or_load_exact_target_image",
                 f"quiesce_{target.component}_production_owner",
-                "verify_quiesced_manager_data_backup_and_restore_capacity",
+                *(
+                    ["verify_quiesced_manager_data_backup_and_restore_capacity"]
+                    if target.component == "manager" else []
+                ),
                 *(
                     [f"converge_{target.component}_runtime_template"]
                     if predecessor_mode == "legacy_static"
@@ -463,8 +466,10 @@ class MultiComponentCoreUpdater:
             target.target_image_ref, tar_path, target.target_archive_sha256,
         ) != target_prestate:
             raise UpdaterV2Error("signed_release_target_image_conflict")
-        self.host.require_manager_recovery_guard()
-        manager_data = self.host.manager_data_recovery(self.store.root).capture()
+        manager_data = None
+        if target.component == "manager":
+            self.host.require_manager_recovery_guard()
+            manager_data = self.host.manager_data_recovery(self.store.root).capture()
         self.store.prepare_new()
         tx = {
             "schema": TX_SCHEMA_V2,
@@ -492,8 +497,9 @@ class MultiComponentCoreUpdater:
             "target": target.public(),
             "started_at_unix": int(time.time()),
             "candidate_image_preexisting": target_prestate is not None,
-            "manager_data": manager_data,
         }
+        if manager_data is not None:
+            tx["manager_data"] = manager_data
         self.store.write(tx)
 
         try:
@@ -517,12 +523,13 @@ class MultiComponentCoreUpdater:
             tx.update(phase="QUIESCED")
             self.store.write(tx)
 
-            self.host.assert_manager_data_quiesced()
-            tx["manager_data"]["backups"] = self.host.manager_data_recovery(self.store.root).create(
-                tx, lambda event: self._record_manager_capacity(tx, event),
-            )
-            self.host.assert_manager_data_quiesced()
-            self.store.write(tx)
+            if manager_data is not None:
+                self.host.assert_manager_data_quiesced()
+                manager_data["backups"] = self.host.manager_data_recovery(self.store.root).create(
+                    tx, lambda event: self._record_manager_capacity(tx, event),
+                )
+                self.host.assert_manager_data_quiesced()
+                self.store.write(tx)
 
             self.host.rewrite_component_image(
                 target.component,
@@ -541,7 +548,8 @@ class MultiComponentCoreUpdater:
             self.store.write(tx)
 
             tx.update(phase="ACTIVATING")
-            tx["manager_data"]["target_writes_possible"] = True
+            if manager_data is not None:
+                manager_data["target_writes_possible"] = True
             self.store.write(tx)
             self._activate_for_transaction(adapter, tx)
             tx.update(phase="TARGET_RUNTIME_STARTED")
