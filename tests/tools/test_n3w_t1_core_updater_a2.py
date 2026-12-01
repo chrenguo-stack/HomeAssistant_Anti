@@ -90,6 +90,9 @@ class SimulatedManagerDataRecovery:
         }
         persist()
 
+    def verify_live_roots(self, tx):
+        pass
+
 
 def target(component: str, archive_sha: str) -> ComponentTarget:
     return ComponentTarget(
@@ -253,6 +256,15 @@ class FakeHost:
 
     def require_manager_recovery_guard(self):
         pass
+
+    def observe_manager_recovery_state(self):
+        return self.observe_state_v2()
+
+    def manager_recovery_boot_identity(self):
+        return "b" * 64
+
+    def start_manager_predecessor(self):
+        self.activate_component("manager")
 
     def assert_manager_data_quiesced(self):
         pass
@@ -978,7 +990,7 @@ def test_target_activation_failure_rolls_back_all_components(
     assert store.read()["apply_error_code"] == "injected_activate_failure"
 
 
-def test_peer_hard_drift_fails_closed_after_target_restore(
+def test_peer_hard_drift_stops_automatic_recovery_before_touching_peer(
     tmp_path: Path,
     monkeypatch,
 ):
@@ -991,24 +1003,20 @@ def test_peer_hard_drift_fails_closed_after_target_restore(
     store = V2StateStore(tmp_path / "state")
     updater = core.MultiComponentCoreUpdater(host, store, FakePolicy())
 
-    with pytest.raises(
-        UpdaterV2Error,
-        match="automatic_rollback_failed",
-    ):
-        updater.apply(
-            target("manager", archive_sha),
-            baseline(),
-            archive,
-            authorization_id="N3W_T1_CORE_UPDATER_MANAGER_PEER_DRIFT_01",
-            confirmation=APPLY_CONFIRMATION_V2,
-        )
+    result = updater.apply(
+        target("manager", archive_sha),
+        baseline(),
+        archive,
+        authorization_id="N3W_T1_CORE_UPDATER_MANAGER_PEER_DRIFT_01",
+        confirmation=APPLY_CONFIRMATION_V2,
+    )
 
-    assert host.bindings["manager"] == OLD["manager"]
-    assert store.read()["status"] == "FAILED_EMERGENCY"
+    assert result["status"] == "RECOVERY_NEEDS_REVIEW"
+    assert result["predecessor_health"]["verdict"] == "PROVEN_FAIL"
+    assert result["recovery_required"]
+    assert host.bindings["manager"] == NEW["manager"]
+    assert host.events.count("rewrite:manager") == 1
     assert store.read()["apply_error_code"].startswith("peer_runtime_drift:")
-    assert store.read()["rollback_error_code"].startswith("peer_runtime_drift:")
-    assert store.read()["last_runtime_class"] == "UNRESOLVED"
-    assert store.read()["last_health_state"] == "FAILED"
 
 
 def test_rolling_back_transaction_is_reentrant(tmp_path: Path, monkeypatch):

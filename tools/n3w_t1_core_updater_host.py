@@ -812,7 +812,7 @@ class LocalHost:
         if snapshot.get("homeassistant_http_status") not in {200, 401}:
             raise UpdaterError("homeassistant_http_not_ready")
 
-    def observe_v2(self) -> dict[str, Any]:
+    def _observe_runtime_bindings_v2(self) -> dict[str, Any]:
         snapshot = self._observe_running_base_v2()
         rendered = snapshot["compose_render"]
         bindings, binding_modes = self._image_binding_authority_v2(rendered)
@@ -830,21 +830,31 @@ class LocalHost:
                 raise UpdaterError(f"{component}_runtime_missing")
             if runtime.get("image_ref") != bindings[component]:
                 raise UpdaterError(f"{component}_runtime_image_drift")
-        authenticated = {
-            service: self._mqtt_authenticated(service)
-            for service in ("manager", "homeassistant")
-        }
         return {
             **snapshot,
             "image_bindings": bindings,
             "image_binding_modes": binding_modes,
-            "mqtt_authenticated": authenticated,
+        }
+
+    def observe_v2(self) -> dict[str, Any]:
+        return {
+            **self._observe_runtime_bindings_v2(),
+            "mqtt_authenticated": {
+                service: self._mqtt_authenticated(service)
+                for service in ("manager", "homeassistant")
+            },
             "homeassistant_http_status": self._homeassistant_http_status(
                 allow_unavailable=True
             ),
         }
 
     def observe_state_v2(self) -> dict[str, Any]:
+        return self._observe_state_v2(self.observe_v2)
+
+    def observe_manager_recovery_state(self) -> dict[str, Any]:
+        return self._observe_state_v2(self._observe_runtime_bindings_v2)
+
+    def _observe_state_v2(self, observe_running) -> dict[str, Any]:
         owner_state = self._systemctl("is-active", SERVICES_UNIT)
         broker_owner_state = self._systemctl("is-active", BROKER_UNIT)
         counts = {
@@ -887,7 +897,7 @@ class LocalHost:
             owner_state == "active"
             and counts == {"manager": 1, "homeassistant": 1, "broker": 1}
         ):
-            snapshot = self.observe_v2()
+            snapshot = observe_running()
             return {
                 **base,
                 "application_state": "running",
@@ -1041,6 +1051,33 @@ class LocalHost:
         result = self._run(command, check=False)
         if result.returncode or result.stdout.strip() != MANAGER_RECOVERY_GUARD.encode():
             raise UpdaterError("manager_recovery_guard_not_available")
+        recovery_command = f"/usr/bin/python3 -I {archive}"
+        for unit, command_line in (
+            ("n3w-t1-ha-recovery-startup.service", recovery_command),
+            ("n3w-t1-ha-recovery-retry.service", f"{recovery_command} --resume-pending"),
+        ):
+            lines = self._run(("systemctl", "cat", unit)).stdout.decode().splitlines()
+            if (
+                [line for line in lines if line.startswith("ExecStart=")] != [f"ExecStart={command_line}"]
+                or "ConditionPathExists=|/var/lib/n3w-t1-core-updater/upgrade.json" not in lines
+                or self._run(("systemctl", "show", "--property=NeedDaemonReload", "--value", unit)).stdout.strip() != b"no"
+            ):
+                raise UpdaterError("manager_recovery_dispatch_not_loaded")
+        if (
+            self._systemctl("is-enabled", "n3w-t1-ha-recovery-startup.service") != "enabled"
+            or self._systemctl("is-enabled", "n3w-t1-ha-recovery-retry.timer") != "enabled"
+            or self._systemctl("is-active", "n3w-t1-ha-recovery-retry.timer") != "active"
+        ):
+            raise UpdaterError("manager_recovery_timer_not_armed")
+
+    def manager_recovery_boot_identity(self) -> str:
+        value = Path("/proc/sys/kernel/random/boot_id").read_bytes().strip()
+        if re.fullmatch(rb"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value) is None:
+            raise UpdaterError("manager_recovery_boot_identity_unavailable")
+        return sha256_bytes(value)
+
+    def start_manager_predecessor(self) -> None:
+        self._run(("systemctl", "start", SERVICES_UNIT), timeout=180)
 
     @staticmethod
     def _assert_manager_runtime_data_authority(container: dict[str, Any], mounts: list[dict[str, Any]]) -> None:

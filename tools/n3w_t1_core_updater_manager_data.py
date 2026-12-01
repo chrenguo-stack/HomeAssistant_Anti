@@ -22,7 +22,7 @@ from n3w_t1_core_updater_v2_common import SHA256, TERMINAL_TX_V2, UpdaterV2Error
 
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 DATA_SCHEMA = "gh.n3w-t1-manager-recovery-data/1"
-MANAGER_RECOVERY_GUARD = "MANAGER_RECOVERY_GUARD_V1"
+MANAGER_RECOVERY_GUARD = "MANAGER_RECOVERY_GUARD_V2"
 DATA_ROLES = {"manager", "n3w"}
 DATABASE_SUFFIXES = {".db", ".sqlite", ".sqlite3"}
 SIDECARS = ("-wal", "-journal", "-shm")
@@ -66,6 +66,13 @@ def validate_manager_data(tx: dict[str, Any]) -> dict[str, Any]:
             or not _valid_identity(step.get("identity")) or step["identity"][0] != roots[role][0]
             or step["identity"] == roots[role]):
             raise UpdaterV2Error("manager_restore_progress_invalid")
+    if tx.get("phase") == "PREDECESSOR_HEALTH_PENDING":
+        start_boot = data.get("predecessor_start_boot")
+        if (not isinstance(start_boot, str) or SHA256.fullmatch(start_boot) is None
+            or (data["target_writes_possible"] and any(
+                steps.get(role, {}).get("step") != "PUBLISHED" for role in DATA_ROLES
+            ))):
+            raise UpdaterV2Error("manager_predecessor_health_progress_invalid")
     return data
 
 
@@ -207,6 +214,19 @@ class ManagerDataRecovery:
         ProtectedHaDataBackup(work_root=self.state_root, system_root_key=self.key)._root_key()
         return {"schema": DATA_SCHEMA, "roots": scope, "target_writes_possible": False, "capacity": []}
 
+    def verify_live_roots(self, tx: dict[str, Any]) -> None:
+        saved = validate_manager_data(tx)
+        for role, root in self.roots.items():
+            expected = saved["roots"][role]
+            if saved["target_writes_possible"]:
+                step = saved.get("restore", {}).get(role, {})
+                if step.get("step") != "PUBLISHED":
+                    raise UpdaterV2Error("manager_data_restore_incomplete")
+                expected = step["identity"]
+            if _identity(root) != expected:
+                raise UpdaterV2Error("manager_predecessor_data_binding_drift")
+            _reject_nested_mounts(root)
+
     def _archive_root(self, tx: dict[str, Any]) -> Path:
         identity = tx["transaction_id_sha256"]
         if not isinstance(identity, str) or SHA256.fullmatch(identity) is None:
@@ -345,7 +365,7 @@ def _start_binding(tx: dict[str, Any]) -> tuple[str, str] | None:
     saved = validate_manager_data(tx)
     if tx["phase"] == "ACTIVATING" and saved.get("target_writes_possible") is True and saved.get("backups"):
         ref, image_id = tx["target"]["target_image_ref"], tx["target_runtime_image_id"]
-    elif tx["phase"] == "ROLLBACK_AUTHORIZED":
+    elif tx["phase"] in {"ROLLBACK_AUTHORIZED", "PREDECESSOR_HEALTH_PENDING"}:
         if saved.get("target_writes_possible") is not False:
             published = {role for role, step in saved.get("restore", {}).items() if step.get("step") == "PUBLISHED"}
             if published != saved["roots"].keys():

@@ -1,9 +1,10 @@
 [Unit]
-Description=N3-W resume Home Assistant OTA recovery
+Description=N3-W resume core component OTA recovery
 After=docker.service n3wfc4-services-activation.service
 Requires=docker.service
 ConditionPathExists=|/var/lib/n3w-t1-core-updater/homeassistant-usb-upgrade.json
 ConditionPathExists=|/var/lib/n3w-t1-core-updater/broker-upgrade.json
+ConditionPathExists=|/var/lib/n3w-t1-core-updater/upgrade.json
 
 [Service]
 Type=oneshot

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+import multiprocessing
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -64,6 +67,7 @@ def install(tmp_path, monkeypatch):
     key.chmod(0o600)
     provider = data.ManagerDataRecovery(store.root, roots, key=key)
     monkeypatch.setattr(updater_module, "os", SimpleNamespace(geteuid=lambda: 0))
+    monkeypatch.setattr(updater_module, "LocalA1Policy", FakePolicy)
     monkeypatch.setattr(updater_module.MultiComponentCoreUpdater, "_recheck_install_admission", stub_release_admission)
 
     class Host(FakeHost):
@@ -71,6 +75,8 @@ def install(tmp_path, monkeypatch):
         fail_target = False
         target_starts = 0
         predecessor_starts = 0
+        predecessor_ready = True
+        boot_identity = "b" * 64
 
         def manager_data_recovery(self, state_root):
             assert state_root == store.root
@@ -78,6 +84,23 @@ def install(tmp_path, monkeypatch):
 
         def assert_manager_data_quiesced(self):
             assert not self.running
+
+        def manager_recovery_boot_identity(self):
+            return self.boot_identity
+
+        def inspect_v2(self):
+            if not self.predecessor_ready and self.predecessor_starts:
+                raise UpdaterV2Error("mqtt_current_authentication_missing")
+            return super().inspect_v2()
+
+        def observe_manager_recovery_state(self):
+            if not self.running:
+                return self.observe_state_v2()
+            snapshot = FakeHost.inspect_v2(self)
+            return {
+                "application_state": "running", "snapshot": snapshot,
+                "image_bindings": snapshot["image_bindings"], "image_binding_modes": snapshot["image_binding_modes"],
+            }
 
         def observe_state_v2(self):
             if self.running:
@@ -113,6 +136,7 @@ def install(tmp_path, monkeypatch):
     host = Host()
     monkeypatch.setattr(startup, "HaUsbStateStore", lambda: HaUsbStateStore(store.root))
     monkeypatch.setattr(startup, "LocalHaPredecessorRuntime", lambda: host)
+    monkeypatch.setattr(startup, "LocalHost", lambda **kwargs: host)
     updater = updater_module.MultiComponentCoreUpdater(host, store, FakePolicy())
     archive = tmp_path / "manager.tar"
     archive.write_bytes(b"synthetic manager image")
@@ -182,7 +206,10 @@ def test_capacity_shortfall_after_quiesce_resumes_predecessor(install, monkeypat
     assert _tree_bytes(install.roots) == previous
 
 
-def test_process_interruption_during_backup_blocks_start_and_rolls_back_without_replay(install, monkeypatch):
+@pytest.mark.parametrize("entry", ["manual", "boot", "timer"])
+def test_process_interruption_during_backup_blocks_start_and_rolls_back_without_replay(
+    install, monkeypatch, capsys, entry,
+):
     create = data._ProtectedManagerRoot.create
 
     def interrupted(provider, *args):
@@ -198,7 +225,16 @@ def test_process_interruption_during_backup_blocks_start_and_rolls_back_without_
     assert tx["phase"] == "QUIESCED"
     assert "backups" not in tx["manager_data"]
     assert not data.check_manager_start(install.store.root, tx, install.host)
-    assert install.updater.rollback(confirmation=ROLLBACK_CONFIRMATION_V2)["status"] == "PASS"
+    if entry == "manual":
+        assert install.updater.rollback(confirmation=ROLLBACK_CONFIRMATION_V2)["status"] == "PASS"
+    else:
+        command = ["--resume-pending"] if entry == "timer" else []
+        with install.store.lock():
+            assert startup.cli(command) == 0
+            assert capsys.readouterr().out == ""
+            assert install.host.predecessor_starts == 0
+        assert startup.cli(command) == 0
+        assert json.loads(capsys.readouterr().out)["transaction_status"] == "ROLLED_BACK"
     assert install.store.read()["status"] == "ROLLED_BACK"
     assert install.host.events.count("quiesce:manager") == 1
     assert install.host.predecessor_starts == 1 and install.host.target_starts == 0
@@ -255,8 +291,133 @@ def test_changed_archive_prevents_starting_predecessor_on_target_data(install, m
             raise
 
     monkeypatch.setattr(install.host, "activate_component", corrupt_archive)
-    with pytest.raises(UpdaterV2Error, match="automatic_rollback_failed"):
-        install.apply()
-    assert install.store.read()["status"] == "FAILED_EMERGENCY"
+    result = install.apply()
+    assert result["status"] == "RECOVERY_NEEDS_REVIEW"
+    assert result["predecessor_health"]["verdict"] == "PROVEN_FAIL"
+    assert install.store.read()["status"] == "ROLLING_BACK"
     assert install.host.predecessor_starts == 0
     assert not install.host.running
+
+
+def test_timer_rechecks_unavailable_health_after_worker_restarts_without_replay(install, capsys):
+    install.host.fail_target = True
+    install.host.predecessor_ready = False
+    result = install.apply()
+    assert result["status"] == "RECOVERY_EVIDENCE_PENDING"
+    assert result["predecessor_health"] == {
+        "verdict": "EVIDENCE_UNAVAILABLE", "reason": "mqtt_current_authentication_missing",
+    }
+    pending = install.store.read()
+    assert pending["status"] == "ROLLING_BACK" and pending["phase"] == "PREDECESSOR_HEALTH_PENDING"
+    assert pending["authorization_consumed"]
+    events = list(install.host.events)
+    durable = install.store.path.read_bytes()
+    canary = install.roots["manager"] / "data-created-by-recovered-predecessor"
+    canary.write_bytes(b"preserve me")
+
+    for _ in range(12):
+        # Each dispatch constructs a new engine over the same on-disk transaction.
+        assert startup.cli(["--resume-pending"]) == 0
+        reply = json.loads(capsys.readouterr().out)
+        assert reply["status"] == "MANAGER_RECOVERY_EVIDENCE_PENDING"
+        assert reply["recovery_required"]
+        assert install.store.path.read_bytes() == durable
+    assert install.host.events == events
+    assert canary.read_bytes() == b"preserve me"
+
+    install.host.predecessor_ready = True
+    assert startup.cli(["--resume-pending"]) == 0
+    assert json.loads(capsys.readouterr().out)["transaction_status"] == "ROLLED_BACK"
+    completed = install.store.read()
+    assert completed["manager_data"]["predecessor_health"] == {"verdict": "PASS", "reason": None}
+    assert completed["authorization_id_sha256"] == pending["authorization_id_sha256"]
+    assert completed["manager_data"]["restore"] == pending["manager_data"]["restore"]
+    assert install.host.events == events
+    assert canary.read_bytes() == b"preserve me"
+
+    final_bytes = install.store.path.read_bytes()
+    assert startup.cli(["--resume-pending"]) == 0
+    assert install.store.path.read_bytes() == final_bytes
+    assert install.host.events == events
+
+
+def test_boot_restarts_exact_predecessor_once_without_replaying_data_restore(install, capsys):
+    install.host.fail_target = True
+    install.host.predecessor_ready = False
+    assert install.apply()["status"] == "RECOVERY_EVIDENCE_PENDING"
+    tx = install.store.read()
+    original_restore = tx["manager_data"]["restore"]
+    marker = install.roots["n3w"] / "data-after-first-recovery"
+    marker.write_bytes(b"existing predecessor write")
+    install.host.running = False
+    assert startup.cli(["--resume-pending"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "MANAGER_RECOVERY_NEEDS_REVIEW"
+    assert install.host.predecessor_starts == 1
+
+    install.host.boot_identity = "c" * 64
+    assert startup.cli([]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "MANAGER_RECOVERY_EVIDENCE_PENDING"
+    assert install.host.predecessor_starts == 2 and install.host.target_starts == 1
+    assert install.store.read()["manager_data"]["restore"] == original_restore
+    assert marker.read_bytes() == b"existing predecessor write"
+    assert install.host.events.count("rewrite:manager") == 2
+    assert install.host.events.count("quiesce:manager") == 2
+
+
+def test_recovery_worker_killed_after_old_service_start_does_not_restart_it(install, capsys, monkeypatch):
+    install.host.fail_target = True
+    install.host.predecessor_ready = False
+    start = install.host.start_manager_predecessor
+
+    def started_then_interrupted():
+        start()
+        raise Interrupted
+
+    with monkeypatch.context() as injected:
+        injected.setattr(install.host, "start_manager_predecessor", started_then_interrupted)
+        with pytest.raises(Interrupted):
+            install.apply()
+    assert install.store.read()["phase"] == "ROLLBACK_AUTHORIZED"
+    assert install.host.predecessor_starts == 1
+    events = list(install.host.events)
+    assert startup.cli(["--resume-pending"]) == 0
+    assert json.loads(capsys.readouterr().out)["phase"] == "PREDECESSOR_HEALTH_PENDING"
+    assert install.host.events == events
+
+
+def test_sigkill_stale_target_permit_cannot_start_then_boot_recovers_old_image(install, capsys, monkeypatch):
+    def interrupted_before_target_start(component):
+        raise Interrupted
+
+    with monkeypatch.context() as injected:
+        injected.setattr(install.host, "activate_component", interrupted_before_target_start)
+        with pytest.raises(Interrupted):
+            install.apply()
+    tx = install.store.read()
+    assert tx["phase"] == "ACTIVATING"
+    context = multiprocessing.get_context("fork")
+    ready = context.Event()
+
+    def hold_permit():
+        with data.allow_manager_start(install.store.root, tx):
+            ready.set()
+            signal.pause()
+
+    process = context.Process(target=hold_permit)
+    process.start()
+    try:
+        assert ready.wait(10)
+        os.kill(process.pid, signal.SIGKILL)
+        process.join(10)
+        assert process.exitcode == -signal.SIGKILL
+    finally:
+        if process.is_alive():
+            process.kill()
+            process.join()
+        process.close()
+    assert (install.store.root / ".manager-start").is_file()
+    assert startup.cli(["--check-application-start"]) == 1
+    assert startup.cli([]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "MANAGER_ROLLED_BACK"
+    assert install.host.predecessor_starts == 1 and install.host.target_starts == 0
+    assert install.host.bindings == OLD

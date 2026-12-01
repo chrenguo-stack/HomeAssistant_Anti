@@ -101,6 +101,13 @@ def test_exact_package_installs_and_executes_self_contained_recovery(package, tm
     assert "--issue-prepare-authority" in stdout and "--issue-install-authority" in stdout
     assert "--maintenance-submit-approved-release" in stdout and "--release-identity" in stdout
     assert "--retire-precutover-failure" in stdout
+    capability = subprocess.check_output(
+        (sys.executable, "-I", installed, "--manager-recovery-capability"), cwd=tmp_path, text=True,
+    )
+    assert capability.strip() == "MANAGER_RECOVERY_GUARD_V2"
+    for name in (deploy.RECOVERY_STARTUP_UNIT, deploy.RECOVERY_RETRY_UNIT):
+        unit = root / deploy.DESTINATIONS[name]
+        assert "ConditionPathExists=|/var/lib/n3w-t1-core-updater/upgrade.json\n" in unit.read_text()
     check_help = subprocess.check_output(
         (sys.executable, "-I", installed, "check-candidate-activation", "--help"), cwd=tmp_path, text=True,
     )

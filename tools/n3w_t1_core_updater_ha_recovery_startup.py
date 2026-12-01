@@ -1602,6 +1602,7 @@ def main(
 ) -> int:
     store = HaUsbStateStore()
     runtime = LocalHaPredecessorRuntime()
+    manager_recovery = False
     try:
         if broker_condition or broker_cert_condition:
             from n3w_t1_core_updater_broker import BrokerOtaEngine
@@ -1629,6 +1630,27 @@ def main(
             status = runtime.install_requested(store)
             print(json.dumps({"status": status}))
             return 0
+        from n3w_t1_core_updater_v2 import MultiComponentCoreUpdater
+        from n3w_t1_core_updater_v2_state import V2StateStore
+
+        manager_store = V2StateStore(store.root)
+        manager_recovery = MultiComponentCoreUpdater.manager_recovery_active(manager_store.read())
+        if manager_recovery:
+            recovery = MultiComponentCoreUpdater(
+                LocalHost(allow_boot_starting=True), manager_store,
+            ).resume_manager_recovery()
+            if recovery is not None:
+                print(json.dumps({
+                    "status": (
+                        "MANAGER_ROLLED_BACK" if recovery["transaction_status"] == "ROLLED_BACK"
+                        else "MANAGER_" + recovery["status"]
+                    ),
+                    "phase": recovery["phase"],
+                    "transaction_status": recovery["transaction_status"],
+                    "predecessor_health": recovery["predecessor_health"],
+                    "recovery_required": recovery["recovery_required"],
+                }))
+                return 0
         with ExitStack() as mounts:
             def provider(document: dict[str, Any], *, require_original: bool = False) -> HaDataRestoreProvider:
                 kwargs = {"require_original": True} if require_original else {}
@@ -1670,7 +1692,7 @@ def main(
         print(json.dumps({"status": "RECOVERY_MONITORING_EVIDENCE_PENDING"}))
         return 0
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        if pending_only and isinstance(error, UpdaterV2Error) and str(error) == "upgrade_transaction_busy":
+        if (pending_only or manager_recovery) and isinstance(error, UpdaterV2Error) and str(error) == "upgrade_transaction_busy":
             return 0
         if not application_condition:
             status = "RECOVERY_STARTUP_NEEDS_REVIEW"
@@ -1683,7 +1705,7 @@ def main(
             code = str(error) if isinstance(error, (UpdaterError, UpdaterV2Error)) else ""
             if (
                 code != "system_state_not_acceptable"
-                and re.fullmatch(r"(?:ha|broker)_[a-z0-9_]{1,190}", code) is None
+                and re.fullmatch(r"(?:ha|broker|manager)_[a-z0-9_]{1,190}", code) is None
             ):
                 code = type(error).__name__
             print(json.dumps({"failure_reason": code}), file=sys.stderr)
@@ -1715,9 +1737,12 @@ def cli(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.manager_recovery_capability:
         from n3w_t1_core_updater_manager_data import MANAGER_RECOVERY_GUARD
+        from n3w_t1_core_updater_v2 import MultiComponentCoreUpdater
 
-        print(MANAGER_RECOVERY_GUARD)
-        return 0
+        if callable(MultiComponentCoreUpdater.resume_manager_recovery):
+            print(MANAGER_RECOVERY_GUARD)
+            return 0
+        return 1
     if args.retire_precutover_failure:
         if os.geteuid() != 0:
             parser.error("pre-cutover failure retirement requires root")

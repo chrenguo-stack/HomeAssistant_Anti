@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import os
+import re
+import sqlite3
+import subprocess
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -15,6 +18,7 @@ from n3w_t1_core_updater_v2_common import (
     PLAN_SCHEMA_V2,
     ROLLBACK_CONFIRMATION_V2,
     STATUS_SCHEMA_V2,
+    TERMINAL_TX_V2,
     TX_SCHEMA_V2,
     ComponentTarget,
     UpgradeBaseline,
@@ -590,6 +594,15 @@ class MultiComponentCoreUpdater:
             durable = self.store.read()
             if durable is None or durable.get("status") == "COMMITTED":
                 raise
+            if "manager_data" in durable:
+                may_have_mutated = durable["phase"] not in {"AUTHORIZED", "TARGET_IMAGE_READY"}
+                durable.update(failure_reason=type(error).__name__, apply_error_code=safe_error_code(error))
+                self.store.write(durable)
+                recovery = self._resume_manager_locked(durable, operation="apply")
+                if recovery["transaction_status"] != "ROLLED_BACK":
+                    recovery["t1_mutation"] = may_have_mutated or recovery["t1_mutation"]
+                    return recovery
+                raise
             self._rollback_after_failure(
                 target,
                 durable,
@@ -638,20 +651,177 @@ class MultiComponentCoreUpdater:
             if self._manager_restore_owed(tx):
                 raise UpdaterV2Error("manager_data_restore_incomplete")
 
-    def _activate_for_transaction(self, adapter, tx: dict[str, Any]) -> None:
-        if "manager_data" not in tx:
-            adapter.activate(self.host)
-            return
-        from n3w_t1_core_updater_manager_data import allow_manager_start
-
-        for peer, authority in tx["pre_peer_runtime"].items():
+    def _verify_manager_peer_bindings(self, tx: dict[str, Any]) -> None:
+        peers = tx.get("pre_peer_runtime")
+        if not isinstance(peers, dict) or peers.keys() != {"broker", "homeassistant"}:
+            raise UpdaterV2Error("manager_recovery_peer_authority_invalid")
+        for peer, authority in peers.items():
             reference = authority["image_ref"]
             if self.host.component_binding_v2(peer) != reference:
                 raise UpdaterV2Error(f"peer_runtime_drift:{peer}:image_ref")
             if self.host.image_id(reference) != authority["image_id"]:
                 raise UpdaterV2Error(f"peer_runtime_drift:{peer}:image_id")
-        with allow_manager_start(self.store.root, tx):
+
+    def _manager_start_window(self, tx: dict[str, Any]):
+        from n3w_t1_core_updater_manager_data import allow_manager_start
+
+        self._verify_manager_peer_bindings(tx)
+        return allow_manager_start(self.store.root, tx)
+
+    def _activate_for_transaction(self, adapter, tx: dict[str, Any]) -> None:
+        if "manager_data" not in tx:
             adapter.activate(self.host)
+            return
+        with self._manager_start_window(tx):
+            adapter.activate(self.host)
+
+    @staticmethod
+    def manager_recovery_active(tx: dict[str, Any] | None) -> bool:
+        return tx is not None and "manager_data" in tx and tx.get("status") not in TERMINAL_TX_V2
+
+    def resume_manager_recovery(self) -> dict[str, Any] | None:
+        """Take over the existing transaction once no installer holds its directory lock."""
+        if not self.manager_recovery_active(self.store.read()):
+            return None
+        if os.geteuid() != 0:
+            raise UpdaterV2Error("root_required")
+        with self.store.lock():
+            tx = self.store.read()
+            if not self.manager_recovery_active(tx):
+                return None
+            return self._resume_manager_locked(tx, operation="recover")
+
+    @staticmethod
+    def _recovery_code(error: Exception) -> str:
+        code = safe_error_code(error)
+        if re.fullmatch(r"(?:a1|ha|manager|peer_runtime|mqtt|broker|listener|homeassistant|services)_[a-z0-9_:]{1,170}", code):
+            return code
+        return type(error).__name__
+
+    def _manager_recovery_result(
+        self, tx: dict[str, Any], operation: str, verdict: str, code: str | None,
+        *, snapshot: dict[str, Any] | None = None, mutated: bool = False,
+    ) -> dict[str, Any]:
+        data = tx["manager_data"]
+        evidence = {"verdict": verdict, "reason": code}
+        if verdict == "PASS":
+            tx.update(status="ROLLED_BACK", phase="ROLLED_BACK", rolled_back_at_unix=int(time.time()))
+        if verdict == "PASS" or data.get("predecessor_health") != evidence:
+            data["predecessor_health"] = evidence
+            self.store.write(tx)
+        status = {
+            "PASS": "PASS",
+            "EVIDENCE_UNAVAILABLE": "RECOVERY_EVIDENCE_PENDING",
+            "PROVEN_FAIL": "RECOVERY_NEEDS_REVIEW",
+        }[verdict]
+        return {
+            "schema": STATUS_SCHEMA_V2, "operation": operation, "component": "manager", "status": status,
+            "phase": tx["phase"], "transaction_status": tx["status"], "predecessor_health": evidence,
+            "recovery_required": verdict != "PASS", "authorization_consumed": tx["authorization_consumed"],
+            "t1_mutation": mutated,
+            **({"runtime": self._public_snapshot(snapshot)} if snapshot is not None else {}),
+        }
+
+    def _mark_predecessor_health_pending(self, tx: dict[str, Any], boot: str) -> None:
+        if (tx["phase"] != "PREDECESSOR_HEALTH_PENDING"
+            or tx["manager_data"].get("predecessor_start_boot") != boot):
+            tx.update(status="ROLLING_BACK", phase="PREDECESSOR_HEALTH_PENDING")
+            tx["manager_data"]["predecessor_start_boot"] = boot
+            self.store.write(tx)
+
+    def _check_manager_predecessor(self, tx: dict[str, Any], operation: str, *, mutated: bool) -> dict[str, Any]:
+        try:
+            self.host.manager_data_recovery(self.store.root).verify_live_roots(tx)
+        except OSError as error:
+            return self._manager_recovery_result(
+                tx, operation, "EVIDENCE_UNAVAILABLE", self._recovery_code(error), mutated=mutated,
+            )
+        except RuntimeError as error:
+            return self._manager_recovery_result(tx, operation, "PROVEN_FAIL", self._recovery_code(error), mutated=mutated)
+        try:
+            snapshot = self.host.inspect_v2()
+            observed = {
+                "application_state": "running", "snapshot": snapshot, "health_state": "HEALTHY",
+                "image_bindings": snapshot["image_bindings"], "image_binding_modes": snapshot["image_binding_modes"],
+            }
+            runtime_class, _ = self._classify_transaction_state(tx, observed)
+            if runtime_class != "PREDECESSOR_BOUND_RUNNING":
+                return self._manager_recovery_result(
+                    tx, operation, "PROVEN_FAIL", "manager_predecessor_runtime_drift", mutated=mutated,
+                )
+            sample = self.policy.capture()
+        except (OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError, ValueError) as error:
+            code = self._recovery_code(error)
+            proven = code.endswith("_runtime_image_drift") or code.endswith("_mqtt_authenticated_identity_mismatch")
+            verdict = "PROVEN_FAIL" if proven else "EVIDENCE_UNAVAILABLE"
+            return self._manager_recovery_result(tx, operation, verdict, code, mutated=mutated)
+        try:
+            self.policy.validate_post("manager", tx["pre_a1_policy"], sample)
+        except (RuntimeError, ValueError) as error:
+            code = self._recovery_code(error)
+            verdict = "EVIDENCE_UNAVAILABLE" if code.startswith("a1_ha_storage_missing:") else "PROVEN_FAIL"
+            return self._manager_recovery_result(tx, operation, verdict, code, mutated=mutated)
+        tx.update(last_runtime_class="PREDECESSOR_BOUND_RUNNING", last_health_state="HEALTHY", t1_mutation=mutated)
+        return self._manager_recovery_result(tx, operation, "PASS", None, snapshot=snapshot, mutated=mutated)
+
+    def _resume_manager_locked(self, tx: dict[str, Any], *, operation: str) -> dict[str, Any]:
+        target = ComponentTarget.from_document(tx["target"])
+        if target.component != "manager" or target.expected_predecessor_image_ref != tx["predecessor_image"]:
+            raise UpdaterV2Error("manager_recovery_target_invalid")
+        try:
+            observed = self.host.observe_manager_recovery_state()
+            boot = self.host.manager_recovery_boot_identity()
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+            return self._manager_recovery_result(tx, operation, "EVIDENCE_UNAVAILABLE", self._recovery_code(error))
+        runtime_class, _ = self._classify_transaction_state(tx, observed)
+        if runtime_class == "PREDECESSOR_BOUND_RUNNING":
+            if self._manager_restore_owed(tx):
+                return self._manager_recovery_result(
+                    tx, operation, "PROVEN_FAIL", "manager_restore_owed_while_predecessor_running",
+                )
+            self._mark_predecessor_health_pending(tx, boot)
+            return self._check_manager_predecessor(tx, operation, mutated=False)
+        if runtime_class == "UNRESOLVED":
+            verdict = "PROVEN_FAIL" if observed.get("application_state") in {"running", "stopped"} else "EVIDENCE_UNAVAILABLE"
+            return self._manager_recovery_result(tx, operation, verdict, "manager_recovery_runtime_unresolved")
+        pending = tx["phase"] == "PREDECESSOR_HEALTH_PENDING"
+        if pending and (
+            runtime_class != "APPLICATION_STOPPED_PREDECESSOR"
+            or tx["manager_data"]["predecessor_start_boot"] == boot
+        ):
+            return self._manager_recovery_result(
+                tx, operation, "PROVEN_FAIL", "manager_predecessor_stopped_or_binding_drift",
+            )
+        adapter = adapter_for("manager")
+        mutated = False
+        try:
+            if self.host.image_id(tx["predecessor_image"]) != tx["predecessor_image_id"]:
+                raise UpdaterV2Error("manager_recovery_predecessor_image_missing")
+            self._verify_manager_peer_bindings(tx)
+            if not pending:
+                tx.update(status="ROLLING_BACK", phase="ROLLBACK_AUTHORIZED")
+                self.store.write(tx)
+                mutated = True
+                if observed["application_state"] == "running":
+                    adapter.quiesce(self.host)
+                self._restore_manager_data(tx)
+                self._restore_predecessor_binding(target, tx)
+            self.host.manager_data_recovery(self.store.root).verify_live_roots(tx)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+            return self._manager_recovery_result(tx, operation, "PROVEN_FAIL", self._recovery_code(error), mutated=mutated)
+        start_error = None
+        try:
+            with self._manager_start_window(tx):
+                try:
+                    self.host.start_manager_predecessor()
+                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                    start_error = self._recovery_code(error)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return self._manager_recovery_result(tx, operation, "PROVEN_FAIL", self._recovery_code(error), mutated=mutated)
+        self._mark_predecessor_health_pending(tx, boot)
+        if start_error is not None:
+            return self._manager_recovery_result(tx, operation, "EVIDENCE_UNAVAILABLE", start_error, mutated=True)
+        return self._check_manager_predecessor(tx, operation, mutated=True)
 
     @staticmethod
     def _predecessor_binding_mode(tx: dict[str, Any]) -> str:
@@ -829,6 +999,8 @@ class MultiComponentCoreUpdater:
                 "FAILED_EMERGENCY",
             }:
                 raise UpdaterV2Error("recoverable_transaction_required")
+            if "manager_data" in tx:
+                return self._resume_manager_locked(tx, operation="rollback")
             target_doc = tx.get("target")
             if not isinstance(target_doc, dict):
                 raise UpdaterV2Error("rollback_transaction_authority_invalid")
