@@ -33,6 +33,16 @@ from n3w_t1_core_updater_v2_common import (
 from n3w_t1_core_updater_v2_state import V2StateStore
 
 
+def stub_release_admission(*_args, **_kwargs):
+    """These fixtures exercise the engine with synthetic archives, below signed admission."""
+    return "a" * 64, core.ReleasePin(1, "b" * 64, "c" * 64, "d" * 64)
+
+
+@pytest.fixture(autouse=True)
+def simulated_release_admission(monkeypatch):
+    monkeypatch.setattr(core.MultiComponentCoreUpdater, "_recheck_install_admission", stub_release_admission)
+
+
 OLD = {
     "manager": "local/greenhouse-manager:fresh-aaaaaaaaaaaa",
     "homeassistant": "local/n3w-homeassistant:2026.10.0-aaaaaaaa",

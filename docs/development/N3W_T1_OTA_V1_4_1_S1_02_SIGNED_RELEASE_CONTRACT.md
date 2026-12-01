@@ -31,3 +31,16 @@
 - 三组件合成签名清单使用相同入口。有效本地材料在网络调用被禁用时仍可重核。
 - 签名、索引绑定、过期、组件差异、同名镜像、工件、实际前代与 peer、Updater、授权、恢复和容量各有拒绝用例。
 - HA 旧格式继续经过现有验证、候选暂存和安装意图回归。Manager 和 HA 工程包包含共用验证依赖。
+
+## Manager 产品入口
+
+Manager 的 Generic V2 `apply` 在原事务锁内读取宿主准备材料，重新核对前代、签名、归档、兼容性和一次性授权后才写入 APPLYING。工程侧 `plan` 仍是只读检查。产品安装使用状态目录 `signed-releases/manager/archive.tar`，授权由受信任的宿主准备方单独提供。
+
+| 位置 | 受保护的输入 |
+| --- | --- |
+| `signed-releases/` | `trust.json` 使用现有信任 schema，`accepted-release.json` 使用现有组合发布 schema，记录宿主已接纳的前代组合。 |
+| `signed-releases/manager/` | 原始签名索引、签名清单、单镜像归档和现有兼容性复核格式的 `compatibility.json`。 |
+| `prepared.json` | `gh.n3w-t1-ota-prepared-component-release/1`。字段 `release` 为四字段发布绑定，`target_sha256` 和 `baseline_sha256` 为准备时采用的规范目标与基线摘要。其规范摘要作为 Manager 事务身份。 |
+| `install-authorization.json` | `gh.n3w-t1-ota-install-authorization/1`。字段 `transaction_id`、`release`、`intent_sha256` 和 `expires_at_unix` 绑定一次安装。持久事务和历史保留已消费授权摘要。 |
+
+准备方使用同一宿主锁更新材料，目录和文件仅允许宿主所有者访问。实际运行组合和服务所有权由宿主观测核对。Manager 的恢复准入要求精确前代镜像仍可用且绑定为动态，兼容性证据必须证明镜像回退无需数据库、配置或运行模板迁移。需要载入目标镜像时，使用 Docker 存储的实测可用空间核对归档和层大小。

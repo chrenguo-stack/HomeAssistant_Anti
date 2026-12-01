@@ -107,6 +107,20 @@ class V2StateStore:
     def read_broker_guard(self) -> dict[str, Any] | None:
         return self._read_path(self.broker_path, BROKER_TX_SCHEMA_GUARD)
 
+    def was_authorization_consumed(self, authorization_sha256: str) -> bool:
+        paths = [self.path]
+        if self.history.exists() or self.history.is_symlink():
+            self._validate_private_dir(self.history)
+            paths.extend(self.history.glob("*-v2-*.json"))
+        for path in paths:
+            recorded = self._read_path(path, TX_SCHEMA_V2)
+            if (
+                recorded is not None and recorded.get("authorization_consumed") is True
+                and recorded.get("authorization_id_sha256") == authorization_sha256
+            ):
+                return True
+        return False
+
     def _ensure_history(self) -> None:
         if self.history.is_symlink():
             raise UpdaterV2Error("transaction_history_symlink")

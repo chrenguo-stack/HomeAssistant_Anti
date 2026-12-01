@@ -867,6 +867,13 @@ class LocalHost:
         stats = os.statvfs(path)
         return int(stats.f_bavail * stats.f_frsize)
 
+    def image_storage_available_bytes(self) -> int:
+        raw = self._run(("docker", "info", "--format", "{{.DockerRootDir}}")).stdout.decode().strip()
+        path = Path(raw)
+        if not path.is_absolute():
+            raise UpdaterError("image_storage_path_invalid")
+        return self.root_available_bytes(path)
+
     def broker_listener_endpoints(self, port: int) -> tuple[str, ...]:
         raw = self._run(
             ("ss", "-H", "-ltn", "sport", "=", f":{port}"),

@@ -248,6 +248,9 @@ def _baseline(host: P3Host) -> UpgradeBaseline:
 
 
 class _P3SimulationUpdater(core.MultiComponentCoreUpdater):
+    def _recheck_install_admission(self, *_args, **_kwargs):
+        return "a" * 64, core.ReleasePin(1, "b" * 64, "c" * 64, "d" * 64)
+
     def _require_manager_target(self, target: ComponentTarget) -> None:
         if target.component != "homeassistant":
             raise UpdaterV2Error("p3_simulation_component_invalid")

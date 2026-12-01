@@ -345,3 +345,175 @@ def test_updater_cli_verifies_local_cache_without_constructing_host(signer, tmp_
     (tmp_path / "index.json.sig").unlink()
     assert main(args) == 1
     assert json.loads(capsys.readouterr().out)["reason"] == "signed_release_local_input_unavailable"
+
+
+def write_install_bundle(state_root, component_target, snapshot, baseline_sha, signer):
+    from dataclasses import asdict
+
+    from n3w_t1_core_updater_common import COMPOSE
+    from n3w_t1_core_updater_release_contract import PREPARED_SCHEMA
+
+    component = component_target.component
+    manifest, _ = make_manifest(component)
+    before = release_material(manifest["predecessor"])
+    before["runtime_contract"]["live_compose_path"] = str(COMPOSE)
+    before["runtime_contract"]["image_binding_modes"] = snapshot["image_binding_modes"]
+    for name, record in before["components"].items():
+        record["image"] = snapshot["image_bindings"][name]
+    manifest["predecessor"] = make_release(before)
+    manifest["predecessor_runtime_image_ids"] = {
+        name: facts["image_id"] for name, facts in snapshot["runtime"].items()
+    }
+
+    after = release_material(manifest["predecessor"])
+    after["stack_version"] = "1.0.1"
+    after["components"][component] = {
+        "image": component_target.target_image_ref, "platform": component_target.target_platform,
+        "identity": {"kind": "tar_sha256", "sha256": component_target.target_archive_sha256},
+    }
+    manifest["target"] = make_release(after)
+    archive = image_archive(component_target.target_image_ref)
+    assert sha256_bytes(archive) == component_target.target_archive_sha256
+    manifest["archive"].update(sha256=sha256_bytes(archive), size_bytes=len(archive))
+
+    compatibility = {
+        "schema": "gh.n3w-t1-core-updater-compatibility/1", "component": component,
+        "mutation_profile": "IMAGE_ONLY_V1", "peer_contracts_compatible": True,
+        "persistent_schema_compatible": True, "rollback_compatible": True,
+        "database_migration_required": False, "config_migration_required": False,
+        "runtime_template_change_required": False,
+    }
+    review_digest = canonical_sha256(compatibility)
+    manifest["compatibility_sha256"] = review_digest
+    component_target = replace(component_target, compatibility_evidence={
+        **component_target.compatibility_evidence, "review_evidence_sha256": review_digest,
+    })
+    metadata, policy = signed_metadata(manifest, signer)
+    release = verify_component_release(metadata, **policy)
+
+    root = state_root / "signed-releases"
+    destination = root / component
+    state_root.mkdir(mode=0o700, exist_ok=True)
+    root.mkdir(mode=0o700)
+    destination.mkdir(mode=0o700)
+    prepared = {
+        "schema": PREPARED_SCHEMA, "release": asdict(release.pin),
+        "target_sha256": canonical_sha256(component_target.public()), "baseline_sha256": baseline_sha,
+    }
+    files = {
+        root / "trust.json": canonical({
+            "schema": TRUST_SCHEMA, "base_url": "https://releases.example.test/ota",
+            "minimum_index_sequence": policy["minimum_sequence"],
+            "public_key_der_base64": base64.b64encode(signer[0]).decode(),
+        }),
+        root / "accepted-release.json": canonical(manifest["predecessor"]),
+        destination / "index.json": metadata.index,
+        destination / "index.json.sig": metadata.index_signature,
+        destination / "release.json": metadata.manifest,
+        destination / "release.json.sig": metadata.manifest_signature,
+        destination / "prepared.json": canonical(prepared),
+        destination / "compatibility.json": canonical({
+            "payload": compatibility, "canonical_payload_sha256": review_digest,
+            "canonicalization": "sorted compact UTF-8 JSON",
+        }),
+        destination / "archive.tar": archive,
+    }
+    for path, contents in files.items():
+        path.write_bytes(contents)
+        path.chmod(0o600)
+    return component_target, destination, release, canonical_sha256(prepared)
+
+
+def write_install_authorization(destination, release, transaction_id, authorization_id, *, expires_at=EXPIRY):
+    from dataclasses import asdict
+
+    from n3w_t1_core_updater_release_contract import AUTHORIZATION_SCHEMA
+
+    authority = destination / "install-authorization.json"
+    authority.write_bytes(canonical({
+        "schema": AUTHORIZATION_SCHEMA, "transaction_id": transaction_id,
+        "release": asdict(release.pin), "intent_sha256": sha256_bytes(authorization_id.encode()),
+        "expires_at_unix": expires_at,
+    }))
+    authority.chmod(0o600)
+
+
+@pytest.mark.parametrize(("fault", "reason"), [
+    (None, None),
+    ("no_cache", "protected_directory_invalid"),
+    ("bad_signature", "signature_invalid"),
+    ("peer_drift", "predecessor_drift"),
+    ("wrong_intent", "install_authorization_invalid"),
+    ("expired_authority", "install_authorization_invalid"),
+    ("missing_authority", "local_input_unavailable"),
+    ("world_writable_archive", "local_input_unavailable"),
+    ("capacity", "capacity_insufficient"),
+    ("replay", "install_authorization_invalid"),
+])
+def test_manager_product_apply_requires_offline_signed_admission(signer, tmp_path, monkeypatch, fault, reason):
+    import n3w_t1_core_updater_v2 as core
+    from n3w_t1_core_updater_v2_common import APPLY_CONFIRMATION_V2, TX_SCHEMA_V2
+    from n3w_t1_core_updater_v2_state import V2StateStore
+    from test_n3w_t1_core_updater_a2 import FakeHost, FakePolicy, NEW, OLD, baseline, target
+
+    owner = core.os.geteuid()
+    if owner != 0:
+        original_root = core.os.geteuid
+        # Simulate the root entry gate without changing ownership requirements inside the cache reader.
+        monkeypatch.setattr(core, "os", type("SimulatedOs", (), {"geteuid": staticmethod(lambda: 0)}))
+        assert original_root() == owner
+    host = FakeHost()
+    store = V2StateStore(tmp_path / "state")
+    manager_target = target("manager", sha256_bytes(image_archive(NEW["manager"])))
+    baseline_record = baseline()
+    manager_target, destination, release, transaction_id = write_install_bundle(
+        store.root, manager_target, host.inspect_v2(), canonical_sha256(baseline_record.public()), signer,
+    )
+    authorization = "N3W_T1_CORE_UPDATER_MANAGER_OFFLINE_TEST"
+    write_install_authorization(
+        destination, release, transaction_id, authorization, expires_at=1 if fault == "expired_authority" else EXPIRY,
+    )
+    archive = destination / "archive.tar"
+    if fault == "no_cache":
+        archive = tmp_path / "unsigned.tar"
+        archive.write_bytes((destination / "archive.tar").read_bytes())
+        destination.rename(destination.with_name("unsigned"))
+    elif fault == "bad_signature":
+        (destination / "release.json.sig").write_bytes(b"x" * 64)
+    elif fault == "peer_drift":
+        host.image_ids[OLD["broker"]] = "sha256:" + "f" * 64
+    elif fault == "wrong_intent":
+        authorization += "_WRONG"
+    elif fault == "missing_authority":
+        (destination / "install-authorization.json").unlink()
+    elif fault == "world_writable_archive":
+        archive.chmod(0o666)
+    elif fault == "capacity":
+        host.image_ids.pop(NEW["manager"])
+        host.image_storage_available_bytes = lambda: 0
+    elif fault == "replay":
+        store.write({
+            "schema": TX_SCHEMA_V2, "phase": "COMMITTED", "status": "COMMITTED",
+            "authorization_id_sha256": sha256_bytes(authorization.encode()), "authorization_consumed": True,
+        })
+        store.prepare_new()
+
+    def no_network(*args, **kwargs):
+        pytest.fail("INSTALL attempted a network connection")
+
+    monkeypatch.setattr(socket, "create_connection", no_network)
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    updater = core.MultiComponentCoreUpdater(host, store, FakePolicy())
+    if reason:
+        with pytest.raises(UpdaterV2Error, match=reason):
+            updater.apply(manager_target, baseline_record, archive,
+                          authorization_id=authorization, confirmation=APPLY_CONFIRMATION_V2)
+        assert store.read() is None
+        assert host.events == ["release-guard"]
+        assert host.bindings == OLD
+    else:
+        result = updater.apply(manager_target, baseline_record, archive,
+                               authorization_id=authorization, confirmation=APPLY_CONFIRMATION_V2)
+        assert result["status"] == "PASS"
+        assert store.read()["signed_release"]["release_id"] == release.pin.release_id
+        assert host.events == ["quiesce:manager", "rewrite:manager", "activate:manager", "release-guard"]

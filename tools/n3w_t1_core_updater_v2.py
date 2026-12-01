@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from n3w_t1_core_updater_a1_policy import A1Policy, LocalA1Policy
 from n3w_t1_core_updater_components import adapter_for
+from n3w_t1_core_updater_release_contract import LocalComponentInstall, ReleasePin
 from n3w_t1_core_updater_v2_common import (
     APPLY_CONFIRMATION_V2,
     AUTHORIZATION_ID,
@@ -398,6 +400,21 @@ class MultiComponentCoreUpdater:
             finally:
                 self.host.release_component_guard()
 
+    def _recheck_install_admission(
+        self, target: ComponentTarget, archive: Path, pre: dict[str, Any], *, baseline_sha: str,
+        authorization_id: str, authorization_sha: str, predecessor_available: bool, target_present: bool,
+    ) -> tuple[str, ReleasePin]:
+        admission = LocalComponentInstall.read(self.store.root, target, baseline_sha, pre)
+        release = admission.verify_install(
+            target, archive, authorization_id=authorization_id,
+            consumed=self.store.was_authorization_consumed(authorization_sha),
+            recovery_ready=predecessor_available and pre["image_binding_modes"][target.component] == "dynamic",
+            archive_capacity=lambda required: (
+                target_present or self.host.image_storage_available_bytes() >= required
+            ),
+        )
+        return admission.transaction_id, release.pin
+
     def _apply_locked(
         self,
         target: ComponentTarget,
@@ -430,15 +447,22 @@ class MultiComponentCoreUpdater:
             raise UpdaterV2Error("predecessor_image_authority_drift")
 
         target_prestate = self.host.image_id(target.target_image_ref)
+        baseline_sha = sha256_bytes(canonical(baseline.public()))
+        authorization_sha = sha256_bytes(authorization_id.encode("utf-8"))
+        transaction_id, release_pin = self._recheck_install_admission(
+            target, tar_path, pre, baseline_sha=baseline_sha, authorization_id=authorization_id,
+            authorization_sha=authorization_sha, predecessor_available=predecessor_id is not None,
+            target_present=target_prestate is not None,
+        )
         self.store.prepare_new()
         tx = {
             "schema": TX_SCHEMA_V2,
             "status": "APPLYING",
             "phase": "AUTHORIZED",
             "component": target.component,
-            "authorization_id_sha256": sha256_bytes(
-                authorization_id.encode("utf-8")
-            ),
+            "transaction_id_sha256": transaction_id,
+            "signed_release": asdict(release_pin),
+            "authorization_id_sha256": authorization_sha,
             "authorization_consumed": True,
             "predecessor_image": predecessor,
             "predecessor_image_id": predecessor_id,
@@ -453,7 +477,7 @@ class MultiComponentCoreUpdater:
             ]["runtime_contract_sha256"],
             "pre_peer_runtime": adapter.peer_runtime_authority(pre),
             "pre_a1_policy": pre_policy,
-            "baseline_sha256": sha256_bytes(canonical(baseline.public())),
+            "baseline_sha256": baseline_sha,
             "target": target.public(),
             "started_at_unix": int(time.time()),
             "candidate_image_preexisting": target_prestate is not None,

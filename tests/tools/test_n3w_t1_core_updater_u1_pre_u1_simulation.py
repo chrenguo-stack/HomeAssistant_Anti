@@ -258,6 +258,10 @@ def test_u1_v2_exact_package_against_frozen_pre_u1_reference(
     assert planned["rollback_available"] is True
 
     monkeypatch.setattr(core.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(
+        updater, "_recheck_install_admission",
+        lambda *args, **kwargs: ("a" * 64, core.ReleasePin(1, "b" * 64, "c" * 64, "d" * 64)),
+    )
     applied = updater.apply(
         target,
         baseline,
