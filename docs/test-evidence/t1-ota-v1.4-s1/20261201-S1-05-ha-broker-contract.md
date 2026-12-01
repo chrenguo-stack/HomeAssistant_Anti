@@ -12,3 +12,13 @@ S1-04 源码级出口证据为 EV-20261201-029。S1-05 从 PR #12 的 `15aa8300f
 - 启动与定时接管保留原有 HA/Broker 分派。后续检查点处理持久三值验收、组合重核，以及相应的持续补验。此检查点使用隔离宿主模拟。
 
 126 项 Broker 与签名定向测试通过。初次定向回归有 1 项断言需要与已有 `signed_release_` 错误码前缀对齐。最终完整源码回归涵盖 28 个文件，618 项通过、1 项冻结 HA 工件用例在本地跳过。证据为 EV-20261201-030。
+
+## Broker 准备拒绝的精确包 CI
+
+验证 head `983583df1d5933c1803f612c2cb7ec2f7ecc63c1`，tree `e4696f249e894c23008d0aadf34ee68c8974f390`。源码和测试与本地通过的 `f09f8e1aec251f1f91208f83f1796dd5acc3864f` 一致。
+
+- Manager 的 source、exact-manager-slice、KF-144 successor package 和 pre-U1 V2 simulation 均通过。[Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46655725764)
+- HA 的 source 和 exact-binding 均通过，冻结工件用例在 exact-binding 中通过。独立 HA exact-artifact 作业跳过。[HA target-binding](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46655726090) · [独立 HA exact-artifact](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46655726002)
+- 当前权威、仓库安全、快速源码与精确闭环、部署门禁检查通过。本地从两种 Manager CI 模块清单构建的独立 pyz 都验证了 Broker 无效清单返回 `PREPARE_REJECTED`。作业编号和工件摘要由 EV-20261201-031 归档。
+
+S1-05 接续 Broker 持久三值验收和安装前的完整组合重核。
