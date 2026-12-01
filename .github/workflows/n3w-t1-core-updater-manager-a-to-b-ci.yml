@@ -6,7 +6,9 @@ on:
       - "tools/n3w_t1_core_updater*.py"
       - "tools/n3w_t1_fresh_product_bootstrap.py"
       - "infra/n3w-t1/production/docker-compose.fresh.yml"
+      - "tools/n3w_t1_core_stack_release.py"
       - "tests/tools/test_n3w_t1_core_updater.py"
+      - "tests/tools/test_n3w_t1_core_updater_release_contract.py"
       - "tests/tools/test_n3w_t1_core_updater_a2.py"
       - "tests/tools/test_n3w_t1_core_updater_ha_usb_r1.py"
       - "tests/tools/test_n3w_t1_core_updater_ha_usb_r2.py"
@@ -49,6 +51,7 @@ jobs:
           python -m pip install "pytest>=8,<9"
           python -m py_compile \
             tools/n3w_t1_core_updater.py \
+            tools/n3w_t1_core_updater_release_contract.py \
             tools/n3w_t1_core_updater_common.py \
             tools/n3w_t1_core_updater_core.py \
             tools/n3w_t1_core_updater_host.py \
@@ -70,6 +73,7 @@ jobs:
             tools/n3w_t1_portable_image_identity.py
           PYTHONPATH=tools python -m pytest -q \
             tests/tools/test_n3w_t1_core_updater.py \
+            tests/tools/test_n3w_t1_core_updater_release_contract.py \
             tests/tools/test_n3w_t1_core_updater_a2.py \
             tests/tools/test_n3w_t1_core_updater_ha_usb_r1.py \
             tests/tools/test_n3w_t1_core_updater_ha_usb_r2.py \
@@ -195,7 +199,9 @@ jobs:
           updater_source = package.parent / "updater-source"
           updater_source.mkdir(parents=True, exist_ok=False)
           updater_modules = (
+              "n3w_t1_core_stack_release.py",
               "n3w_t1_core_updater.py",
+              "n3w_t1_core_updater_release_contract.py",
               "n3w_t1_core_updater_common.py",
               "n3w_t1_core_updater_core.py",
               "n3w_t1_core_updater_host.py",
@@ -541,7 +547,9 @@ jobs:
           updater_source = package.parent / "kf144-updater-source"
           updater_source.mkdir(parents=True, exist_ok=False)
           updater_modules = (
+              "n3w_t1_core_stack_release.py",
               "n3w_t1_core_updater.py",
+              "n3w_t1_core_updater_release_contract.py",
               "n3w_t1_core_updater_common.py",
               "n3w_t1_core_updater_core.py",
               "n3w_t1_core_updater_host.py",

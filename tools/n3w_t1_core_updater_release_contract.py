@@ -1,0 +1,396 @@
+"""Signed single-component release data and local admission checks."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, BinaryIO, Iterator
+
+from n3w_t1_core_stack_release import (
+    COMPONENTS, StackReleaseError, build_upgrade_plan, canonical_sha256, parse_semver,
+)
+from n3w_t1_core_updater_v2_common import SHA256, UpdaterV2Error, sha256_bytes
+from n3w_t1_portable_image_identity import (
+    MAX_ARCHIVE_BYTES, PortableImageIdentityError, parse_verified_load_archive,
+)
+
+TRUST_SCHEMA = "gh.n3w-t1-ota-release-trust/1"
+INDEX_SCHEMA = "gh.n3w-t1-ota-single-component-index/1"
+RELEASE_SCHEMA = "gh.n3w-t1-ota-single-component-release/1"
+INDEX_LIMIT = 16 * 1024
+RELEASE_LIMIT = 128 * 1024
+ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+_PATH_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+_CAPABILITY = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+CHECKER_VERSION = "0.1.0"
+CHECKER_CAPABILITIES = frozenset({"STACK_RELEASE_V1", "SINGLE_COMPONENT_RELEASE_V1"})
+_IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError("duplicate field")
+        result[name] = value
+    return result
+
+
+def object_fields(value: Any, fields: set[str], reason: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or value.keys() != fields:
+        raise UpdaterV2Error(reason)
+    return value
+
+
+def signed_object(raw: bytes, schema: str, fields: set[str]) -> dict[str, Any]:
+    try:
+        document = json.loads(raw, object_pairs_hook=_unique_fields)
+    except ValueError as error:
+        raise UpdaterV2Error("signed_release_json_invalid") from error
+    document = object_fields(document, fields | {"schema"}, "signed_release_document_invalid")
+    if document["schema"] != schema:
+        raise UpdaterV2Error("signed_release_document_invalid")
+    return document
+
+
+def relative_path(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 512 or not all(
+        _PATH_SEGMENT.fullmatch(segment) for segment in value.split("/")
+    ):
+        raise UpdaterV2Error("signed_release_path_invalid")
+    return value
+
+
+def require_sha256(value: Any) -> str:
+    if not isinstance(value, str) or SHA256.fullmatch(value) is None:
+        raise UpdaterV2Error("signed_release_digest_invalid")
+    return value
+
+
+def require_unexpired(value: Any) -> int:
+    if type(value) is not int or value <= time.time():
+        raise UpdaterV2Error("signed_release_expired")
+    return value
+
+
+def trust_key(value: Any) -> bytes:
+    try:
+        key = base64.b64decode(value, validate=True)
+    except (TypeError, ValueError) as error:
+        raise UpdaterV2Error("signed_release_trust_key_invalid") from error
+    if len(key) != len(ED25519_SPKI_PREFIX) + 32 or not key.startswith(ED25519_SPKI_PREFIX):
+        raise UpdaterV2Error("signed_release_trust_key_invalid")
+    return key
+
+
+def verify_signature(key: bytes, raw: bytes, signature: bytes) -> None:
+    if not isinstance(signature, bytes) or len(signature) != 64:
+        raise UpdaterV2Error("signed_release_signature_invalid")
+    try:
+        with tempfile.TemporaryDirectory(prefix="n3w-release-verify-") as folder:
+            directory = Path(folder)
+            public, payload, signed = (directory / name for name in ("key.der", "payload", "signature"))
+            for path, value in ((public, key), (payload, raw), (signed, signature)):
+                path.write_bytes(value)
+            result = subprocess.run(
+                ("/usr/bin/openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER",
+                 "-inkey", str(public), "-rawin", "-in", str(payload), "-sigfile", str(signed)),
+                env={"PATH": os.defpath}, capture_output=True, timeout=10,
+            )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise UpdaterV2Error("signed_release_verifier_unavailable") from error
+    if result.returncode != 0:
+        raise UpdaterV2Error("signed_release_signature_invalid")
+
+
+def verify_signed_bytes(key: bytes, raw: bytes, signature: bytes, limit: int) -> None:
+    if not isinstance(raw, bytes) or not raw or len(raw) > limit:
+        raise UpdaterV2Error("signed_release_metadata_size_invalid")
+    verify_signature(key, raw, signature)
+
+
+def single_component_plan(before: Any, after: Any, component: str, release_id: str) -> dict[str, Any]:
+    try:
+        plan = build_upgrade_plan(before, after)
+    except (StackReleaseError, ValueError, TypeError) as error:
+        raise UpdaterV2Error("signed_release_stack_contract_invalid") from error
+    changed = [name for name, action in plan["component_actions"].items() if action == "UPGRADE"]
+    if changed != [component] or plan["to_release_id"] != release_id or plan["runtime_contract_action"] != "KEEP":
+        raise UpdaterV2Error("signed_release_stack_scope_mismatch")
+    if before["components"][component]["image"] == after["components"][component]["image"]:
+        raise UpdaterV2Error("signed_release_target_reference_conflict")
+    return plan
+
+
+def predecessor_images(release: dict[str, Any], runtime_ids: Any) -> dict[str, dict[str, str]]:
+    components = release["components"]
+    reason = "signed_release_predecessor_image_ids_invalid"
+    ids = object_fields(runtime_ids, set(components), reason)
+    result = {}
+    for name, component in components.items():
+        identity = ids[name]
+        if not isinstance(identity, str) or _IMAGE_ID.fullmatch(identity) is None:
+            raise UpdaterV2Error(reason)
+        result[name] = {"reference": component["image"], "runtime_id": identity}
+    return result
+
+
+@dataclass(frozen=True, slots=True)
+class SignedMetadata:
+    index: bytes
+    index_signature: bytes
+    manifest: bytes
+    manifest_signature: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class ReleasePin:
+    index_sequence: int
+    index_sha256: str
+    release_id: str
+    manifest_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class ComponentRelease:
+    pin: ReleasePin
+    component: str
+    predecessor_id: str
+    predecessor_runtime_sha256: str
+    expires_at_unix: int
+    target_image: str
+    platform: str
+    archive_path: str
+    archive_size: int
+    archive_sha256: str
+    compatibility_sha256: str
+
+    def verify_archive(self, archive: BinaryIO) -> None:
+        """Verify from the beginning of the same local stream the caller will use."""
+        archive.seek(0)
+        digest = hashlib.sha256()
+        remaining = self.archive_size
+        while remaining:
+            block = archive.read(min(remaining, 1024 * 1024))
+            if not block:
+                raise UpdaterV2Error("signed_release_archive_length_mismatch")
+            remaining -= len(block)
+            digest.update(block)
+        if archive.read(1):
+            raise UpdaterV2Error("signed_release_archive_length_mismatch")
+        if digest.hexdigest() != self.archive_sha256:
+            raise UpdaterV2Error("signed_release_archive_digest_mismatch")
+        archive.seek(0)
+        try:
+            parse_verified_load_archive(
+                archive, archive_sha256=self.archive_sha256, archive_size_bytes=self.archive_size,
+                expected_tag=self.target_image,
+            )
+        except PortableImageIdentityError as error:
+            raise UpdaterV2Error("signed_release_archive_identity_invalid") from error
+        archive.seek(0)
+
+
+def _selected_entry(index: dict[str, Any], manifest: bytes) -> dict[str, Any]:
+    if not isinstance(index["entries"], list) or not index["entries"]:
+        raise UpdaterV2Error("signed_release_index_entries_invalid")
+    by_digest = {}
+    paths = set()
+    for value in index["entries"]:
+        entry = object_fields(value, {"component", "release_id", "release_sha256", "release_path"},
+                              "signed_release_index_entries_invalid")
+        digest = require_sha256(entry["release_sha256"])
+        path = relative_path(entry["release_path"])
+        require_sha256(entry["release_id"])
+        if entry["component"] not in COMPONENTS or digest in by_digest or path in paths:
+            raise UpdaterV2Error("signed_release_index_entries_invalid")
+        by_digest[digest] = entry
+        paths.add(path)
+    selected = by_digest.get(sha256_bytes(manifest))
+    if selected is None:
+        raise UpdaterV2Error("signed_release_index_manifest_binding_mismatch")
+    return selected
+
+
+def verify_component_release(
+    metadata: SignedMetadata, *, key: bytes, minimum_sequence: int,
+    updater_version: str, updater_capabilities: frozenset[str],
+) -> ComponentRelease:
+    """Revalidate cached signed bytes with the current host trust and updater policy."""
+    verify_signed_bytes(key, metadata.index, metadata.index_signature, INDEX_LIMIT)
+    index = signed_object(metadata.index, INDEX_SCHEMA, {"sequence", "expires_at_unix", "entries"})
+    index_expiry = require_unexpired(index["expires_at_unix"])
+    if type(minimum_sequence) is not int or minimum_sequence < 1:
+        raise UpdaterV2Error("signed_release_sequence_policy_invalid")
+    sequence = index["sequence"]
+    if type(sequence) is not int or sequence < minimum_sequence:
+        raise UpdaterV2Error("signed_release_index_sequence_too_old")
+    verify_signed_bytes(key, metadata.manifest, metadata.manifest_signature, RELEASE_LIMIT)
+    entry = _selected_entry(index, metadata.manifest)
+    manifest = signed_object(metadata.manifest, RELEASE_SCHEMA, {
+        "component", "expires_at_unix", "predecessor", "predecessor_runtime_image_ids", "target",
+        "archive", "compatibility_sha256", "minimum_updater_version", "required_updater_capabilities",
+    })
+    manifest_expiry = require_unexpired(manifest["expires_at_unix"])
+    component = entry["component"]
+    if manifest["component"] != component:
+        raise UpdaterV2Error("signed_release_stack_scope_mismatch")
+    before, after = manifest["predecessor"], manifest["target"]
+    plan = single_component_plan(before, after, component, entry["release_id"])
+    try:
+        if parse_semver(updater_version) < parse_semver(manifest["minimum_updater_version"]):
+            raise UpdaterV2Error("signed_release_updater_version_insufficient")
+    except (StackReleaseError, ValueError) as error:
+        raise UpdaterV2Error("signed_release_updater_version_invalid") from error
+    capabilities = manifest["required_updater_capabilities"]
+    if (
+        not isinstance(capabilities, list) or not capabilities
+        or not all(isinstance(value, str) and _CAPABILITY.fullmatch(value) for value in capabilities)
+        or len(capabilities) != len(set(capabilities))
+        or not updater_capabilities.issuperset(capabilities)
+    ):
+        raise UpdaterV2Error("signed_release_updater_capabilities_unsupported")
+    archive = object_fields(manifest["archive"], {"path", "size_bytes", "sha256", "platform"},
+                            "signed_release_archive_invalid")
+    size, digest = archive["size_bytes"], require_sha256(archive["sha256"])
+    target = after["components"][component]
+    if (
+        type(size) is not int or not 0 < size <= MAX_ARCHIVE_BYTES or archive["platform"] != target["platform"]
+        or target["identity"] != {"kind": "tar_sha256", "sha256": digest}
+    ):
+        raise UpdaterV2Error("signed_release_archive_binding_mismatch")
+    images = predecessor_images(before, manifest["predecessor_runtime_image_ids"])
+    observation = {
+        "release_id": plan["from_release_id"], "runtime_contract": before["runtime_contract"],
+        "components": {
+            name: {**images[name], "platform": before["components"][name]["platform"]}
+            for name in COMPONENTS
+        },
+    }
+    return ComponentRelease(
+        pin=ReleasePin(sequence, sha256_bytes(metadata.index), entry["release_id"], entry["release_sha256"]),
+        component=component, predecessor_id=plan["from_release_id"],
+        predecessor_runtime_sha256=canonical_sha256(observation),
+        expires_at_unix=min(index_expiry, manifest_expiry), target_image=target["image"],
+        platform=target["platform"], archive_path=relative_path(archive["path"]), archive_size=size,
+        archive_sha256=digest, compatibility_sha256=require_sha256(manifest["compatibility_sha256"]),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class InstallAuthorization:
+    """Locally validated intent record from the locked transaction owner."""
+
+    transaction_id: str
+    release: ReleasePin
+    intent_sha256: str
+    expires_at_unix: int
+    consumed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class InstallFacts:
+    """Fresh host observations. Never load these fields from release or client data."""
+
+    transaction_id: str
+    intent_sha256: str
+    prepared_release: ReleasePin
+    predecessor_runtime_sha256: str
+    compatibility_sha256: str
+    authorization: InstallAuthorization | None
+    recovery_ready: bool
+    capacity_ready: bool
+
+
+def recheck_component_install(
+    metadata: SignedMetadata, facts: InstallFacts, archive: BinaryIO, *,
+    key: bytes, minimum_sequence: int, updater_version: str, updater_capabilities: frozenset[str],
+) -> ComponentRelease:
+    """Reverify offline with fresh host facts under the lock, before consuming intent."""
+    release = verify_component_release(
+        metadata, key=key, minimum_sequence=minimum_sequence,
+        updater_version=updater_version, updater_capabilities=updater_capabilities,
+    )
+    if facts.prepared_release != release.pin:
+        raise UpdaterV2Error("signed_release_prepared_pin_mismatch")
+    if facts.predecessor_runtime_sha256 != release.predecessor_runtime_sha256:
+        raise UpdaterV2Error("signed_release_predecessor_drift")
+    if facts.compatibility_sha256 != release.compatibility_sha256:
+        raise UpdaterV2Error("signed_release_compatibility_unverified")
+    if facts.recovery_ready is not True:
+        raise UpdaterV2Error("signed_release_recovery_unverified")
+    if facts.capacity_ready is not True:
+        raise UpdaterV2Error("signed_release_capacity_insufficient")
+    release.verify_archive(archive)
+    require_unexpired(release.expires_at_unix)
+    authority = facts.authorization
+    if (
+        not isinstance(authority, InstallAuthorization) or not facts.transaction_id
+        or authority.transaction_id != facts.transaction_id
+        or authority.release != release.pin or authority.consumed is not False
+        or not isinstance(facts.intent_sha256, str) or SHA256.fullmatch(facts.intent_sha256) is None
+        or authority.intent_sha256 != facts.intent_sha256
+        or type(authority.expires_at_unix) is not int or authority.expires_at_unix <= time.time()
+    ):
+        raise UpdaterV2Error("signed_release_install_authorization_invalid")
+    return release
+
+
+@contextmanager
+def _open_local_file(path: Path) -> Iterator[BinaryIO]:
+    reason = "signed_release_local_input_unavailable"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            entry = os.fstat(stream.fileno())
+            if not stat.S_ISREG(entry.st_mode):
+                raise UpdaterV2Error(reason)
+            yield stream
+    except OSError as error:
+        raise UpdaterV2Error(reason) from error
+
+
+def _read_local_file(path: Path, limit: int) -> bytes:
+    with _open_local_file(path) as stream:
+        raw = stream.read(limit + 1)
+    if not raw or len(raw) > limit:
+        raise UpdaterV2Error("signed_release_metadata_size_invalid")
+    return raw
+
+
+def check_cached_component_release(
+    trust_policy: Path, directory: Path, archive_path: Path,
+) -> dict[str, Any]:
+    """Engineering check of cached files against the explicitly selected trust policy."""
+    policy = signed_object(_read_local_file(trust_policy, 4096), TRUST_SCHEMA, {
+        "base_url", "minimum_index_sequence", "public_key_der_base64",
+    })
+    metadata = SignedMetadata(
+        index=_read_local_file(directory / "index.json", INDEX_LIMIT),
+        index_signature=_read_local_file(directory / "index.json.sig", 64),
+        manifest=_read_local_file(directory / "release.json", RELEASE_LIMIT),
+        manifest_signature=_read_local_file(directory / "release.json.sig", 64),
+    )
+    release = verify_component_release(
+        metadata, key=trust_key(policy["public_key_der_base64"]),
+        minimum_sequence=policy["minimum_index_sequence"],
+        updater_version=CHECKER_VERSION, updater_capabilities=CHECKER_CAPABILITIES,
+    )
+    with _open_local_file(archive_path) as archive:
+        release.verify_archive(archive)
+    require_unexpired(release.expires_at_unix)
+    return {
+        "status": "CACHED_COMPONENT_RELEASE_VERIFIED", "component": release.component,
+        "release_id": release.pin.release_id, "manifest_sha256": release.pin.manifest_sha256,
+        "archive_sha256": release.archive_sha256, "archive_size_bytes": release.archive_size,
+    }

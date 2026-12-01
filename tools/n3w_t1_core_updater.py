@@ -45,6 +45,10 @@ def parser() -> argparse.ArgumentParser:
     rollback.add_argument("--confirmation", required=True)
     sub.add_parser("status")
     sub.add_parser("runtime-state")
+    release_check = sub.add_parser("check-component-release", help="verify a local signed release and archive")
+    release_check.add_argument("--trust-policy", type=Path, required=True)
+    release_check.add_argument("--cache-directory", type=Path, required=True)
+    release_check.add_argument("--image-tar", type=Path, required=True)
     broker_prepare = sub.add_parser("broker-prepare")
     broker_prepare.add_argument("--target-manifest", type=Path, required=True)
     broker_prepare.add_argument("--baseline-manifest", type=Path, required=True)
@@ -81,6 +85,16 @@ def _target_schema(path: Path) -> str | None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.command == "check-component-release":
+        from n3w_t1_core_updater_release_contract import check_cached_component_release
+
+        try:
+            result = check_cached_component_release(args.trust_policy, args.cache_directory, args.image_tar)
+        except UpdaterV2Error as error:
+            print(json.dumps({"status": "REJECTED", "reason": safe_reason(error)}, sort_keys=True))
+            return 1
+        print(json.dumps(result, sort_keys=True))
+        return 0
     host = LocalHost()
     legacy = CoreUpdater(host, StateStore())
     v2_store = V2StateStore()
