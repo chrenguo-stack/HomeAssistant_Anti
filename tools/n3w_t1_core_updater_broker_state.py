@@ -246,6 +246,11 @@ def validate_broker_transaction(document: Any) -> dict[str, Any]:
 
     if "predecessor_start_boot" in document and not _is_sha256(document["predecessor_start_boot"]):
         raise UpdaterV2Error("broker_tx_predecessor_start_boot_invalid")
+    if (
+        "predecessor_monitoring_sha256" in document
+        and (phase != B10B or not _is_sha256(document["predecessor_monitoring_sha256"]))
+    ):
+        raise UpdaterV2Error("broker_tx_predecessor_monitoring_invalid")
     if "predecessor_health" in document:
         health = document["predecessor_health"]
         if (

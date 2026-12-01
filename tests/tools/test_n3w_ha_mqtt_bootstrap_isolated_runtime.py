@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,7 @@ COMPONENT = (
     / "n3w_mqtt_bootstrap"
 )
 HA_IMAGE = "ghcr.io/home-assistant/home-assistant:2026.10.0"
-BROKER_IMAGE = "eclipse-mosquitto:2.1.2-alpine"
+BROKER_IMAGE = os.environ.get("N3W_OTA_TEST_BROKER_IMAGE", "eclipse-mosquitto:2.1.2-alpine")
 USERNAME = "ghs_greenhouse_homeassistant"
 CLIENT_ID = "gh-homeassistant-greenhouse"
 PASSWORD = "n3w-ci-homeassistant-password-20261010"
@@ -27,6 +28,45 @@ MANAGER_USERNAME = "n3w-ci-manager"
 MANAGER_CLIENT_ID = "n3w-ci-manager-ota"
 NODE_USERNAME = "n3w-ci-telemetry-node"
 NODE_ID = "node_ci_receipt"
+FORMAL_TOPIC = f"gh/v1/{SYSTEM_ID}/state/{NODE_ID}/telemetry"
+RECORDER_ENTITY = "sensor.fixture_canopy_temperature"
+
+# Execute the actual OTA sampler in the fixture's private network namespace.
+CHECK_OTA_BROKER_PROBES = """
+import sys
+from pathlib import Path
+sys.path.insert(0, "/run/n3w/fixture-recovery.pyz")
+from n3w_t1_core_updater_broker_acceptance import (
+    MqttCredentials, _mqtt_rejected, collect_broker_boundary_probes,
+)
+
+ha_username, ha_id, manager_username, manager_id = sys.argv[1:]
+for _ in range(3):
+    sni, tls, plain, bad = collect_broker_boundary_probes(
+        ha_credentials=MqttCredentials(ha_username, "unused", ha_id),
+        manager_credentials=MqttCredentials(manager_username, "unused", manager_id),
+        ca_file=Path("/run/n3w/fixture-ca.pem"),
+    )
+    assert sni.hostname_mismatch
+    assert _mqtt_rejected(tls, require_tls=True)
+    assert _mqtt_rejected(plain)
+    assert _mqtt_rejected(bad)
+"""
+
+READ_FIXTURE_RECORDER = """
+import json
+import sqlite3
+import sys
+from contextlib import closing
+
+with closing(sqlite3.connect("file:/config/home-assistant_v2.db?mode=ro", uri=True)) as live:
+    rows = live.execute(
+        "SELECT s.state FROM states AS s JOIN states_meta AS m ON m.metadata_id = s.metadata_id "
+        "WHERE m.entity_id = ? AND s.state NOT IN ('unknown', 'unavailable') ORDER BY s.state_id",
+        (sys.argv[1],),
+    )
+    print(json.dumps([float(row[0]) for row in rows]))
+"""
 
 MANAGER_START = """
 import hashlib
@@ -47,7 +87,8 @@ system_id, username, client_id, password = sys.argv[1:]
 create_fresh_state(root / "manager", root / "n3w",
                    expected_system_id_sha256=hashlib.sha256(system_id.encode()).hexdigest())
 settings = Settings(
-    system_id=system_id, mqtt_host="127.0.0.1", mqtt_username=username,
+    system_id=system_id, mqtt_host="127.0.0.1", mqtt_port=8883, mqtt_username=username,
+    mqtt_tls=True, mqtt_ca_file="/run/n3w/fixture-ca.pem",
     mqtt_password=password, mqtt_client_id=client_id, ha_discovery_enabled=False,
     pairing_db_path=str(root / "manager/manager-state.sqlite3"),
     n3w_replay_db_path=str(root / "n3w/replay.sqlite3"),
@@ -645,18 +686,21 @@ def _monitoring_failure(failure: str, manager_name: str, broker_name: str, ha_na
 
 
 def _assert_natural_monitoring(
-    manager_name: str, broker_name: str, ha_name: str, replay_db: Path, *, timeout_s: float = 60,
-) -> None:
-    _run(["docker", "exec", manager_name, "python3", "-I", "-c", REGISTER_FIXTURE_NODE, NODE_ID])
+    manager_name: str, broker_name: str, ha_name: str, replay_db: Path, *,
+    sequence: int = 0, reading: float = 24.5, timeout_s: float = 60,
+) -> int:
+    from n3w_t1_core_updater_ha_data_evidence import read_local_database
+
+    if sequence == 0:
+        _run(["docker", "exec", manager_name, "python3", "-I", "-c", REGISTER_FIXTURE_NODE, NODE_ID])
     evidence = _monitoring_evidence(manager_name, broker_name, ha_name, replay_db)
     deadline = time.monotonic() + timeout_s
-    sequence = 0
     while time.monotonic() < deadline:
         sequence += 1
         payload = {
             "schema": "gh.telemetry/1", "node_id": NODE_ID, "boot_id": "boot_0000000000000001",
             "seq": sequence, "uptime_ms": 1000 + sequence, "cap_hash": "cap_hash_001",
-            "measurements": {"air_temperature_c": 24.5}, "quality": {"air_temperature_c": "ok"},
+            "measurements": {"air_temperature_c": reading}, "quality": {"air_temperature_c": "ok"},
             "power": {"source": "main", "low": False},
         }
         _run([
@@ -673,9 +717,83 @@ def _assert_natural_monitoring(
             verdict = evidence.observe({}, fallback=False)
             if verdict.verdict == "PASS":
                 assert verdict.sha256 is not None and len(verdict.sha256) == 64
-                return
+                with read_local_database(replay_db) as connection:
+                    cursor = connection.execute(
+                        "SELECT seq FROM n3w_canonical_cursors WHERE node_id = ?", (NODE_ID,),
+                    ).fetchone()
+                if cursor == (sequence,):
+                    return sequence
             time.sleep(0.5)
     raise _monitoring_failure("exact_ha_natural_monitoring_receipt_unavailable", manager_name, broker_name, ha_name)
+
+
+def _recorder_states(ha_name: str, expected: list[float], timeout_s: float = 20) -> list[float]:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        result = _run([
+            "docker", "exec", ha_name, "python3", "-I", "-c", READ_FIXTURE_RECORDER, RECORDER_ENTITY,
+        ], check=False, timeout_s=5)
+        if result.returncode == 0:
+            states = json.loads(result.stdout)
+            if states == expected:
+                return states
+            assert states == expected[:len(states)], states
+        time.sleep(0.5)
+    raise AssertionError("fixture Recorder did not receive the expected natural telemetry")
+
+def _retained_telemetry(broker_name: str) -> bytes:
+    result = _run([
+        "docker", "exec", broker_name, "mosquitto_sub", "-h", "127.0.0.1", "-p", "1883",
+        "-u", NODE_USERNAME, "-P", PASSWORD, "-V", "mqttv5", "-q", "1",
+        "-t", FORMAL_TOPIC, "--retained-only", "-C", "1", "-W", "5",
+    ], timeout_s=10)
+    return result.stdout.strip().encode()
+
+
+def _probe_activity(broker_name: str) -> tuple[dict[str, tuple[int, int]], bool]:
+    result = _run(["docker", "logs", broker_name])
+    logs = result.stdout + result.stderr
+    connections = {}
+    for client_id in (MANAGER_CLIENT_ID, CLIENT_ID):
+        literal = re.escape(client_id)
+        connected = logs.count(f" as {client_id} (")
+        ended = len(re.findall(
+            r"(?:Client|client) " + literal
+            + r"(?: \[[^\]\r\n]+\] disconnected| disconnected| closed| already connected| has exceeded timeout)",
+            logs,
+        ))
+        connections[client_id] = (connected, ended)
+    probe_writes = any(
+        f"Received {packet} from n3w-ota-broker-probe-" in logs for packet in ("PUBLISH", "SUBSCRIBE")
+    )
+    return connections, probe_writes
+
+
+def _assert_broker_probe_noninterference(manager_name, broker_name, ha_name, replay_db):
+    sequence = _assert_natural_monitoring(manager_name, broker_name, ha_name, replay_db)
+    before_history = _recorder_states(ha_name, [24.5])
+    before_retained = _retained_telemetry(broker_name)
+    assert json.loads(before_retained)["measurements"]["air_temperature_c"] == 24.5
+
+    # Bound connections and expected telemetry have already been observed; no
+    # simulated telemetry is sent during the probe window.
+    before, _ = _probe_activity(broker_name)
+    assert all(connected > 0 for connected, _ in before.values())
+    _run([
+        "docker", "exec", ha_name, "python3", "-I", "-c", CHECK_OTA_BROKER_PROBES,
+        USERNAME, CLIENT_ID, MANAGER_USERNAME, MANAGER_CLIENT_ID,
+    ], timeout_s=30)
+    assert _retained_telemetry(broker_name) == before_retained
+    assert _recorder_states(ha_name, before_history) == before_history
+    assert _assert_natural_monitoring(
+        manager_name, broker_name, ha_name, replay_db, sequence=sequence, reading=25.5,
+    ) > sequence
+    assert _recorder_states(ha_name, [24.5, 25.5]) == [24.5, 25.5]
+    assert json.loads(_retained_telemetry(broker_name))["measurements"]["air_temperature_c"] == 25.5
+
+    after, probe_writes = _probe_activity(broker_name)
+    assert after == before
+    assert not probe_writes
 
 
 def test_exact_homeassistant_image_bootstrap_and_recreate(
@@ -729,6 +847,18 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
                     "--entrypoint", "mosquitto_passwd", "-v", f"{broker_dir}:/work",
                     BROKER_IMAGE, "-b", "/work/passwords", username, PASSWORD,
                 ])
+        tls_config = ""
+        if manager_image is not None:
+            _run([
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-keyout", str(broker_dir / "fixture-key.pem"), "-out", str(broker_dir / "fixture-ca.pem"),
+                "-subj", "/CN=armbian", "-addext", "subjectAltName=DNS:armbian,IP:127.0.0.1",
+            ])
+            tls_config = (
+                "listener 8883 127.0.0.1\n"
+                "certfile /mosquitto/config/fixture-ca.pem\n"
+                "keyfile /mosquitto/config/fixture-key.pem\n"
+            )
         (broker_dir / "mosquitto.conf").write_text(
             (
                 "listener 1883 127.0.0.1\n"
@@ -737,6 +867,7 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
                 "persistence false\n"
                 "log_dest stdout\n"
                 "log_type all\n"
+                + tls_config
             ),
             encoding="utf-8",
         )
@@ -762,6 +893,8 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
             broker_uid,
             broker_gid,
         )
+        if manager_image is not None:
+            _chown(broker_dir / "fixture-key.pem", broker_uid, broker_gid)
         _chown(broker_dir, broker_uid, broker_gid)
         _assert_broker_material_readable(
             broker_dir,
@@ -830,6 +963,13 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
             assert packaged == base + deploy.MONITORING_CONFIGURATION
             with (ha_config / "configuration.yaml").open("ab") as config:
                 config.write(packaged.removeprefix(base))
+                config.write((
+                    "recorder:\n  commit_interval: 1\n  include:\n"
+                    f"    entities: [{RECORDER_ENTITY}]\n"
+                    "mqtt:\n  sensor:\n    - name: Fixture canopy temperature\n"
+                    f"      state_topic: {FORMAL_TOPIC}\n"
+                    "      value_template: '{{ value_json.measurements.air_temperature_c }}'\n"
+                ).encode())
             receipt_dir = ha_config / "custom_components" / "n3w_ota_monitoring"
             receipt_dir.mkdir()
             shutil.copyfile(package / deploy.MONITORING_MODULE, receipt_dir / "__init__.py")
@@ -901,6 +1041,11 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
             ),
             HA_IMAGE,
         ]
+        if recovery_package is not None:
+            common[-1:-1] = [
+                "-v", f"{broker_dir / 'fixture-ca.pem'}:/run/n3w/fixture-ca.pem:ro",
+                "-v", f"{Path(recovery_package) / 'ha-recovery.pyz'}:/run/n3w/fixture-recovery.pyz:ro",
+            ]
         _run(common)
 
         entry_path = (
@@ -924,7 +1069,9 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
         if manager_image is not None:
             _run([
                 "docker", "run", "-d", "--name", manager_name, "--user", "999:999",
-                "--network", f"container:{broker_name}", "--entrypoint", "python3", manager_image,
+                "--network", f"container:{broker_name}",
+                "-v", f"{broker_dir / 'fixture-ca.pem'}:/run/n3w/fixture-ca.pem:ro",
+                "--entrypoint", "python3", manager_image,
                 "-I", "-c", MANAGER_START, SYSTEM_ID, MANAGER_USERNAME, MANAGER_CLIENT_ID, PASSWORD,
             ])
             _assert_monitoring_self_test(manager_name, broker_name, ha_name)
@@ -962,7 +1109,9 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
         )
         if manager_image is not None:
             _assert_monitoring_self_test(manager_name, broker_name, ha_name)
-            _assert_natural_monitoring(manager_name, broker_name, ha_name, tmp_path / "manager-replay-snapshot.sqlite3")
+            _assert_broker_probe_noninterference(
+                manager_name, broker_name, ha_name, tmp_path / "manager-replay-snapshot.sqlite3",
+            )
     finally:
         if manager_image is not None:
             _run(["docker", "rm", "-f", manager_name], check=False)

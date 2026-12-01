@@ -37,7 +37,7 @@ from n3w_t1_core_updater_ha_ipc import (
     LocalApprovedHaRelease, read_local_release_input, reject_duplicate_fields, serve_activated_ha_ipc,
 )
 from n3w_t1_core_updater_ha_monitoring_evidence import (
-    LocalHaMonitoringEvidence, READ_HA_RECEIPTS, REQUEST_MANAGER_SELF_TEST,
+    LocalHaMonitoringEvidence, REQUEST_MANAGER_SELF_TEST,
 )
 from n3w_t1_core_updater_ha_mounted_media import (
     HaMountedBackupProvider, HaMountedInstallMaterialVerifier, bound_usb_device,
@@ -687,11 +687,6 @@ class LocalHaPredecessorRuntime(LocalHost):
         if live != document["predecessor_start"]:
             raise UpdaterError("ha_usb_predecessor_launch_binding_drift")
         self._verify_rollback_health(live, origins, document)
-
-    def _read_ha_receipts(self, container_id: str) -> bytes:
-        return self._run(
-            ("docker", "exec", container_id, "python3", "-I", "-c", READ_HA_RECEIPTS), timeout=5,
-        ).stdout
 
     def _request_ha_monitoring_self_test(self, container_id: str, challenge: str, started_ns: int) -> None:
         self._run((

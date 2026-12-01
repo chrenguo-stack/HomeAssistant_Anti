@@ -331,6 +331,45 @@ def _mqtt_rejected(probe: MqttProbeResult, *, require_tls: bool = False) -> bool
     ) or probe.error_code == "mqtt_peer_closed"
 
 
+def collect_broker_boundary_probes(
+    *,
+    ha_credentials: MqttCredentials,
+    manager_credentials: MqttCredentials,
+    ca_file: Path = DEFAULT_BROKER_CA_FILE,
+    tls_server_name: str = DEFAULT_BROKER_TLS_SERVER_NAME,
+    plaintext_host: str = "127.0.0.1",
+    plaintext_port: int = 1883,
+    tls_host: str = "127.0.0.1",
+    tls_port: int = 8883,
+    probe_timeout: float = 5.0,
+) -> tuple[MqttProbeResult, MqttProbeResult, MqttProbeResult, MqttProbeResult]:
+    """Check TLS and authentication boundaries with fresh, CONNECT-only identities."""
+    formal_ids = {ha_credentials.client_id, manager_credentials.client_id}
+    probe_prefix = f"n3w-ota-broker-probe-{secrets.token_hex(8)}"
+    probe_ids = {name: f"{probe_prefix}-{name}" for name in ("sni", "plain", "tls", "auth")}
+    if not formal_ids.isdisjoint(probe_ids.values()):
+        raise UpdaterV2Error("broker_probe_identity_collision")
+
+    tls_options = {
+        "host": tls_host, "port": tls_port, "use_tls": True, "ca_file": ca_file, "timeout": probe_timeout,
+    }
+    plain_options = {
+        "host": plaintext_host, "port": plaintext_port, "use_tls": False, "timeout": probe_timeout,
+    }
+    wrong_sni = mqtt5_connect_probe(
+        **tls_options, client_id=probe_ids["sni"], server_hostname=WRONG_SNI_PROBE_HOSTNAME,
+    )
+    anon_8883 = mqtt5_connect_probe(
+        **tls_options, client_id=probe_ids["tls"], server_hostname=tls_server_name,
+    )
+    anon_1883 = mqtt5_connect_probe(**plain_options, client_id=probe_ids["plain"])
+    bad_pw_1883 = mqtt5_connect_probe(
+        **plain_options, client_id=probe_ids["auth"], username=ha_credentials.username,
+        password=INVALID_PASSWORD_PROBE_VALUE,
+    )
+    return wrong_sni, anon_8883, anon_1883, bad_pw_1883
+
+
 def evaluate_broker_acceptance(
     *,
     snapshot: dict[str, Any],
@@ -410,23 +449,10 @@ def evaluate_broker_acceptance(
         formal_auth = {}
     manager_connected = formal_auth.get("manager") is True
     ha_connected = formal_auth.get("homeassistant") is True
-    formal_ids = {ha_credentials.client_id, manager_credentials.client_id}
-    probe_prefix = f"n3w-ota-broker-probe-{secrets.token_hex(8)}"
-    probe_ids = {name: f"{probe_prefix}-{name}" for name in ("sni", "plain", "tls", "auth")}
-    if not formal_ids.isdisjoint(probe_ids.values()):
-        raise UpdaterV2Error("broker_probe_identity_collision")
-
-    tls_options = {
-        "host": tls_host, "port": tls_port, "use_tls": True, "ca_file": ca_file, "timeout": probe_timeout,
-    }
-    plain_options = {
-        "host": plaintext_host, "port": plaintext_port, "use_tls": False, "timeout": probe_timeout,
-    }
-    wrong_sni = mqtt5_connect_probe(
-        **tls_options, client_id=probe_ids["sni"], server_hostname=WRONG_SNI_PROBE_HOSTNAME,
-    )
-    anon_8883 = mqtt5_connect_probe(
-        **tls_options, client_id=probe_ids["tls"], server_hostname=tls_server_name,
+    wrong_sni, anon_8883, anon_1883, bad_pw_1883 = collect_broker_boundary_probes(
+        ha_credentials=ha_credentials, manager_credentials=manager_credentials,
+        ca_file=ca_file, tls_server_name=tls_server_name, plaintext_host=plaintext_host,
+        plaintext_port=plaintext_port, tls_host=tls_host, tls_port=tls_port, probe_timeout=probe_timeout,
     )
     check(
         "tls_8883_authenticated_and_sni",
@@ -440,11 +466,6 @@ def evaluate_broker_acceptance(
     )
     check("plaintext_1883_authenticated", ha_connected, formal_homeassistant_connected=ha_connected)
 
-    anon_1883 = mqtt5_connect_probe(**plain_options, client_id=probe_ids["plain"])
-    bad_pw_1883 = mqtt5_connect_probe(
-        **plain_options, client_id=probe_ids["auth"], username=ha_credentials.username,
-        password=INVALID_PASSWORD_PROBE_VALUE,
-    )
     check(
         "negative_anonymous_and_bad_auth",
         ha_connected and _mqtt_rejected(anon_1883)

@@ -163,6 +163,9 @@ class _FakeBrokerHost:
             },
         }
 
+    def observe_broker_monitoring(self, snapshot: dict[str, Any]) -> str | None:
+        return "5" * 64
+
     def observe_state_v2(self) -> dict[str, Any]:
         if not self.running and not self.broker_running:
             return {
@@ -953,6 +956,58 @@ def test_broker_b9_proven_drift_keeps_recovery_open_without_mutation(broker_roll
     assert result["predecessor_health"] == {"verdict": "PROVEN_FAIL", "reason": expected}
     assert fixture.host.activate_calls == fixture.host.quiesce_calls == 2
     assert fixture.restore_calls == [True]
+
+
+@pytest.mark.parametrize("missing_on", ["predecessor", "target"])
+def test_broker_requires_natural_monitoring_before_stop_and_target_commit(
+    tmp_path, monkeypatch, missing_on,
+):
+    host, store, data, target, baseline, archive, run_dir = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data,
+        expected_broker_owner=None, volatile_run_dir=run_dir, acceptance_fn=_pass_acceptance,
+        credentials_loader=_dummy_creds, require_root=False,
+    )
+
+    def observe(snapshot):
+        binding = snapshot["image_bindings"]["broker"]
+        missing = PRED_IMAGE if missing_on == "predecessor" else TARGET_IMAGE
+        return None if binding == missing else "5" * 64
+
+    monkeypatch.setattr(host, "observe_broker_monitoring", observe)
+    assert engine.prepare(target, baseline, archive)["phase"] == B3
+    install = dict(
+        authorization_id="N3W_T1_CORE_UPDATER_BROKER_NATURAL_MONITORING",
+        confirmation=APPLY_CONFIRMATION_V2,
+    )
+    if missing_on == "predecessor":
+        with pytest.raises(UpdaterV2Error, match="broker_predecessor_natural_monitoring_unavailable"):
+            engine.install(**install)
+        tx = store.read()
+        assert tx["phase"] == B3 and tx["authorization_consumed"] is False
+        assert host.quiesce_calls == host.activate_calls == 0
+    else:
+        result = engine.install(**install)
+        assert result["phase"] == B8 and result["acceptance_verdict"] == "EVIDENCE_UNAVAILABLE"
+        assert store.read()["last_acceptance_report"]["failed_checks"] == ["natural_monitoring_path"]
+
+
+def test_broker_predecessor_needs_fresh_monitoring_without_replaying_restore(
+    broker_rollback_fixture, monkeypatch,
+):
+    fixture = broker_rollback_fixture
+    assert fixture.install()["phase"] == B9
+    fixture.observations["health"] = "HEALTHY"
+    monkeypatch.setattr(fixture.host, "observe_broker_monitoring", lambda _: None)
+    result = fixture.engine().advance_or_recover(pending_only=True)
+    assert result["predecessor_health"] == {
+        "verdict": "EVIDENCE_UNAVAILABLE", "reason": "broker_predecessor_natural_monitoring_unavailable",
+    }
+    assert fixture.restore_calls == [True]
+    assert fixture.host.quiesce_calls == fixture.host.activate_calls == 2
+    monkeypatch.setattr(fixture.host, "observe_broker_monitoring", lambda _: "6" * 64)
+    assert fixture.engine().advance_or_recover()["phase"] == B10B
+    assert fixture.store.read()["predecessor_monitoring_sha256"] == "6" * 64
 
 
 def test_broker_b8_transient_retry_recovers_to_committed(tmp_path, monkeypatch):

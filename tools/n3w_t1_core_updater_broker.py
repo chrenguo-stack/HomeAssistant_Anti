@@ -69,6 +69,7 @@ from n3w_t1_core_updater_v2_common import (
     APPLY_CONFIRMATION_V2,
     AUTHORIZATION_ID,
     COMPONENTS,
+    SHA256,
     STATUS_SCHEMA_V2,
     SUPPORTED_PLATFORM,
     ComponentTarget,
@@ -493,6 +494,13 @@ class BrokerOtaEngine:
         if sorted(self.host.docker_volume_names()) != tx["pre_docker_volumes"]:
             raise UpdaterV2Error("broker_predecessor_volume_drift")
 
+    def _natural_monitoring_digest(self, snapshot: dict[str, Any]) -> str | None:
+        try:
+            digest = self.host.observe_broker_monitoring(snapshot)
+        except (UpdaterError, UpdaterV2Error, OSError, subprocess.SubprocessError):
+            return None
+        return digest if isinstance(digest, str) and SHA256.fullmatch(digest) else None
+
     def _install_locked(
         self,
         tx: dict[str, Any],
@@ -511,6 +519,8 @@ class BrokerOtaEngine:
             raise UpdaterV2Error("broker_target_image_missing")
 
         self._recheck_install_admission(tx, pre, authorization_id)
+        if self._natural_monitoring_digest(pre) is None:
+            raise UpdaterV2Error("broker_predecessor_natural_monitoring_unavailable")
         tx["authorization_claimed"] = True
         tx["authorization_consumed"] = True
         tx["authorization_id_sha256"] = sha256_bytes(authorization_id.encode("utf-8"))
@@ -708,6 +718,15 @@ class BrokerOtaEngine:
             )
         except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError):
             return self._acceptance_observation(EVIDENCE_UNAVAILABLE, "broker_target_checks_unavailable")
+        if report.get("verdict") == PASS:
+            digest = self._natural_monitoring_digest(snapshot)
+            verdict = PASS if digest is not None else EVIDENCE_UNAVAILABLE
+            report["checks"]["natural_monitoring_path"] = {
+                "pass": digest is not None, "verdict": verdict, "evidence_sha256": digest,
+            }
+            if digest is None:
+                report["verdict"] = EVIDENCE_UNAVAILABLE
+                report["failed_checks"].append("natural_monitoring_path")
         if report.get("verdict") not in {PASS, PROVEN_FAIL, EVIDENCE_UNAVAILABLE}:
             return self._acceptance_observation(EVIDENCE_UNAVAILABLE, "broker_target_verdict_invalid")
         return report
@@ -945,6 +964,10 @@ class BrokerOtaEngine:
             return self._predecessor_result(tx, PROVEN_FAIL, "broker_predecessor_peer_runtime_drift")
         if observed.get("health_state") != "HEALTHY":
             return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_health_unavailable")
+        digest = self._natural_monitoring_digest(post)
+        if digest is None:
+            return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_natural_monitoring_unavailable")
+        tx["predecessor_monitoring_sha256"] = digest
         return self._predecessor_result(tx, PASS, None)
 
     def advance_or_recover(self, *, pending_only: bool = False) -> dict[str, Any]:
@@ -993,9 +1016,13 @@ class BrokerOtaEngine:
                         and observed.get("health_state") == "HEALTHY"
                         and observed["image_bindings"].get("broker") == tx["predecessor_image"]
                     ):
-                        return self._finalize_unstarted_install(
-                            tx, "broker_revalidation_interrupted"
-                        )
+                        if self._natural_monitoring_digest(observed["snapshot"]) is not None:
+                            return self._finalize_unstarted_install(
+                                tx, "broker_revalidation_interrupted"
+                            )
+                        tx.update(phase=B9, status="RECOVERING", recovery_required=True,
+                                  rollback_step=VERIFYING_PREDECESSOR, failure_code="broker_revalidation_interrupted")
+                        return self._resume_predecessor(self.store.write(tx))
                     return self._execute_rollback(
                         tx, failure_code="broker_pre_cutover_interrupted"
                     )

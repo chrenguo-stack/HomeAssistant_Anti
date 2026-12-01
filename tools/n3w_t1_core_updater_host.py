@@ -848,6 +848,42 @@ class LocalHost:
             ),
         }
 
+    def _read_ha_receipts(self, container_id: str) -> bytes:
+        from n3w_t1_core_updater_ha_monitoring_evidence import READ_HA_RECEIPTS
+
+        return self._run(
+            ("docker", "exec", container_id, "python3", "-I", "-c", READ_HA_RECEIPTS), timeout=5,
+        ).stdout
+
+    def observe_broker_monitoring(self, snapshot: dict[str, Any]) -> str | None:
+        """Return fresh natural telemetry evidence from the exact sampled services."""
+        from n3w_t1_core_updater_ha_monitoring_evidence import LocalHaMonitoringEvidence
+
+        service = snapshot["compose_render"]["services"]["manager"]
+        environment = service.get("environment", {})
+        system_id = environment.get("GH_SYSTEM_ID")
+        replay_path = MANAGER_DATA_PATHS["GH_N3W_REPLAY_DB_PATH"]
+        mounts = service.get("volumes")
+        if (
+            not isinstance(system_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{3,64}", system_id)
+            or environment.get("GH_N3W_REPLAY_DB_PATH") != replay_path
+            or not isinstance(mounts, list) or not all(isinstance(item, dict) for item in mounts)
+        ):
+            return None
+        _validate_manager_data_mounts(mounts, runtime=False)
+        replay_root = MANAGER_DATA_BINDS[str(Path(replay_path).parent)]
+
+        def bound_runtime(component: str) -> dict[str, Any]:
+            runtime = self._runtime(component)
+            if runtime != snapshot["runtime"][component]:
+                raise UpdaterError("broker_monitoring_runtime_changed")
+            return runtime
+
+        observer = LocalHaMonitoringEvidence(
+            system_id, replay_root / Path(replay_path).name, bound_runtime, self._read_ha_receipts,
+        )
+        return observer.observe({}, fallback=False).sha256
+
     def observe_state_v2(self) -> dict[str, Any]:
         return self._observe_state_v2(self.observe_v2)
 
