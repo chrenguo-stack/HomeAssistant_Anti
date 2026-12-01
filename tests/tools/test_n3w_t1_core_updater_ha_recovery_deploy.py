@@ -24,8 +24,8 @@ from n3w_t1_core_updater_ha_ipc import (
 )
 from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
 from n3w_t1_core_updater_v2_common import UpdaterV2Error
-from n3w_t1_core_updater_v2_state import HA_USB_TX_SCHEMA_GUARD
 from n3w_t1_portable_image_identity import PortableImageIdentityError
+from test_n3w_t1_core_updater_ha_usb_r1 import transaction as ha_usb_transaction
 
 
 @pytest.fixture
@@ -443,9 +443,8 @@ def test_activation_preflight_is_read_only(package, tmp_path, monkeypatch, fault
     if fault == "broker":
         proposed["services"]["broker"]["image"] = "unexpected"
     if fault == "transaction":
-        store = deploy.V2StateStore(root / deploy.STATE_ROOT_V2.relative_to("/"))
-        store.ha_usb_path.write_text(json.dumps({"schema": HA_USB_TX_SCHEMA_GUARD, "status": "ACTIVE"}))
-        store.ha_usb_path.chmod(0o600)
+        store = HaUsbStateStore(root / deploy.STATE_ROOT_V2.relative_to("/"))
+        store.write(ha_usb_transaction())
 
     active_path = root / deploy.COMPOSE.relative_to("/")
     active_path.parent.mkdir(parents=True, exist_ok=True)
@@ -617,13 +616,8 @@ def test_recovery_install_rejects_unverified_or_busy_install(package, tmp_path, 
         (staged / deploy.CANDIDATE_COMPOSE).write_bytes(b"changed compose")
         reason = "payload_digest_mismatch"
     elif fault == "active_transaction":
-        store = deploy.V2StateStore(root / "var/lib/n3w-t1-core-updater")
-        store._ensure_root()
-        store.ha_usb_path.write_text(json.dumps({
-            "schema": HA_USB_TX_SCHEMA_GUARD,
-            "status": "ACTIVE",
-        }))
-        store.ha_usb_path.chmod(0o600)
+        store = HaUsbStateStore(root / deploy.STATE_ROOT_V2.relative_to("/"))
+        store.write(ha_usb_transaction())
         reason = "transaction_active"
     else:
         existing = root / deploy.DESTINATIONS[deploy.RECOVERY_TIMER]
