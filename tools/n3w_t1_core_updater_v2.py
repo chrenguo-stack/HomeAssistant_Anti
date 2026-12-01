@@ -458,6 +458,10 @@ class MultiComponentCoreUpdater:
             authorization_sha=authorization_sha, predecessor_available=predecessor_id is not None,
             target_present=target_prestate is not None,
         )
+        if target_prestate is not None and self.host.verify_image_archive(
+            target.target_image_ref, tar_path, target.target_archive_sha256,
+        ) != target_prestate:
+            raise UpdaterV2Error("signed_release_target_image_conflict")
         self.store.prepare_new()
         tx = {
             "schema": TX_SCHEMA_V2,
@@ -491,11 +495,11 @@ class MultiComponentCoreUpdater:
         try:
             if target_prestate is None:
                 self.host.load_image(tar_path)
-            target_runtime_id = self.host.verify_image_archive(
-                target.target_image_ref,
-                tar_path,
-                target.target_archive_sha256,
-            )
+                target_runtime_id = self.host.verify_image_archive(
+                    target.target_image_ref, tar_path, target.target_archive_sha256,
+                )
+            else:
+                target_runtime_id = target_prestate
             tx.update(
                 phase="TARGET_IMAGE_READY",
                 target_runtime_image_id=target_runtime_id,

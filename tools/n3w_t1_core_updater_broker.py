@@ -220,6 +220,11 @@ class BrokerOtaEngine:
 
             baseline_sha = sha256_bytes(canonical(baseline.public()))
             signed_binding = self._verify_signed_prepare(target, baseline_sha, pre, tar_path)
+            target_prestate = self.host.image_id(target.target_image_ref)
+            if target_prestate is not None and self.host.verify_image_archive(
+                target.target_image_ref, tar_path, target.target_archive_sha256,
+            ) != target_prestate:
+                raise UpdaterV2Error("signed_release_target_image_conflict")
             self.store.prepare_new()
             pre_volumes = list(self.host.docker_volume_names())
             tx = new_broker_transaction(
@@ -266,14 +271,13 @@ class BrokerOtaEngine:
                     tx, "broker_internal_target_space_insufficient"
                 )
 
-            target_prestate = self.host.image_id(target.target_image_ref)
             if target_prestate is None:
                 self.host.load_image(tar_path)
-            target_runtime_id = self.host.verify_image_archive(
-                target.target_image_ref,
-                tar_path,
-                target.target_archive_sha256,
-            )
+                target_runtime_id = self.host.verify_image_archive(
+                    target.target_image_ref, tar_path, target.target_archive_sha256,
+                )
+            else:
+                target_runtime_id = target_prestate
             available_after = self.host.root_available_bytes()
             record_capacity_event(
                 tx,

@@ -27,8 +27,7 @@ from n3w_t1_core_updater_v2_common import UpdaterV2Error, sha256_bytes
 EXPIRY = 2147483647
 
 
-@pytest.fixture
-def signer(tmp_path):
+def make_signer(tmp_path):
     pem = tmp_path / "fixture.pem"
     payload = tmp_path / "payload"
     openssl = "/usr/bin/openssl"
@@ -40,6 +39,11 @@ def signer(tmp_path):
         return subprocess.check_output((openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(pem), "-in", str(payload)))
 
     return key, sign
+
+
+@pytest.fixture
+def signer(tmp_path):
+    return make_signer(tmp_path)
 
 
 def image_archive(tag, architecture="arm64"):
@@ -347,7 +351,7 @@ def test_updater_cli_verifies_local_cache_without_constructing_host(signer, tmp_
     assert json.loads(capsys.readouterr().out)["reason"] == "signed_release_local_input_unavailable"
 
 
-def write_install_bundle(state_root, component_target, snapshot, baseline_sha, signer):
+def write_install_bundle(state_root, component_target, snapshot, baseline_sha, signer, *, archive=None):
     from dataclasses import asdict
 
     from n3w_t1_core_updater_common import COMPOSE
@@ -372,7 +376,8 @@ def write_install_bundle(state_root, component_target, snapshot, baseline_sha, s
         "identity": {"kind": "tar_sha256", "sha256": component_target.target_archive_sha256},
     }
     manifest["target"] = make_release(after)
-    archive = image_archive(component_target.target_image_ref)
+    if archive is None:
+        archive = image_archive(component_target.target_image_ref)
     assert sha256_bytes(archive) == component_target.target_archive_sha256
     manifest["archive"].update(sha256=sha256_bytes(archive), size_bytes=len(archive))
 
@@ -447,6 +452,7 @@ def write_install_authorization(destination, release, transaction_id, authorizat
     ("expired_authority", "install_authorization_invalid"),
     ("missing_authority", "local_input_unavailable"),
     ("world_writable_archive", "local_input_unavailable"),
+    ("same_tag_conflict", "target_image_conflict"),
     ("capacity", "capacity_insufficient"),
     ("replay", "install_authorization_invalid"),
 ])
@@ -488,6 +494,8 @@ def test_manager_product_apply_requires_offline_signed_admission(signer, tmp_pat
         (destination / "install-authorization.json").unlink()
     elif fault == "world_writable_archive":
         archive.chmod(0o666)
+    elif fault == "same_tag_conflict":
+        host.verify_image_archive = lambda *_: "sha256:" + "f" * 64
     elif fault == "capacity":
         host.image_ids.pop(NEW["manager"])
         host.image_storage_available_bytes = lambda: 0

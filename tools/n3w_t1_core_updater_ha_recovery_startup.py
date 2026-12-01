@@ -16,6 +16,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -32,8 +33,8 @@ from n3w_t1_core_updater_ha_acceptance import (
 from n3w_t1_core_updater_ha_backup import DEFAULT_HA_DATA_ROOT, HA_DATABASE_NAME, ProtectedHaDataBackup
 from n3w_t1_core_updater_ha_data_evidence import MANAGER_PAIRING_DB, HaProtectedDataEvidence
 from n3w_t1_core_updater_ha_ipc import (
-    APPROVED_MANIFEST, IPC_SOCKET, RELEASE_PIN, HaUsbIpcExecutor, LocalApprovedHaRelease,
-    reject_duplicate_fields, serve_activated_ha_ipc,
+    APPROVED_MANIFEST, APPROVED_MANIFEST_SCHEMA, IPC_SOCKET, RELEASE_PIN, HaUsbIpcExecutor,
+    LocalApprovedHaRelease, read_local_release_input, reject_duplicate_fields, serve_activated_ha_ipc,
 )
 from n3w_t1_core_updater_ha_monitoring_evidence import (
     LocalHaMonitoringEvidence, READ_HA_RECEIPTS, REQUEST_MANAGER_SELF_TEST,
@@ -43,7 +44,7 @@ from n3w_t1_core_updater_ha_mounted_media import (
     measure_preparation_capacity, prepare_mounted_archives,
 )
 from n3w_t1_core_updater_ha_usb import (
-    HaDataRestoreProvider, HaPredecessorRecovery, HaPredecessorRelease, destructive_cutover_allowed,
+    HaDataRestoreProvider, HaInstallMaterials, HaPredecessorRecovery, HaPredecessorRelease, destructive_cutover_allowed,
     ha_data_rollback_required, record_existing_media_bound, record_pre_cutover_failure_terminal,
     record_target_ready, resume_host_recovery, start_target_preparation,
 )
@@ -53,8 +54,9 @@ from n3w_t1_core_updater_ha_usb_state import (
     record_usb_capacity_event,
 )
 from n3w_t1_core_updater_host import DEFAULT_SERVICES_READINESS_TIMEOUT_SECONDS, LocalHost
+from n3w_t1_core_updater_release_contract import InstallAuthorization, LocalComponentInstall
 from n3w_t1_core_updater_v2_common import (
-    AUTHORIZATION_ID, COMPONENTS, HA_OTA_INSTALLED_VERSION_KEY, SHA256, UpdaterV2Error,
+    AUTHORIZATION_ID, COMPONENTS, HA_OTA_INSTALLED_VERSION_KEY, SHA256, ComponentTarget, UpdaterV2Error,
     homeassistant_image_version,
 )
 from n3w_t1_portable_image_identity import (
@@ -109,11 +111,12 @@ def _exclusive_image_references(
 
 
 def requested_install_binding_sha256(document: dict[str, Any]) -> str:
-    return sha256_bytes(canonical({
-        field: document[field] for field in (
-            "transaction_id_sha256", "usb_filesystem_uuid", "usb_mount_authority", "prepared_image_materials",
-        )
-    }))
+    fields = ["transaction_id_sha256", "usb_filesystem_uuid", "usb_mount_authority", "prepared_image_materials"]
+    if "signed_release" in document or "signed_prepare_sha256" in document:
+        fields.extend(("signed_release", "signed_prepare_sha256"))
+        if any(field not in document for field in fields):
+            raise UpdaterV2Error("signed_release_ha_preparation_drift")
+    return sha256_bytes(canonical({field: document[field] for field in fields}))
 
 
 def _require_signed_predecessor(document: dict[str, Any], binding: dict[str, Any]) -> None:
@@ -442,6 +445,34 @@ class LocalHaPredecessorRuntime(LocalHost):
             _publish_authority(destination, grant, binding_key)
         return f"{kind.upper()}_AUTHORITY_ISSUED"
 
+    def _signed_release_inputs(
+        self, store: HaUsbStateStore, document: dict[str, Any],
+    ) -> tuple[ComponentTarget, LocalComponentInstall]:
+        raw = read_local_release_input(IPC_SOCKET.with_name(APPROVED_MANIFEST), limit=32768, private=False)
+        identity = document["target_manifest_identity"]
+        if sha256_bytes(raw) != identity.get("manifest_sha256"):
+            raise UpdaterV2Error("signed_release_ha_target_manifest_drift")
+        try:
+            envelope = json.loads(raw, object_pairs_hook=reject_duplicate_fields)
+        except ValueError as error:
+            raise UpdaterV2Error("signed_release_ha_target_manifest_invalid") from error
+        if (
+            not isinstance(envelope, dict) or envelope.get("schema") != APPROVED_MANIFEST_SCHEMA
+            or envelope.get("release_identity") != identity.get("release_identity")
+            or envelope.get("target_archive_size_bytes") != document["target_archive_size"]
+        ):
+            raise UpdaterV2Error("signed_release_ha_target_manifest_drift")
+        target = ComponentTarget.from_document(envelope.get("target"))
+        if (
+            target.component != "homeassistant" or target.target_image_ref != document["target_image_ref"]
+            or target.expected_predecessor_image_ref != document["current_image_ref"]
+            or target.target_archive_sha256 != document["target_archive_sha256"]
+        ):
+            raise UpdaterV2Error("signed_release_ha_target_manifest_drift")
+        baseline_sha = sha256_bytes(canonical(document["current_image_identity"]))
+        snapshot = self.inspect_v2()
+        return target, LocalComponentInstall.read(store.root, target, baseline_sha, snapshot)
+
     def prepare_requested(self, store: HaUsbStateStore) -> str:
         with store.lock():
             document = store.read()
@@ -459,6 +490,13 @@ class LocalHaPredecessorRuntime(LocalHost):
             _require_signed_predecessor(document, binding)
             if binding["launch_sha256"] != grant["launch_sha256"]:
                 raise UpdaterV2Error("ha_usb_prepare_authority_drift")
+            prepared_target, admission = self._signed_release_inputs(store, document)
+            release = admission.verify_prepared_metadata(prepared_target)
+            if (
+                release.pin.release_id != document["target_manifest_identity"]["release_identity"]
+                or release.archive_size != document["target_archive_size"]
+            ):
+                raise UpdaterV2Error("signed_release_ha_target_manifest_drift")
             mountpoint = self._original_mountpoint(uuid)
             if document["phase"] == U1:
                 capacity = measure_preparation_capacity(
@@ -556,7 +594,10 @@ class LocalHaPredecessorRuntime(LocalHost):
             ):
                 raise UpdaterV2Error("ha_usb_prepare_authority_drift")
             _retire_owned_candidate_archive(store, latest, Path(grant["target_source"]))
-            store.write(record_target_ready(latest, target=target, predecessor=predecessor))
+            ready = record_target_ready(latest, target=target, predecessor=predecessor)
+            store.write({
+                **ready, "signed_release": asdict(release.pin), "signed_prepare_sha256": admission.transaction_id,
+            })
             return "READY_TO_INSTALL"
 
     def install_requested(self, store: HaUsbStateStore) -> str:
@@ -586,10 +627,31 @@ class LocalHaPredecessorRuntime(LocalHost):
                 _require_signed_predecessor(current, current["predecessor_start"])
             return grant["authorization_id"]
 
+        def verify_pre_stop_release(
+            current: dict[str, Any], proof: HaInstallMaterials, archive: BinaryIO,
+        ) -> None:
+            authorize(current)
+            target, admission = self._signed_release_inputs(store, current)
+            if (
+                current.get("signed_release") != asdict(admission.prepared)
+                or current.get("signed_prepare_sha256") != admission.transaction_id
+                or admission.prepared.release_id != current["target_manifest_identity"]["release_identity"]
+            ):
+                raise UpdaterV2Error("signed_release_ha_preparation_drift")
+            tx_id = current["transaction_id_sha256"]
+            authority = InstallAuthorization(
+                tx_id, admission.prepared, authorization_sha256, grant["expires_at_unix"], False,
+            )
+            admission.verify_install_stream(
+                target, archive, transaction_id=tx_id, intent=authorization_sha256, authority=authority,
+                recovery_ready=proof.production_prestate_exact, capacity_ready=proof.capacity.capacity_pass,
+            )
+
         materials = HaMountedInstallMaterialVerifier(
             mountpoint=media.mountpoint, internal_storage=store.root, image_storage=image_storage,
             ha_data_root=self.ha_data_root,
             verify_prestate=lambda current: self._verify_install_prestate(current, grant["launch_sha256"]),
+            verify_pre_stop_release=verify_pre_stop_release,
         )
         result = HaPredecessorRecovery(store, self, self).install_requested(materials, media, authorize)
         return result["status"]

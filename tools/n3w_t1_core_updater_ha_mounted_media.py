@@ -527,12 +527,14 @@ class HaMountedInstallMaterialVerifier:
         image_storage: Path,
         ha_data_root: Path,
         verify_prestate: Callable[[dict[str, Any]], bool],
+        verify_pre_stop_release: Callable[[dict[str, Any], HaInstallMaterials, BinaryIO], None] | None = None,
     ) -> None:
         self.mountpoint = mountpoint
         self.internal_storage = internal_storage
         self.image_storage = image_storage
         self.ha_data_root = ha_data_root
         self.verify_prestate = verify_prestate
+        self.verify_pre_stop_release = verify_pre_stop_release
         self._verified_images: dict[ImageRecoveryRecord, int] = {}
 
     def verify_install_materials(self, transaction: dict[str, Any]) -> HaInstallMaterials:
@@ -554,10 +556,15 @@ class HaMountedInstallMaterialVerifier:
                         _, unpacked[record] = _authenticate_image(fd, blocks, record)
             prestate = self.verify_prestate(document)
             capacity, internal = self._capacity(mount, unpacked[target], unpacked[predecessor])
+            proof = HaInstallMaterials(
+                document["usb_filesystem_uuid"].lower(), target, predecessor, capacity, prestate, internal,
+            )
+            if self.verify_pre_stop_release is not None and "predecessor_start" not in document:
+                with _verified_archive(directory, "target.tar", target, for_load=True) as (fd, blocks):
+                    with io.BufferedReader(_AuthenticatedArchiveReader(fd, target.archive_size_bytes, blocks)) as archive:
+                        self.verify_pre_stop_release(document, proof, archive)
         self._verified_images = unpacked
-        return HaInstallMaterials(
-            document["usb_filesystem_uuid"].lower(), target, predecessor, capacity, prestate, internal,
-        )
+        return proof
 
     def _capacity(
         self, fd: int, target_bytes: int, predecessor_bytes: int,

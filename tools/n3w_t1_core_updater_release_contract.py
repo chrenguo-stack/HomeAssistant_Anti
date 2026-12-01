@@ -552,11 +552,7 @@ class LocalComponentInstall:
     def archive_path(self) -> Path:
         return self.directory / "archive.tar"
 
-    def verify_prepare(
-        self, target: ComponentTarget, archive_path: Path, archive_capacity: Callable[[int], bool],
-    ) -> ComponentRelease:
-        if archive_path != self.archive_path():
-            raise UpdaterV2Error("signed_release_unprotected_install_archive")
+    def verify_prepared_metadata(self, target: ComponentTarget) -> ComponentRelease:
         release = verify_component_release(
             self.metadata, key=self.key, minimum_sequence=self.minimum_sequence,
             updater_version=CHECKER_VERSION, updater_capabilities=CHECKER_CAPABILITIES,
@@ -568,6 +564,14 @@ class LocalComponentInstall:
             raise UpdaterV2Error("signed_release_predecessor_drift")
         if release.compatibility_sha256 != self.compatibility_sha256:
             raise UpdaterV2Error("signed_release_compatibility_unverified")
+        return release
+
+    def verify_prepare(
+        self, target: ComponentTarget, archive_path: Path, archive_capacity: Callable[[int], bool],
+    ) -> ComponentRelease:
+        if archive_path != self.archive_path():
+            raise UpdaterV2Error("signed_release_unprotected_install_archive")
+        release = self.verify_prepared_metadata(target)
         with _open_local_file(archive_path, protected=True) as archive:
             if archive_capacity(release.verify_archive(archive)) is not True:
                 raise UpdaterV2Error("signed_release_capacity_insufficient")
@@ -585,19 +589,30 @@ class LocalComponentInstall:
             _read_local_file(self.directory / "install-authorization.json", 4096, protected=True),
             AUTHORIZATION_SCHEMA, {"transaction_id", "release", "intent_sha256", "expires_at_unix"},
         )
-        facts = InstallFacts(
-            self.transaction_id if transaction_id is None else transaction_id,
-            intent, self.prepared, self.predecessor_runtime_sha256,
-            self.compatibility_sha256,
-            InstallAuthorization(grant["transaction_id"], _release_pin(grant["release"]),
-                                 grant["intent_sha256"], grant["expires_at_unix"], consumed),
-            recovery_ready, True,
+        transaction_id = self.transaction_id if transaction_id is None else transaction_id
+        authority = InstallAuthorization(
+            grant["transaction_id"], _release_pin(grant["release"]), grant["intent_sha256"],
+            grant["expires_at_unix"], consumed,
         )
         with _open_local_file(archive_path, protected=True) as archive:
-            release = recheck_component_install(
-                self.metadata, facts, archive, key=self.key, minimum_sequence=self.minimum_sequence,
-                updater_version=CHECKER_VERSION, updater_capabilities=CHECKER_CAPABILITIES,
-                archive_capacity=archive_capacity,
+            return self.verify_install_stream(
+                target, archive, transaction_id=transaction_id, intent=intent, authority=authority,
+                recovery_ready=recovery_ready, capacity_ready=True, archive_capacity=archive_capacity,
             )
+
+    def verify_install_stream(
+        self, target: ComponentTarget, archive: BinaryIO, *, transaction_id: str, intent: str,
+        authority: InstallAuthorization, recovery_ready: bool, capacity_ready: bool,
+        archive_capacity: Callable[[int], bool] | None = None,
+    ) -> ComponentRelease:
+        facts = InstallFacts(
+            transaction_id, intent, self.prepared, self.predecessor_runtime_sha256,
+            self.compatibility_sha256, authority, recovery_ready, capacity_ready,
+        )
+        release = recheck_component_install(
+            self.metadata, facts, archive, key=self.key, minimum_sequence=self.minimum_sequence,
+            updater_version=CHECKER_VERSION, updater_capabilities=CHECKER_CAPABILITIES,
+            archive_capacity=archive_capacity,
+        )
         self._require_target(release, target)
         return release

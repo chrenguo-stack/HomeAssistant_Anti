@@ -1220,6 +1220,41 @@ def _exercise_target_import(tmp_path, monkeypatch, capsys, fault, *, single_imag
     monkeypatch.setattr(runtime, "mounted_recovery_provider", lambda *_args, **_kwargs: provider)
 
     if fault == "install_worker":
+        from dataclasses import replace
+
+        from test_n3w_t1_core_updater_a2 import target as test_component_target
+        from test_n3w_t1_core_updater_release_contract import make_signer, write_install_bundle
+
+        def signed_snapshot():
+            bindings, modes = runtime._image_binding_authority_v2()
+            return {
+                "image_bindings": bindings, "image_binding_modes": modes,
+                "runtime": {
+                    name: {**runtime._runtime(name), "platform": "linux/arm64"} for name in bindings
+                },
+            }
+
+        monkeypatch.setattr(runtime, "inspect_v2", signed_snapshot)
+        selected = replace(
+            test_component_target("homeassistant", target.archive_sha256),
+            target_image_ref=TARGET, expected_predecessor_image_ref=CURRENT,
+        )
+        selected, signed_directory, release, _ = write_install_bundle(
+            store.root, selected, signed_snapshot(),
+            sha256_bytes(canonical(prepared["current_image_identity"])), make_signer(tmp_path),
+            archive=target_path.read_bytes(),
+        )
+        raw_manifest = canonical({
+            "schema": recovery_startup.APPROVED_MANIFEST_SCHEMA,
+            "release_identity": release.pin.release_id, "target_archive_size_bytes": target.archive_size_bytes,
+            "target": selected.public(),
+        })
+        endpoint = tmp_path / "ota.sock"
+        monkeypatch.setattr(recovery_startup, "IPC_SOCKET", endpoint)
+        endpoint.with_name(recovery_startup.APPROVED_MANIFEST).write_bytes(raw_manifest)
+        prepared["target_manifest_identity"] = {
+            "release_identity": release.pin.release_id, "manifest_sha256": sha256_bytes(raw_manifest),
+        }
         admission = HostOtaAdmission(
             release_identity=prepared["target_manifest_identity"]["release_identity"],
             **{field: prepared[field] for field in (
@@ -1378,6 +1413,15 @@ def _exercise_target_import(tmp_path, monkeypatch, capsys, fault, *, single_imag
                 **request, "authorization_id": AUTHORIZATION_ID + "_different",
             })
         assert not store.read()["authorization_consumed"]
+        signature = signed_directory / "release.json.sig"
+        good_signature = signature.read_bytes()
+        signature.write_bytes(b"x" * len(good_signature))
+        assert recovery_startup.cli(["--install-requested"]) == 1
+        assert json.loads(capsys.readouterr().out)["status"] == "INSTALL_NEEDS_REVIEW"
+        assert runtime.running == {"broker", "manager", "homeassistant"}
+        assert not loads and not store.read()["authorization_consumed"]
+        signature.write_bytes(good_signature)
+        assert submit("INSTALL")["accepted"] is True
         assert recovery_startup.cli(["--resume-pending"]) == 0
         assert json.loads(capsys.readouterr().out)["status"] == "COMMITTED"
         committed = store.read()
