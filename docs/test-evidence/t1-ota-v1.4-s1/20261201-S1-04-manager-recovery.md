@@ -46,3 +46,13 @@ EV-20261201-022 记录此检查点。下一步是用静止和动态容量证据�
 - 完整回归覆盖 28 个源测试文件，共 605 项通过。冻结 HA 工件用例本地跳过。另对源码构建的恢复 pyz 运行 `--manager-recovery-capability`，确认归档中可加载 Manager 启动守卫。初次完整回归在 `1123513a` 通过 602 项，3 个历史 HA 模拟失败，1 项跳过。根因是通过测试入口运行的历史 HA Generic V2 路径调用了新的 Manager 备份钩子。修正后，Manager 与历史 HA 的 14 项定向场景通过。
 
 EV-20261201-025 和 EV-20261201-026 分别记录初次回归和修正后回归。当前仍需完成开机、定时的自动接管和前代健康证据持续补验。所有数据与中断场景均来自隔离宿主模拟。
+
+## 静止备份的精确包 CI
+
+验证 head `76960bed8a1d1bbf7597b108cffa941ca3d931da`，tree `9c51cdcedb294db87add5f76f3169b24c6386709`。源码、测试与工作流对应 `949e41267c9423bb58c298d14b28ad3d3ddad42f`。本地另按 Manager 工作流的两种模块清单构建 pyz，验证两个独立包均可加载 Manager 数据恢复模块。
+
+- Manager 的 source、exact-manager-slice、KF-144 successor package 和 pre-U1 V2 simulation 均通过。[Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46610351231)
+- HA 的 source 和 exact-binding 均通过，后者验证了冻结 HA 工件。独立 HA exact-artifact 作业跳过。[HA target-binding](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46610351299) · [独立 HA exact-artifact](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46610351034)
+- 当前权威、仓库安全、快速源码与精确闭环、部署门禁检查通过。结果与工件摘要归档为 EV-20261201-027。
+
+S1-04 当前进入开机、定时接管和旧版健康补验的实现步骤。
