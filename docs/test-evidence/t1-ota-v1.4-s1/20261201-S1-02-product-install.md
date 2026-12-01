@@ -14,4 +14,15 @@ PR #12。源提交 `bf590cb1d54bbcaa45862de82c8f9b49267d9c5b`，tree `6259c66b19
 
 EV-20261201-011 记录早先 HA target-binding CI 的 P4 只读包导入退化。导入移到写入口后，隔离包测试通过。EV-20261201-013 记录三项历史容量夹具在新准入层被拒绝。容量测试的夹具现从验签后开始，完整 HA 产品工作器测试实际校验合成 Ed25519 签名及被篡改的签名。
 
-本记录覆盖 S1-02 本地出口验证。包 CI 待归档。实机部署、正式授权签发和发布属于独立边界。
+本记录覆盖 S1-02 源级出口验证。实机部署、正式授权签发和发布属于独立边界。
+
+## 精确包 CI 与 S1-02 出口
+
+CI 提交 `9b3abb54aa19ad44a674b9d687d084d10b4d3386`，tree `c0997edbf2878457158288ccd9e0bc34b6363f87`。相对于已本地验证的 `bf590cb1`，差异仅为状态、计划和证据。结构化 CI 和工件摘要见 `EV-20261201-015`。
+
+- Manager A-to-B 的 source、exact-manager-slice、KF-144 successor package 和 pre-U1 V2 simulation 四个 job 全部通过。[Manager A-to-B CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46579921346)
+- HA target-binding 的 source 和 exact-binding 均通过，包含冻结 HA 归档签名分发测试。[HA target-binding CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46579921211)
+- 独立 HA exact-artifact workflow 的 source 通过，exact-artifact job 跳过。[HA exact-artifact CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46579921278)
+- Current Authority、Public Repository Safety、Fast Source / Exact Closure 和 T1 deployment gate 均通过。[PR 检查](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/12/checks)
+
+S1-02 源级出口完成。S1-03 等待下一步指令。
