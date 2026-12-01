@@ -36,8 +36,8 @@
 | Python | 3.12（与 CI 和 T1 侧 Python 3.12+ 更接近） |
 | 主虚拟环境 | `<repo>/.venv`：`greenhouse-manager[dev,pairing,bootstrap,physical-handoff]`，`cryptography` 遵守 `<50` 约束 |
 | ESPHome | 独立虚拟环境 `<repo>/.venv-esphome`，入口 `~/.local/bin/esphome`；与主环境隔离，因 ESPHome 依赖 `cryptography>=50` |
-| Docker | 可用；需项目网络规则放行镜像仓库后才能拉取镜像 |
-| 环境初始化 | 项目级 `$HOME/env-setup.sh`，幂等、非交互，新 VM 自动执行 |
+| Docker | 可用；需项目网络规则放行镜像仓库及 CDN 重定向域名（Docker Hub：`registry-1.docker.io`、`auth.docker.io`、`production.cloudfront.docker.com`；GHCR：`ghcr.io`、`pkg-containers.githubusercontent.com`）后才能拉取镜像 |
+| 环境初始化 | 项目级 `$HOME/env-setup.sh`，幂等、非交互，新 VM 自动执行（依赖 PyPI：`pypi.org`、`files.pythonhosted.org`） |
 | 持久性 | `/home` 保留；`/`（系统包等）可能在 VM 休眠后重置，由 `env-setup.sh` 恢复 |
 | 网络 | 受项目网络规则限制；**不能且不得**访问用户局域网中的 T1、实板或其他内网设备 |
 
