@@ -280,8 +280,10 @@ def test_u1_v2_exact_package_against_frozen_pre_u1_reference(
     assert status_after["transaction"]["status"] == "COMMITTED"
     assert status_after["transaction"]["target"]["schema"] == "gh.n3w-t1-core-updater-target/2"
 
-    rolled_back = updater.rollback(confirmation=ROLLBACK_CONFIRMATION_V2)
-    assert rolled_back["transaction_status"] == "ROLLED_BACK"
-    assert host.bindings["manager"] == manager_a
+    committed = store.path.read_bytes()
+    with pytest.raises(UpdaterV2Error, match="committed_transaction_rollback_forbidden"):
+        updater.rollback(confirmation=ROLLBACK_CONFIRMATION_V2)
+    assert store.path.read_bytes() == committed
+    assert host.bindings["manager"] == target.target_image_ref
     assert host.bindings["homeassistant"] == baseline.stack_images["homeassistant"]
     assert host.bindings["broker"] == baseline.stack_images["broker"]

@@ -786,7 +786,7 @@ def test_apply_mutates_only_target_binding(
     )
 
 
-def test_explicit_rollback_restores_selected_component(tmp_path: Path, monkeypatch):
+def test_explicit_rollback_refuses_committed_component(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(core.os, "geteuid", lambda: 0)
     archive = tmp_path / "manager.tar"
     archive.write_bytes(b"manager-target")
@@ -802,13 +802,13 @@ def test_explicit_rollback_restores_selected_component(tmp_path: Path, monkeypat
         confirmation=APPLY_CONFIRMATION_V2,
     )
 
-    result = updater.rollback(
-        confirmation="T1_CORE_UPDATER_ROLLBACK"
-    )
-    assert result["status"] == "PASS"
-    assert host.bindings == OLD
-    assert store.read()["status"] == "ROLLED_BACK"
-
+    committed = store.path.read_bytes()
+    events = list(host.events)
+    with pytest.raises(UpdaterV2Error, match="committed_transaction_rollback_forbidden"):
+        updater.rollback(confirmation="T1_CORE_UPDATER_ROLLBACK")
+    assert host.bindings == {**OLD, "manager": NEW["manager"]}
+    assert host.events == events
+    assert store.path.read_bytes() == committed
 
 @pytest.mark.parametrize("component", ["manager"])
 def test_target_activation_failure_rolls_back_all_components(
@@ -1556,3 +1556,44 @@ def test_image_only_postcheck_rejects_ha_storage_minor_migration(
         match="a1_ha_storage_minor_version_drift:entities",
     ):
         policy.validate_post("homeassistant", before, after)
+
+
+@pytest.mark.parametrize("fault", ["commit_write_before_publish", "commit_write_after_publish", "display"])
+def test_v2_apply_obeys_the_durable_commit_boundary(tmp_path, monkeypatch, fault):
+    monkeypatch.setattr(core.os, "geteuid", lambda: 0)
+    host = FakeHost()
+    store = V2StateStore(tmp_path / "state")
+    updater = core.MultiComponentCoreUpdater(host, store, FakePolicy())
+    archive = tmp_path / "manager.tar"
+    archive.write_bytes(b"fixture-commit")
+    original = store.write
+
+    def write(document):
+        if document["status"] == "COMMITTED":
+            if fault == "commit_write_before_publish":
+                raise OSError("publication interrupted")
+            original(document)
+            if fault == "commit_write_after_publish":
+                raise OSError("publication interrupted")
+        else:
+            original(document)
+
+    monkeypatch.setattr(store, "write", write)
+    if fault == "display":
+        def fail_display(_):
+            raise OSError("publication interrupted")
+
+        monkeypatch.setattr(updater, "_public_snapshot", fail_display)
+    with pytest.raises(OSError, match="publication interrupted"):
+        updater.apply(
+            target("manager", hashlib.sha256(archive.read_bytes()).hexdigest()), baseline(), archive,
+            authorization_id="N3W_T1_CORE_UPDATER_MANAGER_COMMIT_TEST", confirmation=APPLY_CONFIRMATION_V2,
+        )
+    if fault == "commit_write_before_publish":
+        assert store.read()["status"] == "ROLLED_BACK"
+        assert host.bindings == OLD
+        assert host.events.count("quiesce:manager") == 2
+    else:
+        assert store.read()["status"] == "COMMITTED"
+        assert host.bindings == {**OLD, "manager": NEW["manager"]}
+        assert host.events.count("quiesce:manager") == 1

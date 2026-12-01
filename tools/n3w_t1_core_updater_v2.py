@@ -558,24 +558,18 @@ class MultiComponentCoreUpdater:
             tx.update(phase="VERIFYING")
             self.store.write(tx)
 
-            tx.update(
+            committed = dict(
+                tx,
                 status="COMMITTED",
                 phase="COMMITTED",
                 committed_at_unix=int(time.time()),
                 post_a1_policy_sha256=sha256_bytes(canonical(post_policy)),
             )
-            self.store.write(tx)
-            return {
-                "schema": STATUS_SCHEMA_V2,
-                "status": "PASS",
-                "operation": "apply",
-                "component": target.component,
-                "transaction_status": "COMMITTED",
-                "authorization_consumed": True,
-                "runtime": self._public_snapshot(post),
-                "t1_mutation": True,
-            }
+            self.store.write(committed)
         except Exception as error:
+            durable = self.store.read()
+            if durable is None or durable.get("status") == "COMMITTED":
+                raise
             self._rollback_after_failure(
                 target,
                 tx,
@@ -583,6 +577,17 @@ class MultiComponentCoreUpdater:
                 error_code=safe_error_code(error),
             )
             raise
+
+        return {
+            "schema": STATUS_SCHEMA_V2,
+            "status": "PASS",
+            "operation": "apply",
+            "component": target.component,
+            "transaction_status": "COMMITTED",
+            "authorization_consumed": True,
+            "runtime": self._public_snapshot(post),
+            "t1_mutation": True,
+        }
 
     @staticmethod
     def _predecessor_binding_mode(tx: dict[str, Any]) -> str:
@@ -747,8 +752,9 @@ class MultiComponentCoreUpdater:
             raise UpdaterV2Error("rollback_confirmation_missing")
         with self.store.lock():
             tx = self.store.read()
+            if tx is not None and tx.get("status") == "COMMITTED":
+                raise UpdaterV2Error("committed_transaction_rollback_forbidden")
             if tx is None or tx.get("status") not in {
-                "COMMITTED",
                 "APPLYING",
                 "ROLLING_BACK",
                 "FAILED_EMERGENCY",

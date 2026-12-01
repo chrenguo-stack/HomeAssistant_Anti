@@ -1128,3 +1128,32 @@ def test_b9_legacy_static_reentry_recovers_half_written_compose_env_drift(
     assert hhost.broker_running is True and hhost.running is True
 
 
+
+
+def test_broker_keeps_durable_commit_when_operation_result_fails(tmp_path, monkeypatch):
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
+        expected_broker_owner=None, volatile_run_dir=run_dir, acceptance_fn=_pass_acceptance,
+        credentials_loader=_dummy_creds, require_root=False,
+    )
+    engine.prepare(target, baseline, tar_path)
+    public_result = engine._public_result
+
+    def interrupted_result(operation, document):
+        if operation == "install" and document["status"] == "COMMITTED":
+            raise OSError("response unavailable")
+        return public_result(operation, document)
+
+    monkeypatch.setattr(engine, "_public_result", interrupted_result)
+    with pytest.raises(OSError, match="response unavailable"):
+        engine.install(
+            authorization_id="N3W_T1_CORE_UPDATER_BROKER_COMMIT_TEST",
+            confirmation=APPLY_CONFIRMATION_V2,
+        )
+    before = store.path.read_bytes()
+    assert engine.advance_or_recover()["status"] == "NO_PENDING_RECOVERY"
+    assert store.path.read_bytes() == before
+    assert store.read()["status"] == "COMMITTED"
+    assert host.binding == TARGET_IMAGE
+    assert host.quiesce_calls == host.activate_calls == 1

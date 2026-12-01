@@ -463,7 +463,9 @@ class BrokerOtaEngine:
             tx = self.store.write(tx)
             return self._run_acceptance_or_rollback(tx, operation="install")
         except Exception as error:
-            clean_tx = self.store.read() or tx
+            clean_tx = self.store.read()
+            if clean_tx is None or clean_tx["status"] in BROKER_TERMINAL_STATUSES:
+                raise
             return self._execute_rollback(
                 clean_tx,
                 failure_code=f"broker_install_error:{safe_error_code(error)}",
@@ -549,6 +551,8 @@ class BrokerOtaEngine:
         failure_code: str,
     ) -> dict[str, Any]:
         """Idempotent autonomous rollback to healthy predecessor Broker + Services."""
+        if tx["status"] == "COMMITTED":
+            raise UpdaterV2Error("committed_transaction_rollback_forbidden")
         tx["phase"] = B9
         tx["status"] = "RECOVERING"
         tx["recovery_required"] = True

@@ -375,27 +375,18 @@ class CoreUpdater:
                 tar_path,
                 target_runtime_id,
             )
-            tx.update(
+            committed = dict(
+                tx,
                 status="COMMITTED",
                 phase="COMMITTED",
                 committed_at_unix=int(time.time()),
                 post_compose_env_sha256=post["compose_env_sha256"],
             )
-            self.store.write(tx)
-            return {
-                "schema": STATUS_SCHEMA,
-                "status": "PASS",
-                "operation": "apply",
-                "component": "manager",
-                "transaction_status": "COMMITTED",
-                "authorization_consumed": True,
-                "target": target.public(),
-                "runtime": self._public_snapshot(post),
-                "broker_mutation": False,
-                "homeassistant_image_mutation": False,
-                "t1_mutation": True,
-            }
+            self.store.write(committed)
         except Exception as error:
+            durable = self.store.read()
+            if durable is None or durable.get("status") == "COMMITTED":
+                raise
             self._rollback_immediate(
                 pre,
                 target,
@@ -403,6 +394,20 @@ class CoreUpdater:
                 type(error).__name__,
             )
             raise
+
+        return {
+            "schema": STATUS_SCHEMA,
+            "status": "PASS",
+            "operation": "apply",
+            "component": "manager",
+            "transaction_status": "COMMITTED",
+            "authorization_consumed": True,
+            "target": target.public(),
+            "runtime": self._public_snapshot(post),
+            "broker_mutation": False,
+            "homeassistant_image_mutation": False,
+            "t1_mutation": True,
+        }
 
     def rollback(self, *, confirmation: str) -> dict[str, Any]:
         if os.geteuid() != 0:
@@ -418,8 +423,10 @@ class CoreUpdater:
         if confirmation != ROLLBACK_CONFIRMATION:
             raise UpdaterError("rollback_confirmation_missing")
         tx = self.store.read()
+
+        if tx is not None and tx.get("status") == "COMMITTED":
+            raise UpdaterError("committed_transaction_rollback_forbidden")
         if tx is None or tx.get("status") not in {
-            "COMMITTED",
             "APPLYING",
             "ROLLING_BACK",
             "FAILED_EMERGENCY",
@@ -437,7 +444,6 @@ class CoreUpdater:
             raise UpdaterError("rollback_transaction_authority_invalid")
 
         target_image = target_doc.get("image")
-        target_runtime_id = tx.get("target_runtime_image_id")
         predecessor = tx.get("predecessor_image")
         predecessor_id = tx.get("predecessor_image_id")
         if not all(
@@ -526,54 +532,35 @@ class CoreUpdater:
         ):
             raise UpdaterError("failed_emergency_phase_invalid")
 
-        if original_status == "COMMITTED":
-            if not isinstance(target_runtime_id, str):
-                raise UpdaterError(
-                    "transaction_target_runtime_image_id_missing"
+        binding = self.host.manager_binding()
+        if binding not in {predecessor, target_image}:
+            raise UpdaterError("rollback_manager_binding_unknown")
+        if binding == predecessor:
+            try:
+                current = self.host.inspect()
+            except UpdaterError as error:
+                if str(error) not in {
+                    "services_stopped",
+                    "manager_container_count_invalid",
+                    "homeassistant_container_count_invalid",
+                    "listener_contract_drift",
+                }:
+                    raise
+            else:
+                return close_predecessor(
+                    current,
+                    phase=(
+                        "RECOVERY_COMPLETE_FAILED_EMERGENCY"
+                        if original_status == "FAILED_EMERGENCY"
+                        else "RECOVERY_ROLLBACK_COMPLETE"
+                    ),
                 )
-            current = self.host.inspect()
-            if (
-                current["manager_image"] != target_image
-                or current["runtime"]["manager"]["image_id"]
-                != target_runtime_id
-            ):
-                raise UpdaterError("rollback_target_not_active")
-            rollback_broker = current["runtime"]["broker"]
-            rollback_ha = current["runtime"]["homeassistant"]
-        else:
-            binding = self.host.manager_binding()
-            if binding not in {predecessor, target_image}:
-                raise UpdaterError("rollback_manager_binding_unknown")
-            if binding == predecessor:
-                try:
-                    current = self.host.inspect()
-                except UpdaterError as error:
-                    if str(error) not in {
-                        "services_stopped",
-                        "manager_container_count_invalid",
-                        "homeassistant_container_count_invalid",
-                        "listener_contract_drift",
-                    }:
-                        raise
-                else:
-                    return close_predecessor(
-                        current,
-                        phase=(
-                            "RECOVERY_COMPLETE_FAILED_EMERGENCY"
-                            if original_status == "FAILED_EMERGENCY"
-                            else "RECOVERY_ROLLBACK_COMPLETE"
-                        ),
-                    )
-            rollback_broker = stable["broker"]
-            rollback_ha = stable["homeassistant"]
+        rollback_broker = stable["broker"]
+        rollback_ha = stable["homeassistant"]
 
         tx.update(
             status="ROLLING_BACK",
-            phase=(
-                "ROLLBACK_AUTHORIZED"
-                if original_status == "COMMITTED"
-                else "RECOVERY_ROLLBACK_AUTHORIZED"
-            ),
+            phase="RECOVERY_ROLLBACK_AUTHORIZED",
         )
         self.store.write(tx)
 
@@ -612,11 +599,7 @@ class CoreUpdater:
             self.host.broker_continuity(rollback_broker)
             tx.update(
                 status="ROLLED_BACK",
-                phase=(
-                    "ROLLBACK_COMPLETE"
-                    if original_status == "COMMITTED"
-                    else "RECOVERY_ROLLBACK_COMPLETE"
-                ),
+                phase="RECOVERY_ROLLBACK_COMPLETE",
                 rolled_back_at_unix=int(time.time()),
             )
             self.store.write(tx)

@@ -307,7 +307,7 @@ def test_p3_frozen_ha_inspect_and_plan_are_readonly(
     assert not state.exists()
 
 
-def test_p3_frozen_ha_apply_and_rollback_restore_image_binding_and_peers(
+def test_p3_frozen_ha_committed_binding_and_peers_are_preserved(
     tmp_path: Path,
     monkeypatch,
 ):
@@ -344,13 +344,12 @@ def test_p3_frozen_ha_apply_and_rollback_restore_image_binding_and_peers(
     for name in ("manager", "broker"):
         assert host.inspect_v2()["runtime"][name] == peer_before[name]
 
-    rolled_back = updater.rollback(
-        confirmation=ROLLBACK_CONFIRMATION_V2,
-    )
-
-    assert rolled_back["transaction_status"] == "ROLLED_BACK"
-    assert host.bindings["homeassistant"] == target.expected_predecessor_image_ref
-    assert host.modes["homeassistant"] == "legacy_static"
+    committed = updater.store.path.read_bytes()
+    with pytest.raises(UpdaterV2Error, match="committed_transaction_rollback_forbidden"):
+        updater.rollback(confirmation=ROLLBACK_CONFIRMATION_V2)
+    assert updater.store.path.read_bytes() == committed
+    assert host.bindings["homeassistant"] == target.target_image_ref
+    assert host.modes["homeassistant"] == "dynamic"
     assert host.bindings["manager"] == MANAGER
     assert host.bindings["broker"] == BROKER
     for name in ("manager", "broker"):
