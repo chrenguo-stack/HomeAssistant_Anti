@@ -33,3 +33,13 @@ S1-05 接续 Broker 持久三值验收和安装前的完整组合重核。
 - 测试覆盖跨进程续验、取证进程中断时尝试不会重置、旧版恢复后既有目标写入按恢复契约处理，以及已提交组件及其数据保护。本地用例使用模拟宿主和本机回环协议夹具。
 
 精确包 CI 待验证。此检查点尚未覆盖 Broker 旧版启动后的持续补验、HA 的剩余 S1-05 条目和真实设备。
+
+## Broker 三值验收和组合重核的精确包 CI
+
+验证 head `98128090b65c8c838cebae25a85bb6ddee713936`，tree `aa802ad7a70f48aaa6a09f60c30e826a49c92248`。产品源码、测试和工作流与本地通过的 `7a90a046b2260e81ec3140f42c37d9cbcec3f747` 一致。
+
+- Manager source、exact-manager-slice、KF-144 successor package 和 pre-U1 V2 simulation 通过。[Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46662421655)
+- HA source 和 exact-binding 通过，冻结工件用例在 exact-binding 中执行。独立 HA exact-artifact 作业跳过。[HA target-binding](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46662421558) · [独立 HA exact-artifact](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46662421519)
+- 当前权威、仓库安全、快速源码与精确闭环、部署门禁通过。运行编号、作业编号和工件摘要归档在 EV-20261201-033。
+
+S1-05 下一步是 Broker 恢复前代之后的持续补验。正式消息的端到端收数、剩余 HA 工作和实机流程仍待验。
