@@ -26,7 +26,8 @@ from n3w_t1_core_updater_ha_ipc import (
     APPROVED_MANIFEST, IPC_SOCKET, RELEASE_PIN, SIGNED_INDEX_STATE, HaUsbIpcExecutor, LocalApprovedHaRelease,
 )
 from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
-from n3w_t1_core_updater_v2_common import TX_SCHEMA_V2, UpdaterV2Error, canonical, sha256_bytes
+from n3w_t1_core_updater_v2_common import UpdaterV2Error, canonical, sha256_bytes
+from test_n3w_t1_core_updater_ha_usb_r1 import transaction as ha_usb_transaction
 
 
 @pytest.fixture
@@ -245,7 +246,7 @@ def test_signed_candidate_streams_verified_archive_and_admits_exact_intent(signe
                 assert not pin.exists() and not exported.exists()
                 with store.lock():
                     if fault == "new_transaction":
-                        store.write({"schema": TX_SCHEMA_V2, "status": "APPLYING", "phase": "AUTHORIZED"})
+                        store.write(ha_usb_transaction())
                 archive_requests.append(path)
                 if fault == "runtime_changed":
                     images["broker"]["runtime_id"] = "sha256:" + "a" * 64
