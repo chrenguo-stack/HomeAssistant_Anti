@@ -1,3 +1,13 @@
+> **SUPERSEDED — HISTORICAL HANDOFF ONLY (2026-12-01).**
+>
+> This V1.4 independent architecture-review handoff is superseded by the approved V1.4.1 architecture and the S1-01 baseline/archive closure on [PR #12](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/12), current archive commit [3927da3e](https://github.com/chrenguo-stack/HomeAssistant_Anti/commit/3927da3e8469d8eef588b4867faa3104a8859a45).
+>
+> **Do not follow the startup prompt in §4 or treat the S1-01 / ACTIVE_EXECUTION_SOURCE_HEAD=UNBOUND coordinates below as current.** The active authority is the [V1.4.1 S1 plan](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/3927da3e8469d8eef588b4867faa3104a8859a45/docs/development/N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), [Current State](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/3927da3e8469d8eef588b4867faa3104a8859a45/docs/development/N3W_CURRENT_STATE.md), and [S1-01 mini handoff](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/3927da3e8469d8eef588b4867faa3104a8859a45/docs/development/N3W_T1_OTA_V1_4_1_S1_01_MINI_HANDOFF_20261130.md). PR #12 is the sole active implementation branch; S1-02 is ready but not started.
+>
+> PR #14 remains OPEN / DRAFT only for historical traceability. It is not an active implementation or task-entry point and grants no merge, deployment, or release authority.
+>
+> ---
+>
 # N3-W · T1_Core_Stack OTA V1.4 架构复核交接
 
 2026-11-30 ｜ mini-handoff-template V1.2 ｜ 独立审阅工作线
