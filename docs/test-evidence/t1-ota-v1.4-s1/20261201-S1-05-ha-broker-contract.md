@@ -54,3 +54,13 @@ S1-05 下一步是 Broker 恢复前代之后的持续补验。正式消息的端
 - 当前代运行身份、peer 和健康证据通过时，原子保存 `ROLLED_BACK` 与 `PASS`。此阶段测试使用模拟宿主和实际恢复 CLI 分派，精确包 CI 待验证。
 
 首次定向运行的两处既有模拟断言需要对齐。一处将健康缺失持续注入到回滚后的观测，另一处在停止状态将 legacy-static 错报成 dynamic。修正夹具后定向及完整源码回归通过。正式消息端到端收数、剩余 HA 条目和物理设备流程仍待验。
+
+## Broker 回滚后持续补验的精确包 CI
+
+验证 head `faec745e2d587c007030197121d347b652d9db8c`，tree `bd08131b140ec5edcf74f0d111f3a5d4b237dcc1`。产品源码、测试和工作流与本地通过的 `dadbeedb10f4cc32ae0a689dbef624dce20036b9` 一致。
+
+- Manager 的 source、exact-manager-slice、KF-144 successor package 和 pre-U1 V2 simulation 通过。[Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46666316504)
+- HA 的 source 和 exact-binding 通过，冻结工件用例在 exact-binding 中执行。独立 HA exact-artifact 作业跳过。[HA target-binding](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46666317944) · [独立 HA exact-artifact](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46666317262)
+- 当前权威、仓库安全、快速源码与精确闭环、部署门禁和 Broker ingress guard 通过。作业编号和工件摘要由 EV-20261201-035 归档。
+
+S1-05 接续正式消息链路与探针非干扰的源码级验证。物理重启及剩余 HA 条目仍待验。
