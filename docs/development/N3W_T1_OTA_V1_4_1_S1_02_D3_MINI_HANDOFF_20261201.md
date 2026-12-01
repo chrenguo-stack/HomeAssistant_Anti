@@ -1,10 +1,10 @@
 # N3-W T1 Core Stack OTA V1.4.1 — S1-02 D3 mini handoff
 
-\`MINI_HANDOFF_TEMPLATE_VERSION=1.2\`
+`MINI_HANDOFF_TEMPLATE_VERSION=1.2`
 
 日期：2026-12-01
 
-本交接按 \`docs/development/templates/mini-handoff-template.md\` V1.2 编写。
+本交接按 `docs/development/templates/mini-handoff-template.md` V1.2 编写。
 本文件是恢复现场快照，不改变 S1 主计划任务链，不授予新的执行权限。
 
 ## 1. 当前任务与停点
@@ -33,17 +33,17 @@ TASK_CHAIN_MUTATION_ALLOWED=false
 
 ### D1 / D2 精确提交和变更范围
 
-- D1 commit [\`7865756fc4d1dc7e37fa2fa26c9c1a0a5498a545\`](https://github.com/chrenguo-stack/HomeAssistant_Anti/commit/7865756fc4d1dc7e37fa2fa26c9c1a0a5498a545)：关闭 Legacy 新事务 plan/apply 入口；产品 CoreUpdater 默认拒绝 legacy apply；Generic V2 的 plan/apply 拒绝 Home Assistant 与 Broker 目标，只允许 Manager。
-- D2 test-contract commit [\`5f3a4b6524b5d4f287162fa87069195c435f630d\`](https://github.com/chrenguo-stack/HomeAssistant_Anti/commit/5f3a4b6524b5d4f287162fa87069195c435f630d)：Generic V2 的正向变更/回滚测试只保留 Manager 参数，不再把 HA/Broker 当作 Generic V2 正常执行对象。
-- D2 isolation/final commit [\`d5a13706937c2afdfb9d3fefbe19ff1e88950b46\`](https://github.com/chrenguo-stack/HomeAssistant_Anti/commit/d5a13706937c2afdfb9d3fefbe19ff1e88950b46)：将 Generic V2 Manager 限制提取为统一守卫；HA P3 模拟测试使用专用模拟子类，避免模拟测试绕过或污染正式 Manager-only 入口。
+- D1 commit [`7865756fc4d1dc7e37fa2fa26c9c1a0a5498a545`](https://github.com/chrenguo-stack/HomeAssistant_Anti/commit/7865756fc4d1dc7e37fa2fa26c9c1a0a5498a545)：关闭 Legacy 新事务 plan/apply 入口；产品 CoreUpdater 默认拒绝 legacy apply；Generic V2 的 plan/apply 拒绝 Home Assistant 与 Broker 目标，只允许 Manager。
+- D2 test-contract commit [`5f3a4b6524b5d4f287162fa87069195c435f630d`](https://github.com/chrenguo-stack/HomeAssistant_Anti/commit/5f3a4b6524b5d4f287162fa87069195c435f630d)：Generic V2 的正向变更/回滚测试只保留 Manager 参数，不再把 HA/Broker 当作 Generic V2 正常执行对象。
+- D2 isolation/final commit [`d5a13706937c2afdfb9d3fefbe19ff1e88950b46`](https://github.com/chrenguo-stack/HomeAssistant_Anti/commit/d5a13706937c2afdfb9d3fefbe19ff1e88950b46)：将 Generic V2 Manager 限制提取为统一守卫；HA P3 模拟测试使用专用模拟子类，避免模拟测试绕过或污染正式 Manager-only 入口。
 
 主要改动文件：
-- \`tools/n3w_t1_core_updater.py\`
-- \`tools/n3w_t1_core_updater_core.py\`
-- \`tools/n3w_t1_core_updater_v2.py\`
-- \`tests/tools/test_n3w_t1_core_updater.py\`
-- \`tests/tools/test_n3w_t1_core_updater_a2.py\`
-- \`tests/tools/test_n3w_t1_core_updater_ha_p3_simulation.py\`
+- `tools/n3w_t1_core_updater.py`
+- `tools/n3w_t1_core_updater_core.py`
+- `tools/n3w_t1_core_updater_v2.py`
+- `tests/tools/test_n3w_t1_core_updater.py`
+- `tests/tools/test_n3w_t1_core_updater_a2.py`
+- `tests/tools/test_n3w_t1_core_updater_ha_p3_simulation.py`
 
 D1/D2 最新有效相关 CI（精确 head 为 d5a1370）：
 - Manager A-to-B run [46553087966](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46553087966)：PASS；source、exact-manager-slice、KF-144 successor package、pre-U1 V2 simulation 四个 job 均 PASS。
@@ -56,31 +56,31 @@ D1/D2 最新有效相关 CI（精确 head 为 d5a1370）：
 
 ## 2. GitHub 续接入口
 
-- 仓库：\`chrenguo-stack/HomeAssistant_Anti\`
+- 仓库：`chrenguo-stack/HomeAssistant_Anti`
 - PR #12：[integrate(ota): V1.4.1 S1 clean single-component OTA successor](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/12)
-- 唯一实施分支：\`integrate/n3w-t1-ota-v1-4-s1-clean-successor-20261130\`
-- 本交接生成前已核对分支 HEAD：\`d5a13706937c2afdfb9d3fefbe19ff1e88950b46\`
-- 对应 Git tree：\`b176bda5caf4e767afd327f528cb3856a640d6f5\`
+- 唯一实施分支：`integrate/n3w-t1-ota-v1-4-s1-clean-successor-20261130`
+- 本交接生成前已核对分支 HEAD：`d5a13706937c2afdfb9d3fefbe19ff1e88950b46`
+- 对应 Git tree：`b176bda5caf4e767afd327f528cb3856a640d6f5`
 - PR 状态：OPEN / DRAFT / NOT MERGED。
-- V1.4.1 架构：commit \`efd9865e34d16a748b079d99735e72054912a9e0\`，blob \`88d1443ca95384d5277a8491c5c7d81af6e94e34\`。
-- S1 Master Task Document：\`docs/development/N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md\`，当前 blob \`ede4fb4caa2fe5aa960365bff3fefa06150e367b\`。
-- Current State：\`docs/development/N3W_CURRENT_STATE.md\`，当前 blob \`92703345d0ff555452bb69d96b27d80ee4d70f85\`。
-- State Index：\`docs/development/N3W_CURRENT_STATE_INDEX.md\`，当前 blob \`38e46ac6c9198d3ea4085bb734b398a57292dc87\`。
-- 上一份 S1-01 mini handoff：\`docs/development/N3W_T1_OTA_V1_4_1_S1_01_MINI_HANDOFF_20261130.md\`，blob \`9019f0c9ead86cefa0ee894cda130320e32ac0b3\`。
-- mini 模板 authority：\`docs/development/templates/mini-handoff-template.md\`，V1.2，blob \`3d57e9a2283acda660357d89c82de623cee4d972\`。
-- 项目规则：\`AGENTS.md\`、\`docs/skills/greenhouse-github-development-efficiency/SKILL.md\`、\`docs/development/development-artifact-archive-rules.md\`、\`docs/development/TEAM_COLLABORATION_WORKSPACE_STANDARD.md\`、\`docs/development/STAGE_EXECUTION_PLAN_STANDARD.md\`。
+- V1.4.1 架构：commit `efd9865e34d16a748b079d99735e72054912a9e0`，blob `88d1443ca95384d5277a8491c5c7d81af6e94e34`。
+- S1 Master Task Document：`docs/development/N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md`，当前 blob `ede4fb4caa2fe5aa960365bff3fefa06150e367b`。
+- Current State：`docs/development/N3W_CURRENT_STATE.md`，当前 blob `92703345d0ff555452bb69d96b27d80ee4d70f85`。
+- State Index：`docs/development/N3W_CURRENT_STATE_INDEX.md`，当前 blob `38e46ac6c9198d3ea4085bb734b398a57292dc87`。
+- 上一份 S1-01 mini handoff：`docs/development/N3W_T1_OTA_V1_4_1_S1_01_MINI_HANDOFF_20261130.md`，blob `9019f0c9ead86cefa0ee894cda130320e32ac0b3`。
+- mini 模板 authority：`docs/development/templates/mini-handoff-template.md`，V1.2，blob `3d57e9a2283acda660357d89c82de623cee4d972`。
+- 项目规则：`AGENTS.md`、`docs/skills/greenhouse-github-development-efficiency/SKILL.md`、`docs/development/development-artifact-archive-rules.md`、`docs/development/TEAM_COLLABORATION_WORKSPACE_STANDARD.md`、`docs/development/STAGE_EXECUTION_PLAN_STANDARD.md`。
 
 ### 当前必须先解决的状态不一致
 
-PR #12 最新分支 head 已包含 D1/D2 源码及测试提交，但下列状态文档仍保留 S1-02 \`READY_NOT_STARTED\`，且仍将产品源码基线写为 S1-01 时的 \`a93987d29254470770949f13c435382611190f48\` / tree \`7eafb4196b783b1aed9aae6db2707230f00e4560\`：
+PR #12 最新分支 head 已包含 D1/D2 源码及测试提交，但下列状态文档仍保留 S1-02 `READY_NOT_STARTED`，且仍将产品源码基线写为 S1-01 时的 `a93987d29254470770949f13c435382611190f48` / tree `7eafb4196b783b1aed9aae6db2707230f00e4560`：
 
 - S1 主计划 §S1-02；
-- \`N3W_CURRENT_STATE.md\`；
-- \`N3W_CURRENT_STATE_INDEX.md\`；
+- `N3W_CURRENT_STATE.md`；
+- `N3W_CURRENT_STATE_INDEX.md`；
 - PR #12 描述；
 - S1-01 handoff 的 S1-02 启动状态。
 
-因此，S1-01 的 \`a93987d\` 是 S1-02 改码前历史起点，不再是当前 D3 的源码起点。当前 D3 必须从分支 head \`d5a13706937c2afdfb9d3fefbe19ff1e88950b46\` / tree \`b176bda5caf4e767afd327f528cb3856a640d6f5\` 继续。
+因此，S1-01 的 `a93987d` 是 S1-02 改码前历史起点，不再是当前 D3 的源码起点。当前 D3 必须从分支 head `d5a13706937c2afdfb9d3fefbe19ff1e88950b46` / tree `b176bda5caf4e767afd327f528cb3856a640d6f5` 继续。
 
 按 Stage Execution Plan Standard，handoff 不得自行改写 master plan 或 Current State。新会话必须先修复这些任务坐标，再开始 D3。
 
@@ -133,7 +133,7 @@ STOP_CONDITION=任何状态文档仍与实际分支不一致时不得开始 D3�
 ~~~ 
 
 D3 未提交预览说明：
-- 预览路径：\`tools/n3w_t1_core_updater_signed_release_common.py\`。
+- 预览路径：`tools/n3w_t1_core_updater_signed_release_common.py`。
 - 预览约 821 行，曾创建未附着到分支的 Git tree object；该预览没有提交 SHA，tree SHA 未作为权威保存。
 - 在 d5a1370 分支上读取该路径返回 404；没有对应测试文件、commit 或 CI。
 - 该预览已被判定为非权威探索产物，禁止恢复或直接提交；新会话应基于当前 head 重新设计最小公共合同。
@@ -207,7 +207,7 @@ TEST_EVIDENCE_IDS=NOT_YET_ASSIGNED_D1_D2_CI_ARCHIVE_REQUIRED
 ~~~
 
 说明：
-- 本 handoff 已完整记录恢复所需信息，但当前 GitHub 的主计划、Current State、State Index 与实际 D1/D2 进度不一致，因此 \`TASK_ALIGNMENT=FAIL\`。新会话先恢复一致性，未通过前不得开始 D3 实现。
-- D1/D2 的最终 CI 已在 GitHub Actions 可追溯，但尚未在 \`docs/test-evidence/index.jsonl\` 中找到对应 EV 记录；按仓库归档规则，先补录并验证后再开始新的开发边界。
-- \`TEAM_SHARE_COMPLETENESS=FAIL\` 反映上述状态/证据归档债务，不表示 D1/D2 的最新相关 CI 失败。
+- 本 handoff 已完整记录恢复所需信息，但当前 GitHub 的主计划、Current State、State Index 与实际 D1/D2 进度不一致，因此 `TASK_ALIGNMENT=FAIL`。新会话先恢复一致性，未通过前不得开始 D3 实现。
+- D1/D2 的最终 CI 已在 GitHub Actions 可追溯，但尚未在 `docs/test-evidence/index.jsonl` 中找到对应 EV 记录；按仓库归档规则，先补录并验证后再开始新的开发边界。
+- `TEAM_SHARE_COMPLETENESS=FAIL` 反映上述状态/证据归档债务，不表示 D1/D2 的最新相关 CI 失败。
 - 本 handoff 不改变产品源码、生产 authority 或任务链，不构成 T1、板卡、合并或发布授权。
