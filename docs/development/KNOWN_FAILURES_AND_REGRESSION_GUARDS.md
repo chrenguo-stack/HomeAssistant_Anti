@@ -1,3 +1,9 @@
+### 2026-12-02 — S1-05 Broker B4 前代身份漏验（OPEN）
+
+- 已接受 INSTALL 且尚未停服的 B4 中断后，快速终态路径使用整体业务健康、Broker 镜像引用和自然收据，未核对持久的前代 Broker 镜像 ID 及同伴运行身份。
+- EV-20261202-008 的两个合成漂移样本均错误落盘 `B10B_ROLLED_BACK` 并清除恢复责任。对照在身份一致时正常终态化。详见[续接复核](../test-evidence/t1-ota-v1.4-s1/20261202-S1-01-to-S1-05-resume-review.md)。
+- 回归条件是只有经过精确身份及健康核对的前代才允许回滚终态。漂移或缺证据时保持恢复责任，避免重启已运行服务、恢复数据或重放授权。S1-05 阻塞。
+
 ### 2026-11-29 — BOTA-09.2 Broker-only startup dispatch gap (GUARDED_SCOPED_LAB)
 
 - Evidence: BOTA-09.1 exact candidate d679188b707c3c7af10f5382176cef98da4ff1f8, real reboot with terminal HA ledger temporarily absent. Both systemd conditions matched; startup exited 0 and emitted NO_PRE_CUTOVER_RECOVERY. Broker terminal ledger unchanged and stack HEALTHY. Retry only shown starting; active recovery not proven.
