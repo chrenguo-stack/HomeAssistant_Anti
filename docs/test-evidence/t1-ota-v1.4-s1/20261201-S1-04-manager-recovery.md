@@ -69,3 +69,13 @@ S1-04 当前进入开机、定时接管和旧版健康补验的实现步骤。
 - 可确认的镜像或受保护数据漂移报告 `PROVEN_FAIL` 并保持恢复责任。暂缺证据报告 `EVIDENCE_UNAVAILABLE`。既有 HA、Broker 分派和历史事务回归通过。
 
 完整本地回归为 28 个测试文件、611 项通过、1 项冻结 HA 工件用例跳过。自包含恢复包的本地模拟安装验证两条 systemd 单元包含 Manager 账本条件，隔离的 pyz 可读取 Manager 恢复能力。辅助 `systemd-analyze verify` 因 Cloud 的 `/run` 只读在解析前退出。验证范围为主机源级、隔离文件系统和 systemd 分派模拟。EV-20261201-028 记录此检查点。
+
+## S1-04 精确包 CI 与源码级出口
+
+验证 head `4c1067203b68437db5e3180f5f717647ae007b4c`，tree `25131615265f4242b44f30c1010235b70796ec58`。源码、测试和工作流与本地通过的 `62436b85edf59444712b4a4e73381a99fc2c7bd2` 一致。
+
+- Manager 的 source、exact-manager-slice、KF-144 successor package 和 pre-U1 V2 simulation 均通过。[Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46650231021)
+- HA 的 source 和 exact-binding 均通过，后者验证了冻结 HA 归档。独立 HA exact-artifact 作业跳过。[HA target-binding](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46650231355) · [独立 HA exact-artifact](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46650232059)
+- 当前权威、仓库安全、快速源码/精确闭环与部署门禁均通过。另在隔离临时目录使用 `systemd-analyze --user verify` 成功解析两个服务和定时器，依赖使用合成单元。作业与工件摘要归档为 EV-20261201-029。
+
+S1-04 的源码和隔离回归出口完成。S1-05 等下一步指令。
