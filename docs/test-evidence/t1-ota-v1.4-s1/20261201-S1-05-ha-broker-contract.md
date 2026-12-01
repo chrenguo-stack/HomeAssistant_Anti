@@ -74,3 +74,14 @@ S1-05 接续正式消息链路与探针非干扰的源码级验证。物理重�
 - 隔离运行用正式应用代码、回环 Mosquitto 和 HA Recorder 夹具，对比两条正式遥测、两端连接事件、retained 消息和 Recorder 记录。OTA TLS/SNI 和负向认证探针每次使用独立标识，仅发送 CONNECT 所需流量。独立启动就绪程序的历史身份策略未纳入本次 OTA 探针结论。
 
 本地首次隔离运行因测试 CA 权限停止，随后固定公有测试证书的读取权限。第二次运行已通过 Broker 认证就绪，宿主 Docker 在启动 HA 网络检查容器时超时。隔离环境故障归档为 EV-20261201-036，源码结果归档为 EV-20261201-037。完整三服务通过及 Recorder 证据以隔离运行 CI 为准。
+
+## Broker 正式 MQTT 和探针非干扰的隔离运行与精确包 CI
+
+验证 head `a581c530810d34c48d016ad385a31782e34c0b8d`，tree `15568ac663a09de681d6eff48aaba5ffc173d68c`。产品源码、测试和工作流与 `58c91a92476499850a75c9194774ddb699faf76d` 一致。
+
+- 隔离三服务运行通过。真实 Manager 通过 TLS 将模拟节点输入转发到真实 Mosquitto 2.1.4，HA 2026.10.0 通过正式连接收到自然遥测。HA 收据与 Manager 回放游标匹配，并在 Recorder 中观察到同一传感器的 24.5 和 25.5 两条记录。[隔离运行 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46673148556)
+- 四种 OTA 探针各运行三次。正式 Manager 与 HA 的连接和断开计数保持一致，既有 retained 样本及 Recorder 历史在探针运行后保持原值。后续正式遥测仍按预期更新 retained 与历史。Broker 未记录探针 PUBLISH 或 SUBSCRIBE。
+- Manager 四个精确包相关作业和 HA source、exact-binding 均通过。冻结 HA 工件在 exact-binding 中验证，独立 HA exact-artifact 跳过。[Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46673148613) · [HA target-binding](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46673148773)
+- 本地重试在已加载 HA 镜像后仍超时于独立的 HA 共享网络容器预检，停止该节点的本地重试。完整结论以 GitHub 隔离运行和精确包记录为准。独立系统启动就绪程序仍使用 HA 配置的客户端 ID，其就绪探测在 HA 启动前执行，当前非干扰结论覆盖已有正式会话时运行的 OTA 验收探针。
+
+本轮未接入 T1、板卡或 USB。S1-05 的下一项为 HA 离线 INSTALL 重核及恢复后持续补验。
