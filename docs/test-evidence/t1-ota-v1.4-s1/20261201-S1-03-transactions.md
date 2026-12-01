@@ -28,3 +28,14 @@ S1-02 出口证据 EV-20261201-015 通过。本轮从 PR #12 的 `80babcfd603413
 - 模拟 Manager 提交后写入新数据。随后 Broker 目标在验收失败，只恢复 Broker 前代镜像和 Broker 数据。Manager 镜像引用、实际镜像 ID、已提交账本和新数据保持一致。
 - 原 HA U3 容量阻塞后的重新准备和 Broker BOTA-09.2 启动接管仍通过。Manager 冻结包模拟由远端工作流提供输入。
 - 初次完整回归在 `6af15022` 发现三处只含状态的旧合成记录，585 项通过、3 项失败、1 项跳过。第二次在 `587c5cfd` 通过两项部署夹具，更换下载夹具时用了错误账本类型，结果为 587 项通过、1 项失败、1 项跳过。最终目标回归使用合法 HA 记录，通过对应下载并发用例。证据分别为 EV-20261201-018、EV-20261201-019 和 EV-20261201-020。
+
+## GitHub Actions 精确包验证与出口
+
+验证 head `7f8071bb30ee5a5753f2ff07cebcb2509b686827`，tree `950b30b7222f70b13259b4fcc771052c9ceabaff`。源码、测试和 CI 配置与本地通过的 `9a89256acc8f22d71868c609b155501255ce1162` 一致。
+
+- Manager 的 source、exact-manager-slice、KF-144 successor package 和 pre-U1 V2 simulation 均通过。冻结包模拟验证已提交事务拒绝回滚。[运行 46603214342](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46603214342)
+- HA 的 source 和 exact-binding 均通过，后者提供本地跳过的冻结 HA 工件。[运行 46603214359](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46603214359)
+- 独立 HA exact-artifact 工作流的 exact-artifact job 跳过。其工作流结论为 success。[运行 46603214335](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46603214335)
+- Current Authority、Public Repository Safety、Fast Source / Exact Closure 和 T1 deployment gate 均通过。运行编号及工件摘要见 EV-20261201-021。
+
+S1-03 源级出口完成。S1-04 等待下一步指令。
