@@ -1077,9 +1077,16 @@ class LocalHost:
             raise UpdaterError(f"{component}_recovery_timer_not_armed")
 
     def manager_recovery_boot_identity(self) -> str:
+        return self._recovery_boot_identity("manager")
+
+    def broker_recovery_boot_identity(self) -> str:
+        return self._recovery_boot_identity("broker")
+
+    @staticmethod
+    def _recovery_boot_identity(component: str) -> str:
         value = Path("/proc/sys/kernel/random/boot_id").read_bytes().strip()
         if re.fullmatch(rb"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value) is None:
-            raise UpdaterError("manager_recovery_boot_identity_unavailable")
+            raise UpdaterError(f"{component}_recovery_boot_identity_unavailable")
         return sha256_bytes(value)
 
     def start_manager_predecessor(self) -> None:
@@ -1677,7 +1684,7 @@ class LocalHost:
             return
         self.stop_services()
 
-    def start_broker_target(self) -> None:
+    def start_broker_services(self) -> None:
         self._run(("systemctl", "start", BROKER_UNIT), timeout=120)
         self._run(("systemctl", "start", SERVICES_UNIT), timeout=180)
 

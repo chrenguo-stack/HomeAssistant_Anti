@@ -52,7 +52,10 @@ from n3w_t1_core_updater_broker_state import (
     BROKER_TERMINAL_STATUSES,
     CERT_LIFECYCLE_BLOCK_PHASES,
     PRE_TARGET_WRITE_STOPPED_PHASES,
+    PREDECESSOR_RECOVERY_STEPS,
     PREPARE_REJECTED,
+    STARTING_PREDECESSOR,
+    VERIFYING_PREDECESSOR,
     BrokerStateStore,
     broker_install_accepted,
     new_broker_transaction,
@@ -67,6 +70,7 @@ from n3w_t1_core_updater_v2_common import (
     AUTHORIZATION_ID,
     COMPONENTS,
     STATUS_SCHEMA_V2,
+    SUPPORTED_PLATFORM,
     ComponentTarget,
     UpgradeBaseline,
     UpdaterV2Error,
@@ -160,7 +164,7 @@ class BrokerOtaEngine:
     def _start_binding(tx: dict[str, Any]) -> dict[str, str] | None:
         if tx["phase"] == B7 and tx["target_writes_possible"]:
             reference, image_id = tx["target_image"], tx["target_runtime_image_id"]
-        elif tx["phase"] == B9 and tx.get("rollback_step") == "STARTING_PREDECESSOR":
+        elif tx["phase"] == B9 and tx.get("rollback_step") == STARTING_PREDECESSOR:
             reference, image_id = tx["predecessor_image"], tx["predecessor_image_id"]
         else:
             return None
@@ -591,7 +595,7 @@ class BrokerOtaEngine:
             tx = self.store.write(tx)
 
             with self._controlled_broker_start_window(tx):
-                self.host.start_broker_target()
+                self.host.start_broker_services()
 
             # B8: Run V1.3 Section 6 Broker acceptance & negative security boundary checks
             tx["phase"] = B8
@@ -654,20 +658,26 @@ class BrokerOtaEngine:
     def _acceptance_observation(verdict: str, code: str) -> dict[str, Any]:
         return {"verdict": verdict, "failed_checks": [code], "checks": {}}
 
+    @staticmethod
+    def _observed_drift_code(error: Exception) -> str | None:
+        code = safe_error_code(error)
+        if code in {
+            "compose_env_manager_image_drift", "host_network_contract_drift",
+            "runtime_network_contract_drift", "pull_policy_contract_drift",
+        } or code in {
+            f"{component}_{check}"
+            for component in COMPONENTS
+            for check in ("runtime_image_drift", "compose_env_image_drift", "mqtt_authenticated_identity_mismatch")
+        }:
+            return code
+        return None
+
     def _evaluate_target_acceptance(self, tx: dict[str, Any]) -> dict[str, Any]:
         try:
             snapshot = self.host.observe_v2()
         except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError) as error:
-            code = safe_error_code(error)
-            proven = code in {
-                "compose_env_manager_image_drift", "host_network_contract_drift",
-                "runtime_network_contract_drift", "pull_policy_contract_drift",
-            } or code in {
-                f"{component}_{check}"
-                for component in COMPONENTS
-                for check in ("runtime_image_drift", "compose_env_image_drift", "mqtt_authenticated_identity_mismatch")
-            }
-            if proven:
+            code = self._observed_drift_code(error)
+            if code:
                 return self._acceptance_observation(PROVEN_FAIL, code)
             return self._acceptance_observation(EVIDENCE_UNAVAILABLE, "broker_target_runtime_unavailable")
 
@@ -713,6 +723,8 @@ class BrokerOtaEngine:
             raise UpdaterV2Error("committed_transaction_rollback_forbidden")
         if not broker_install_accepted(tx):
             raise UpdaterV2Error("broker_install_acceptance_unproven")
+        if tx["phase"] == B9 and tx.get("rollback_step") in PREDECESSOR_RECOVERY_STEPS:
+            return self._resume_predecessor(tx)
         tx["phase"] = B9
         tx["status"] = "RECOVERING"
         tx["recovery_required"] = True
@@ -811,34 +823,129 @@ class BrokerOtaEngine:
                     tx["predecessor_image"],
                 )
 
-        # Step 4: Start predecessor Broker + Services under controlled live start permit
-        tx["rollback_step"] = "STARTING_PREDECESSOR"
-        tx = self.store.write(tx)
-        with self._controlled_broker_start_window(tx):
-            self.host.activate_component("broker")
+        # Persist the boundary before giving the restored predecessor permission to run.
+        tx["rollback_step"] = STARTING_PREDECESSOR
+        return self._resume_predecessor(self.store.write(tx))
 
-        # Step 5: Verify predecessor Broker + Services healthy
-        tx["rollback_step"] = "VERIFYING_PREDECESSOR"
-        tx = self.store.write(tx)
-        post = self.host.inspect_v2()
-        adapter = adapter_for("broker")
-        if (
-            adapter.current_binding(post) != tx["predecessor_image"]
-            or post["runtime"]["broker"]["image_ref"] != tx["predecessor_image"]
-            or post["runtime"]["broker"]["image_id"] != tx["predecessor_image_id"]
-            or post["runtime"]["broker"]["runtime_contract_sha256"]
-            != tx["predecessor_runtime_contract_sha256"]
-        ):
-            raise UpdaterV2Error("broker_rollback_predecessor_identity_mismatch")
-        adapter.verify_peer_runtime(post, tx["pre_peer_runtime"])
-
-        tx["rollback_step"] = "COMPLETED"
-        tx["phase"] = B10B
-        tx["status"] = "ROLLED_BACK"
-        tx["recovery_required"] = False
-        tx["rolled_back_at_unix"] = int(time.time())
-        tx = self.store.write(tx)
+    def _predecessor_result(
+        self, tx: dict[str, Any], verdict: str, reason: str | None,
+    ) -> dict[str, Any]:
+        health = {"verdict": verdict, "reason": reason}
+        if verdict == PASS:
+            tx.update(
+                rollback_step="COMPLETED", phase=B10B, status="ROLLED_BACK",
+                recovery_required=False, rolled_back_at_unix=int(time.time()),
+            )
+        if verdict == PASS or tx.get("predecessor_health") != health:
+            tx["predecessor_health"] = health
+            tx = self.store.write(tx)
         return self._public_result("rollback", tx)
+
+    def _restored_data_drift(self, tx: dict[str, Any]) -> bool:
+        live = self.broker_data_dir.lstat()
+        mode = stat.S_IMODE(live.st_mode)
+        if (
+            not stat.S_ISDIR(live.st_mode)
+            or mode & 0o700 != 0o700
+            or mode & 0o022
+            or (self.expected_broker_owner is not None
+                and (live.st_uid, live.st_gid) != self.expected_broker_owner)
+        ):
+            return True
+        if not tx["target_writes_possible"]:
+            return False
+        restore = tx.get("broker_data_restore")
+        return (
+            not isinstance(restore, dict)
+            or restore.get("step") != "CLEANED"
+            or restore.get("published_inode") != live.st_ino
+            or restore.get("live_dev") != live.st_dev
+        )
+
+    @staticmethod
+    def _predecessor_binding_matches(tx: dict[str, Any], observed: dict[str, Any]) -> bool:
+        bindings = {
+            "broker": tx["predecessor_image"],
+            **{peer: runtime["image_ref"] for peer, runtime in tx["pre_peer_runtime"].items()},
+        }
+        return (
+            observed.get("image_bindings") == bindings
+            and observed.get("image_binding_modes", {}).get("broker")
+            == tx.get("predecessor_binding_mode", "dynamic")
+        )
+
+    def _predecessor_observation_error(self, tx: dict[str, Any], error: Exception) -> dict[str, Any]:
+        if code := self._observed_drift_code(error):
+            return self._predecessor_result(tx, PROVEN_FAIL, code)
+        return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_observation_unavailable")
+
+    def _resume_predecessor(self, tx: dict[str, Any]) -> dict[str, Any]:
+        try:
+            if self._restored_data_drift(tx):
+                return self._predecessor_result(tx, PROVEN_FAIL, "broker_restored_data_identity_drift")
+            observed = self.host.observe_state_v2()
+            boot = self.host.broker_recovery_boot_identity()
+        except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError) as error:
+            return self._predecessor_observation_error(tx, error)
+        if not self._predecessor_binding_matches(tx, observed):
+            return self._predecessor_result(tx, PROVEN_FAIL, "broker_predecessor_binding_drift")
+
+        if observed["application_state"] in {"stopped", "broker_and_services_stopped"}:
+            if tx.get("predecessor_start_boot") == boot:
+                return self._predecessor_result(tx, PROVEN_FAIL, "broker_predecessor_stopped_after_start")
+            try:
+                image_id = self.host.image_id(tx["predecessor_image"])
+                if observed["application_state"] == "stopped":
+                    self.host.broker_continuity({
+                        "image_ref": tx["predecessor_image"], "image_id": tx["predecessor_image_id"],
+                    })
+            except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError) as error:
+                if isinstance(error, UpdaterError) and str(error) == "broker_continuity_failed":
+                    return self._predecessor_result(tx, PROVEN_FAIL, "broker_predecessor_runtime_drift")
+                return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_image_unavailable")
+            if image_id is None:
+                return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_image_unavailable")
+            if image_id != tx["predecessor_image_id"]:
+                return self._predecessor_result(tx, PROVEN_FAIL, "broker_predecessor_staged_image_drift")
+            tx["rollback_step"] = STARTING_PREDECESSOR
+            tx = self.store.write(tx)
+            try:
+                with self._controlled_broker_start_window(tx):
+                    self.host.start_broker_services()
+            except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError):
+                return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_start_unproven")
+            tx.update(rollback_step=VERIFYING_PREDECESSOR, predecessor_start_boot=boot)
+            tx = self.store.write(tx)
+            try:
+                observed = self.host.observe_state_v2()
+            except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError) as error:
+                return self._predecessor_observation_error(tx, error)
+
+        if observed["application_state"] != "running":
+            return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_runtime_unavailable")
+        if not self._predecessor_binding_matches(tx, observed):
+            return self._predecessor_result(tx, PROVEN_FAIL, "broker_predecessor_binding_drift")
+        if tx.get("predecessor_start_boot") != boot or tx["rollback_step"] != VERIFYING_PREDECESSOR:
+            tx.update(rollback_step=VERIFYING_PREDECESSOR, predecessor_start_boot=boot)
+            tx = self.store.write(tx)
+
+        post = observed["snapshot"]
+        broker = post["runtime"]["broker"]
+        if (
+            broker.get("image_ref") != tx["predecessor_image"]
+            or broker.get("image_id") != tx["predecessor_image_id"]
+            or broker.get("network_mode") != tx["predecessor_network_mode"]
+            or broker.get("platform") != SUPPORTED_PLATFORM
+            or broker.get("runtime_contract_sha256") != tx["predecessor_runtime_contract_sha256"]
+        ):
+            return self._predecessor_result(tx, PROVEN_FAIL, "broker_predecessor_runtime_drift")
+        try:
+            adapter_for("broker").verify_peer_runtime(post, tx["pre_peer_runtime"])
+        except UpdaterV2Error:
+            return self._predecessor_result(tx, PROVEN_FAIL, "broker_predecessor_peer_runtime_drift")
+        if observed.get("health_state") != "HEALTHY":
+            return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_health_unavailable")
+        return self._predecessor_result(tx, PASS, None)
 
     def advance_or_recover(self, *, pending_only: bool = False) -> dict[str, Any]:
         """Host-autonomous startup/timer recovery entrypoint (V1.3 two-terminal-state)."""
@@ -953,6 +1060,7 @@ class BrokerOtaEngine:
             "acceptance_verdict": (tx.get("last_acceptance_report") or {}).get("verdict"),
             "acceptance_next_attempt_at_unix": tx.get("acceptance_next_attempt_at_unix") if tx["phase"] == B8 else None,
             "rollback_step": tx.get("rollback_step"),
+            "predecessor_health": tx.get("predecessor_health"),
             "broker_data_restore": tx.get("broker_data_restore"),
             "capacity_events": tx.get("capacity_events", []),
         }

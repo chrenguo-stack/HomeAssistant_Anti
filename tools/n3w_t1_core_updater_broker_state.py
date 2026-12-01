@@ -48,6 +48,10 @@ TARGET_WRITES_POSSIBLE_PHASES = frozenset({B7, B8, B9})
 BOOT_GUARD_PHASES = frozenset({B5, B6, B7, B8, B9})
 CERT_LIFECYCLE_BLOCK_PHASES = frozenset({B4, B5, B6, B7, B8, B9})
 
+STARTING_PREDECESSOR = "STARTING_PREDECESSOR"
+VERIFYING_PREDECESSOR = "VERIFYING_PREDECESSOR"
+PREDECESSOR_RECOVERY_STEPS = frozenset({STARTING_PREDECESSOR, VERIFYING_PREDECESSOR})
+
 CAPACITY_OPERATIONS = frozenset({"target_image_load", "broker_data_backup"})
 
 _ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
@@ -239,6 +243,21 @@ def validate_broker_transaction(document: Any) -> dict[str, Any]:
         or not _is_nonneg_int(document.get("acceptance_next_attempt_at_unix", 0))
     ):
         raise UpdaterV2Error("broker_tx_acceptance_budget_invalid")
+
+    if "predecessor_start_boot" in document and not _is_sha256(document["predecessor_start_boot"]):
+        raise UpdaterV2Error("broker_tx_predecessor_start_boot_invalid")
+    if "predecessor_health" in document:
+        health = document["predecessor_health"]
+        if (
+            not isinstance(health, dict)
+            or set(health) != {"verdict", "reason"}
+            or health["verdict"] not in ("PASS", "PROVEN_FAIL", "EVIDENCE_UNAVAILABLE")
+            or phase not in {B9, B10B}
+            or (health["verdict"] == "PASS") != (phase == B10B)
+            or (health["verdict"] == "PASS") != (health["reason"] is None)
+            or (health["reason"] is not None and not isinstance(health["reason"], str))
+        ):
+            raise UpdaterV2Error("broker_tx_predecessor_health_invalid")
 
     events = document.get("capacity_events")
     if not isinstance(events, list):

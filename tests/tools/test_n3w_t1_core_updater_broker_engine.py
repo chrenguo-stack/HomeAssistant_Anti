@@ -93,6 +93,7 @@ class _FakeBrokerHost:
         self.images: dict[str, str] = {PRED_IMAGE: PRED_ID}
         self.running = True
         self.broker_running = True
+        self.boot = "1" * 64
         self.volumes = ("vol_a", "vol_b")
         self.quiesce_calls = 0
         self.activate_calls = 0
@@ -167,7 +168,9 @@ class _FakeBrokerHost:
             return {
                 "application_state": "broker_and_services_stopped",
                 "health_state": "NOT_RUNNING",
-                "image_bindings": {"broker": self.binding, "manager": MGR_IMAGE, "homeassistant": HA_IMAGE},
+                "image_bindings": {
+                    "broker": self.binding, "manager": self.manager_runtime()[0], "homeassistant": HA_IMAGE,
+                },
                 "image_binding_modes": {"broker": "dynamic", "manager": "dynamic", "homeassistant": "dynamic"},
             }
         snap = self.observe_v2()
@@ -214,7 +217,10 @@ class _FakeBrokerHost:
         self.running = False
         self.broker_running = False
 
-    def start_broker_target(self) -> None:
+    def broker_recovery_boot_identity(self) -> str:
+        return self.boot
+
+    def start_broker_services(self) -> None:
         self.activate_component("broker")
 
     def activate_component(self, component: str) -> None:
@@ -745,6 +751,210 @@ def test_broker_b9_secondary_sigkill_after_published_never_overwrites_twice(tmp_
     assert host.running and host.broker_running
 
 
+@pytest.fixture
+def broker_rollback_fixture(tmp_path, monkeypatch):
+    import n3w_t1_core_updater_broker as broker
+
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    host.mutate_on_target_start = True
+    observations = {"health": "CONVERGING"}
+    read_host = host.observe_state_v2
+    restore = broker.restore_broker_backup
+    restore_calls = []
+
+    def observe():
+        sample = read_host()
+        if host.binding == PRED_IMAGE and sample["application_state"] == "running":
+            if observations["health"] is None:
+                raise OSError("temporary visibility loss")
+            sample["health_state"] = observations["health"]
+        return sample
+
+    def track_restore(*args, **kwargs):
+        restore_calls.append(True)
+        return restore(*args, **kwargs)
+
+    def engine():
+        return BrokerOtaEngine(
+            host=host, store=BrokerStateStore(store.root), policy=_FakePolicy(), broker_data_dir=data_dir,
+            expected_broker_owner=None, volatile_run_dir=run_dir, acceptance_fn=_fail_acceptance,
+            credentials_loader=_dummy_creds, require_root=False,
+        )
+
+    def install():
+        return engine().install(
+            authorization_id="N3W_T1_CORE_UPDATER_BROKER_PREDECESSOR_RECHECK",
+            confirmation=APPLY_CONFIRMATION_V2,
+        )
+
+    monkeypatch.setattr(host, "observe_state_v2", observe)
+    monkeypatch.setattr(broker, "restore_broker_backup", track_restore)
+    assert engine().prepare(target, baseline, tar_path)["phase"] == B3
+    return SimpleNamespace(
+        engine=engine, install=install, host=host, store=store, data=data_dir,
+        restore_calls=restore_calls, observations=observations,
+    )
+
+
+def test_broker_b9_timed_recovery_keeps_running_predecessor_and_new_data(
+    broker_rollback_fixture, monkeypatch, capsys,
+):
+    import n3w_t1_core_updater_broker as broker
+    from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+
+    fixture = broker_rollback_fixture
+    result = fixture.install()
+    assert result["phase"] == B9
+    assert result["status"] == "RECOVERING"
+    assert result["rollback_step"] == "VERIFYING_PREDECESSOR"
+    assert result["predecessor_health"]["verdict"] == "EVIDENCE_UNAVAILABLE"
+    assert fixture.host.binding == PRED_IMAGE
+    assert fixture.host.running and fixture.host.broker_running
+    assert not (fixture.data / "target-canary.txt").exists()
+    inode = fixture.data.stat().st_ino
+    authorization = fixture.store.read()["authorization_id_sha256"]
+    new_data = fixture.data / "new-predecessor-data.txt"
+    new_data.write_text("new data after rollback", encoding="utf-8")
+
+    monkeypatch.setattr(recovery_startup, "HaUsbStateStore", lambda: HaUsbStateStore(fixture.store.root))
+    monkeypatch.setattr(recovery_startup, "LocalHaPredecessorRuntime", lambda: fixture.host)
+    monkeypatch.setattr(broker, "BrokerOtaEngine", lambda host=None, store=None: fixture.engine())
+    fixture.observations["health"] = None
+    for _ in range(12):
+        assert recovery_startup.cli(["--resume-pending"]) == 0
+        assert json.loads(capsys.readouterr().out)["status"] == "BROKER_RECOVERING"
+        ledger = fixture.store.read()
+        assert ledger["phase"] == B9
+        assert ledger["rolled_back_at_unix"] is None
+        assert ledger["authorization_consumed"] is True
+        assert ledger["authorization_id_sha256"] == authorization
+        assert ledger["predecessor_health"]["verdict"] == "EVIDENCE_UNAVAILABLE"
+
+    fixture.observations["health"] = "HEALTHY"
+    assert recovery_startup.cli(["--resume-pending"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "BROKER_ROLLED_BACK"
+    assert fixture.store.read()["predecessor_health"] == {"verdict": "PASS", "reason": None}
+    assert fixture.engine().advance_or_recover()["status"] == "NO_PENDING_RECOVERY"
+    assert fixture.host.quiesce_calls == fixture.host.activate_calls == 2
+    assert fixture.restore_calls == [True]
+    assert fixture.data.stat().st_ino == inode
+    assert new_data.read_text(encoding="utf-8") == "new data after rollback"
+
+
+def test_broker_b9_new_boot_starts_only_the_restored_predecessor(
+    broker_rollback_fixture, monkeypatch,
+):
+    fixture = broker_rollback_fixture
+    assert fixture.install()["phase"] == B9
+    fixture.host.running = fixture.host.broker_running = False
+    same_boot = fixture.engine().advance_or_recover()
+    assert same_boot["predecessor_health"]["verdict"] == "PROVEN_FAIL"
+    assert fixture.host.activate_calls == 2
+
+    fixture.host.boot = "2" * 64
+    assert fixture.engine().check_broker_start() is False
+    start = fixture.host.start_broker_services
+
+    def guarded_start():
+        assert fixture.host.binding == PRED_IMAGE
+        assert fixture.engine().check_broker_start() is True
+        assert fixture.engine().check_broker_start() is False
+        start()
+
+    monkeypatch.setattr(fixture.host, "start_broker_services", guarded_start)
+    assert fixture.engine().advance_or_recover()["phase"] == B9
+    assert fixture.host.activate_calls == 3
+    assert fixture.store.read()["predecessor_start_boot"] == fixture.host.boot
+    assert fixture.engine().check_cert_lifecycle_allowed() is False
+
+    fixture.observations["health"] = "HEALTHY"
+    assert fixture.engine().advance_or_recover()["phase"] == B10B
+    assert fixture.host.quiesce_calls == 2
+    assert fixture.host.activate_calls == 3
+    assert fixture.restore_calls == [True]
+
+
+def test_broker_b9_interrupted_after_start_observes_instead_of_restarting(
+    broker_rollback_fixture, monkeypatch,
+):
+    fixture = broker_rollback_fixture
+    start = fixture.host.start_broker_services
+
+    def interrupted_start():
+        start()
+        if fixture.host.binding == PRED_IMAGE:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(fixture.host, "start_broker_services", interrupted_start)
+    with pytest.raises(KeyboardInterrupt):
+        fixture.install()
+    assert fixture.store.read()["rollback_step"] == "STARTING_PREDECESSOR"
+    pending = fixture.engine().advance_or_recover(pending_only=True)
+    assert pending["rollback_step"] == "VERIFYING_PREDECESSOR"
+    assert pending["predecessor_health"]["verdict"] == "EVIDENCE_UNAVAILABLE"
+    fixture.observations["health"] = "HEALTHY"
+    assert fixture.engine().advance_or_recover(pending_only=True)["phase"] == B10B
+    assert fixture.host.activate_calls == fixture.host.quiesce_calls == 2
+    assert fixture.restore_calls == [True]
+
+
+def test_broker_b9_legacy_verifying_predecessor_continues_without_restart(broker_rollback_fixture):
+    fixture = broker_rollback_fixture
+    assert fixture.install()["phase"] == B9
+    tx = fixture.store.read()
+    tx.pop("predecessor_start_boot")
+    tx.pop("predecessor_health")
+    fixture.store.write(tx)
+    fixture.observations["health"] = "HEALTHY"
+    assert fixture.engine().advance_or_recover()["phase"] == B10B
+    assert fixture.host.activate_calls == fixture.host.quiesce_calls == 2
+    assert fixture.restore_calls == [True]
+
+
+def test_broker_b9_does_not_start_services_against_a_different_running_broker(
+    broker_rollback_fixture, monkeypatch,
+):
+    fixture = broker_rollback_fixture
+    assert fixture.install()["phase"] == B9
+    fixture.host.boot = "2" * 64
+    observe = fixture.host.observe_state_v2
+
+    def partial_state():
+        return {**observe(), "application_state": "stopped", "snapshot": None}
+
+    def wrong_broker(expected):
+        assert expected["image_id"] == PRED_ID
+        raise UpdaterError("broker_continuity_failed")
+
+    monkeypatch.setattr(fixture.host, "observe_state_v2", partial_state)
+    monkeypatch.setattr(fixture.host, "broker_continuity", wrong_broker, raising=False)
+    result = fixture.engine().advance_or_recover()
+    assert result["predecessor_health"] == {
+        "verdict": "PROVEN_FAIL", "reason": "broker_predecessor_runtime_drift",
+    }
+    assert fixture.host.activate_calls == fixture.host.quiesce_calls == 2
+    assert fixture.restore_calls == [True]
+
+
+@pytest.mark.parametrize("fault", ["data_root", "peer_runtime"])
+def test_broker_b9_proven_drift_keeps_recovery_open_without_mutation(broker_rollback_fixture, fault):
+    fixture = broker_rollback_fixture
+    assert fixture.install()["phase"] == B9
+    fixture.observations["health"] = "HEALTHY"
+    if fault == "data_root":
+        fixture.data.rename(fixture.data.with_name("restored-data"))
+        fixture.data.mkdir(mode=0o700)
+        expected = "broker_restored_data_identity_drift"
+    else:
+        fixture.host.manager_runtime = lambda: (MGR_IMAGE, "sha256:" + "6" * 64)
+        expected = "broker_predecessor_peer_runtime_drift"
+    result = fixture.engine().advance_or_recover(pending_only=True)
+    assert result["phase"] == B9
+    assert result["predecessor_health"] == {"verdict": "PROVEN_FAIL", "reason": expected}
+    assert fixture.host.activate_calls == fixture.host.quiesce_calls == 2
+    assert fixture.restore_calls == [True]
+
+
 def test_broker_b8_transient_retry_recovers_to_committed(tmp_path, monkeypatch):
     import n3w_t1_core_updater_broker as broker
 
@@ -1226,7 +1436,7 @@ def test_b4_recovery_allows_b4_to_b9_and_requires_healthy_state(tmp_path: Path) 
 
     def _observe_unhealthy() -> dict[str, Any]:
         obs = orig_observe()
-        if unhealthy["flag"]:
+        if unhealthy["flag"] and host2.activate_calls == 0:
             obs["health_state"] = "UNHEALTHY"
         return obs
 
@@ -1341,6 +1551,11 @@ def test_b9_legacy_static_reentry_recovers_half_written_compose_env_drift(
             snap = super().observe_v2()
             snap["image_binding_modes"]["broker"] = self.binding_mode
             return snap
+
+        def observe_state_v2(self) -> dict[str, Any]:
+            obs = super().observe_state_v2()
+            obs["image_binding_modes"]["broker"] = self.binding_mode
+            return obs
 
     host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path / "eng")
     hhost = _HalfWrittenLegacyHost(data_dir)
