@@ -286,14 +286,17 @@ class MultiComponentCoreUpdater:
             "a1_policy_sha256": sha256_bytes(canonical(policy)),
         }
 
+    def _require_manager_target(self, target: ComponentTarget) -> None:
+        if target.component != "manager":
+            raise UpdaterV2Error("generic_v2_manager_only")
+
     def plan(
         self,
         target: ComponentTarget,
         baseline: UpgradeBaseline,
         tar_path: Path | None = None,
     ) -> dict[str, Any]:
-        if target.component != "manager":
-            raise UpdaterV2Error("generic_v2_manager_only")
+        self._require_manager_target(target)
         adapter = adapter_for(target.component)
         pre = self.host.inspect_v2()
         self.host.assert_mutation_safe(target.component)
@@ -377,8 +380,7 @@ class MultiComponentCoreUpdater:
         authorization_id: str,
         confirmation: str,
     ) -> dict[str, Any]:
-        if target.component != "manager":
-            raise UpdaterV2Error("generic_v2_manager_only")
+        self._require_manager_target(target)
         if os.geteuid() != 0:
             raise UpdaterV2Error("root_required")
         if confirmation != APPLY_CONFIRMATION_V2:

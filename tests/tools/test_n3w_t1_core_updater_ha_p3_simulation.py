@@ -247,11 +247,17 @@ def _baseline(host: P3Host) -> UpgradeBaseline:
     )
 
 
+class _P3SimulationUpdater(core.MultiComponentCoreUpdater):
+    def _require_manager_target(self, target: ComponentTarget) -> None:
+        if target.component != "homeassistant":
+            raise UpdaterV2Error("p3_simulation_component_invalid")
+
+
 def _updater(tmp_path: Path):
     target = ComponentTarget.load(TARGET_PATH)
     host = P3Host(target)
     state = tmp_path / "state"
-    updater = core.MultiComponentCoreUpdater(
+    updater = _P3SimulationUpdater(
         host,
         V2StateStore(state),
         P3Policy(),
