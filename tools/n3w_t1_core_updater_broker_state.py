@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import stat
 import tempfile
 import time
@@ -22,12 +23,14 @@ from n3w_t1_core_updater_v2_state import STATE_ROOT_V2, V2StateStore
 
 BROKER_TX_SCHEMA = "gh.n3w-t1-core-updater-broker-transaction/1"
 BROKER_ACTIVE_FILE = "broker-upgrade.json"
-BROKER_TERMINAL_STATUSES = frozenset({"COMMITTED", "ROLLED_BACK"})
-BROKER_STATUSES = frozenset({"ACTIVE", "RECOVERING", "COMMITTED", "ROLLED_BACK"})
+PREPARE_REJECTED = "PREPARE_REJECTED"
+BROKER_TERMINAL_STATUSES = frozenset({"COMMITTED", "ROLLED_BACK", PREPARE_REJECTED})
+BROKER_STATUSES = BROKER_TERMINAL_STATUSES | {"ACTIVE", "RECOVERING"}
 
 B0 = "B0_DISCOVERED"
 B1 = "B1_PREPARE_REQUESTED"
 B2 = "B2_TARGET_STAGING_VERIFYING"
+B2R = "B2R_PREPARE_REJECTED"
 B3 = "B3_READY_TO_INSTALL"
 B4 = "B4_INSTALL_REVALIDATING"
 B5 = "B5_BROKER_QUIESCED_DATA_BACKUP"
@@ -38,7 +41,7 @@ B9 = "B9_ROLLING_BACK"
 B10A = "B10A_COMMITTED"
 B10B = "B10B_ROLLED_BACK"
 
-PHASES = (B0, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10A, B10B)
+PHASES = (B0, B1, B2, B2R, B3, B4, B5, B6, B7, B8, B9, B10A, B10B)
 PRE_STOP_PHASES = frozenset({B0, B1, B2, B3, B4})
 PRE_TARGET_WRITE_STOPPED_PHASES = frozenset({B5, B6})
 TARGET_WRITES_POSSIBLE_PHASES = frozenset({B7, B8, B9})
@@ -49,8 +52,9 @@ CAPACITY_OPERATIONS = frozenset({"target_image_load", "broker_data_backup"})
 
 _ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
     B0: frozenset({B1}),
-    B1: frozenset({B2, B10B}),
-    B2: frozenset({B3, B10B}),
+    B1: frozenset({B2, B2R}),
+    B2: frozenset({B3, B2R}),
+    B2R: frozenset(),
     B3: frozenset({B4, B10B}),
     B4: frozenset({B3, B5, B9, B10B}),
     B5: frozenset({B6, B9, B10B}),
@@ -84,6 +88,14 @@ def _check_no_secrets(value: Any, path: str = "") -> None:
 
 def _is_sha256(value: Any) -> bool:
     return isinstance(value, str) and SHA256.fullmatch(value) is not None
+
+
+def broker_install_accepted(document: dict[str, Any]) -> bool:
+    return (
+        document["authorization_claimed"] is True
+        and document["authorization_consumed"] is True
+        and _is_sha256(document.get("authorization_id_sha256"))
+    )
 
 
 def _is_nonneg_int(value: Any) -> bool:
@@ -168,10 +180,27 @@ def validate_broker_transaction(document: Any) -> dict[str, Any]:
         raise UpdaterV2Error("broker_tx_committed_status_mismatch")
     if phase == B10B and status != "ROLLED_BACK":
         raise UpdaterV2Error("broker_tx_rolled_back_status_mismatch")
+    if (phase == B2R) != (status == PREPARE_REJECTED):
+        raise UpdaterV2Error("broker_tx_prepare_rejected_status_mismatch")
     if status in BROKER_TERMINAL_STATUSES and document.get("recovery_required") is not False:
         raise UpdaterV2Error("broker_tx_terminal_recovery_required_invalid")
-    if status in BROKER_TERMINAL_STATUSES and phase not in {B10A, B10B}:
+    if status in BROKER_TERMINAL_STATUSES and phase not in {B2R, B10A, B10B}:
         raise UpdaterV2Error("broker_tx_terminal_phase_invalid")
+    if status == PREPARE_REJECTED and (
+        document.get("authorization_claimed") is not False
+        or document.get("authorization_consumed") is not False
+        or document.get("authorization_id_sha256") is not None
+        or document.get("target_writes_possible") is not False
+        or document.get("broker_backup") is not None
+        or document.get("broker_data_restore") is not None
+        or document.get("committed_at_unix") is not None
+        or document.get("rolled_back_at_unix") is not None
+        or not _is_nonneg_int(document.get("prepare_rejected_at_unix"))
+        or not isinstance(document.get("failure_code"), str)
+        or len(document["failure_code"]) > 200
+        or re.fullmatch(r"[a-z0-9_]+(?::[a-z0-9_]+)*", document["failure_code"]) is None
+    ):
+        raise UpdaterV2Error("broker_prepare_rejected_record_invalid")
 
     predecessor = document.get("predecessor_image")
     target = document.get("target_image")

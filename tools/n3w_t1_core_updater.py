@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 from typing import Sequence
 
-from n3w_t1_core_updater_broker import BrokerOtaEngine
+from n3w_t1_core_updater_broker import BrokerOtaEngine, rejected_broker_prepare
+from n3w_t1_core_updater_broker_state import PREPARE_REJECTED
 from n3w_t1_core_updater_common import STATUS_SCHEMA, Target, UpdaterError
 from n3w_t1_core_updater_core import CoreUpdater
 from n3w_t1_core_updater_host import LocalHost
@@ -157,11 +158,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = v2.runtime_state()
         elif args.command == "broker-prepare":
             v2_operation = True
-            result = broker.prepare(
-                ComponentTarget.load(args.target_manifest),
-                UpgradeBaseline.load(args.baseline_manifest),
-                args.image_tar,
-            )
+            try:
+                target = ComponentTarget.load(args.target_manifest)
+                baseline = UpgradeBaseline.load(args.baseline_manifest)
+            except UpdaterV2Error as error:
+                result = rejected_broker_prepare(error)
+            else:
+                result = broker.prepare(target, baseline, args.image_tar)
         elif args.command == "broker-install":
             v2_operation = True
             result = broker.install(
@@ -201,6 +204,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
     print(json.dumps(result, sort_keys=True))
+    if args.command == "broker-prepare" and result["status"] == PREPARE_REJECTED:
+        return 2
     return 0
 
 

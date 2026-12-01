@@ -188,7 +188,12 @@ class V2StateStore:
                     or phase not in _MANAGER_PHASES[owner].get(status, ())
                 ):
                     raise UpdaterV2Error("transaction_status_phase_invalid")
-            if status in TERMINAL_TX_V2:
+            terminal_statuses = TERMINAL_TX_V2
+            if owner == "broker":
+                from n3w_t1_core_updater_broker_state import BROKER_TERMINAL_STATUSES
+
+                terminal_statuses = BROKER_TERMINAL_STATUSES
+            if status in terminal_statuses:
                 if record.get("recovery_required", False) is not False:
                     raise UpdaterV2Error("terminal_transaction_recovery_required")
             else:

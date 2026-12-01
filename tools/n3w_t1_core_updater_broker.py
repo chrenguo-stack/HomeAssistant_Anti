@@ -3,7 +3,9 @@ from __future__ import annotations
 import copy
 import fcntl
 import os
+import re
 import stat
+import subprocess
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -33,6 +35,7 @@ from n3w_t1_core_updater_broker_backup import (
 from n3w_t1_core_updater_broker_state import (
     B1,
     B2,
+    B2R,
     B3,
     B4,
     B5,
@@ -46,7 +49,9 @@ from n3w_t1_core_updater_broker_state import (
     BROKER_TERMINAL_STATUSES,
     CERT_LIFECYCLE_BLOCK_PHASES,
     PRE_TARGET_WRITE_STOPPED_PHASES,
+    PREPARE_REJECTED,
     BrokerStateStore,
+    broker_install_accepted,
     new_broker_transaction,
     record_capacity_event,
 )
@@ -78,6 +83,32 @@ CredentialsFn = Callable[[], tuple[MqttCredentials, MqttCredentials]]
 
 def _default_credentials_loader() -> tuple[MqttCredentials, MqttCredentials]:
     return (load_ha_mqtt_credentials(), load_manager_mqtt_credentials())
+
+
+def _prepare_failure_code(error: Exception) -> str:
+    # Keep host command output and paths out of status and the private journal.
+    if isinstance(error, (UpdaterError, UpdaterV2Error)):
+        code = safe_error_code(error)
+        if not code.startswith("command_failed:") and re.fullmatch(r"[a-z0-9_]+(?::[a-z0-9_]+)*", code):
+            return code
+    return "broker_prepare_execution_failed"
+
+
+def rejected_broker_prepare(error: Exception) -> dict[str, Any]:
+    """Report a refusal before this PREPARE has a persisted transaction."""
+    return {
+        "schema": BROKER_STATUS_SCHEMA,
+        "operation": "prepare",
+        "component": "broker",
+        "status": PREPARE_REJECTED,
+        "phase": B2R,
+        "recovery_required": False,
+        "install_accepted": False,
+        "authorization_consumed": False,
+        "error_code": _prepare_failure_code(error),
+        "transaction_id_sha256": None,
+        "capacity_events": [],
+    }
 
 
 class BrokerOtaEngine:
@@ -249,14 +280,25 @@ class BrokerOtaEngine:
         *,
         max_acceptance_attempts: int = 3,
     ) -> dict[str, Any]:
-        """Online preparation (B1 -> B2 -> B3): zero service stop, dynamic / capacity check."""
-        self._require_root_if_enforced()
-        if target.component != "broker":
-            raise UpdaterV2Error("broker_component_required")
-        if tar_path.is_symlink() or not tar_path.is_file():
-            raise UpdaterV2Error("broker_target_tar_invalid")
+        """Validate and stage a release without accepting an INSTALL."""
+        try:
+            self._require_root_if_enforced()
+            if target.component != "broker":
+                raise UpdaterV2Error("broker_component_required")
+            if tar_path.is_symlink() or not tar_path.is_file():
+                raise UpdaterV2Error("broker_target_tar_invalid")
+            with self.store.lock():
+                return self._prepare_locked(target, baseline, tar_path, max_acceptance_attempts)
+        except UpdaterV2Error as error:
+            if str(error) in {"upgrade_transaction_busy", "root_required", "broker_component_required",
+                              "broker_target_tar_invalid"}:
+                return rejected_broker_prepare(error)
+            raise
 
-        with self.store.lock():
+    def _prepare_locked(
+        self, target: ComponentTarget, baseline: UpgradeBaseline, tar_path: Path, max_acceptance_attempts: int,
+    ) -> dict[str, Any]:
+        try:
             adapter = adapter_for("broker")
             pre = self.host.inspect_v2()
             self.host.assert_mutation_safe("broker")
@@ -279,7 +321,6 @@ class BrokerOtaEngine:
                 target.target_image_ref, tar_path, target.target_archive_sha256,
             ) != target_prestate:
                 raise UpdaterV2Error("signed_release_target_image_conflict")
-            self.store.prepare_new()
             pre_volumes = list(self.host.docker_volume_names())
             tx = new_broker_transaction(
                 predecessor_image=predecessor,
@@ -296,67 +337,71 @@ class BrokerOtaEngine:
                 max_acceptance_attempts=max_acceptance_attempts,
             )
             tx.update(signed_binding)
-            tx = self.store.write(tx)
+            self.store.prepare_new()
+        except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError) as error:
+            return rejected_broker_prepare(error)
 
-            # B2: verify tar, check dynamic / capacity, load target (keeping predecessor!)
-            tx["phase"] = B2
-            tx = self.store.write(tx)
+        tx = self.store.write(tx)
+        tx["phase"] = B2
+        tx = self.store.write(tx)
+        try:
+            self._stage_prepared_image(tx, target, tar_path, target_prestate)
+        except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError) as error:
+            return self._finalize_rejected_prepare(tx, _prepare_failure_code(error))
+        tx["phase"] = B3
+        return self._public_result("prepare", self.store.write(tx))
 
-            actual_tar_sha = sha256_file(tar_path)
-            if actual_tar_sha != target.target_archive_sha256:
-                return self._finalize_pre_stop_failure(
-                    tx, "broker_target_archive_sha256_mismatch"
-                )
+    def _stage_prepared_image(
+        self, tx: dict[str, Any], target: ComponentTarget, tar_path: Path, target_prestate: str | None,
+    ) -> None:
+        if sha256_file(tar_path) != target.target_archive_sha256:
+            raise UpdaterV2Error("broker_target_archive_sha256_mismatch")
 
-            tar_size = tar_path.stat().st_size
-            required = required_bytes_for_target_load(tar_size)
-            available_before = self.host.root_available_bytes()
-            if available_before < required:
-                record_capacity_event(
-                    tx,
-                    operation="target_image_load",
-                    required_bytes=required,
-                    available_bytes_before=available_before,
-                    capacity_pass=False,
-                    actual_written_bytes=0,
-                    available_bytes_after=available_before,
-                )
-                return self._finalize_pre_stop_failure(
-                    tx, "broker_internal_target_space_insufficient"
-                )
-
-            if target_prestate is None:
-                self.host.load_image(tar_path)
-                target_runtime_id = self.host.verify_image_archive(
-                    target.target_image_ref, tar_path, target.target_archive_sha256,
-                )
-            else:
-                target_runtime_id = target_prestate
-            available_after = self.host.root_available_bytes()
+        tar_size = tar_path.stat().st_size
+        required = required_bytes_for_target_load(tar_size)
+        available_before = self.host.root_available_bytes()
+        if available_before < required:
             record_capacity_event(
                 tx,
                 operation="target_image_load",
                 required_bytes=required,
                 available_bytes_before=available_before,
-                capacity_pass=True,
-                actual_written_bytes=0 if target_prestate is not None else tar_size,
-                available_bytes_after=available_after,
+                capacity_pass=False,
+                actual_written_bytes=0,
+                available_bytes_after=available_before,
             )
-            tx["target_runtime_image_id"] = target_runtime_id
-            tx["phase"] = B3
-            tx = self.store.write(tx)
-            return self._public_result("prepare", tx)
+            raise UpdaterV2Error("broker_internal_target_space_insufficient")
 
-    def _finalize_pre_stop_failure(
-        self, tx: dict[str, Any], failure_code: str
-    ) -> dict[str, Any]:
+        target_runtime_id = target_prestate
+        if target_runtime_id is None:
+            self.host.load_image(tar_path)
+            target_runtime_id = self.host.verify_image_archive(
+                target.target_image_ref, tar_path, target.target_archive_sha256,
+            )
+        record_capacity_event(
+            tx,
+            operation="target_image_load",
+            required_bytes=required,
+            available_bytes_before=available_before,
+            capacity_pass=True,
+            actual_written_bytes=0 if target_prestate is not None else tar_size,
+            available_bytes_after=self.host.root_available_bytes(),
+        )
+        tx["target_runtime_image_id"] = target_runtime_id
+
+    def _finalize_rejected_prepare(self, tx: dict[str, Any], failure_code: str) -> dict[str, Any]:
+        tx.update(phase=B2R, status=PREPARE_REJECTED, failure_code=failure_code,
+                  prepare_rejected_at_unix=int(time.time()))
+        return self._public_result("prepare", self.store.write(tx))
+
+    def _finalize_unstarted_install(self, tx: dict[str, Any], failure_code: str) -> dict[str, Any]:
         tx["phase"] = B10B
         tx["status"] = "ROLLED_BACK"
         tx["recovery_required"] = False
         tx["failure_code"] = failure_code
         tx["rolled_back_at_unix"] = int(time.time())
         tx = self.store.write(tx)
-        return self._public_result("prepare", tx)
+        return self._public_result("recover", tx)
 
     def install(
         self,
@@ -607,6 +652,8 @@ class BrokerOtaEngine:
         """Idempotent autonomous rollback to healthy predecessor Broker + Services."""
         if tx["status"] == "COMMITTED":
             raise UpdaterV2Error("committed_transaction_rollback_forbidden")
+        if not broker_install_accepted(tx):
+            raise UpdaterV2Error("broker_install_acceptance_unproven")
         tx["phase"] = B9
         tx["status"] = "RECOVERING"
         tx["recovery_required"] = True
@@ -757,7 +804,7 @@ class BrokerOtaEngine:
 
             phase = tx["phase"]
             if phase in {B1, B2}:
-                return self._finalize_pre_stop_failure(
+                return self._finalize_rejected_prepare(
                     tx, "broker_pre_stop_interrupted"
                 )
             if phase == B3:
@@ -769,6 +816,8 @@ class BrokerOtaEngine:
                     "phase": phase,
                 }
 
+            if not broker_install_accepted(tx):
+                raise UpdaterV2Error("broker_install_acceptance_unproven")
             try:
                 if phase == B4:
                     # Stopped or unhealthy? Only skip rollback if predecessor is running AND HEALTHY
@@ -778,7 +827,7 @@ class BrokerOtaEngine:
                         and observed.get("health_state") == "HEALTHY"
                         and observed["image_bindings"].get("broker") == tx["predecessor_image"]
                     ):
-                        return self._finalize_pre_stop_failure(
+                        return self._finalize_unstarted_install(
                             tx, "broker_revalidation_interrupted"
                         )
                     return self._execute_rollback(
@@ -829,6 +878,8 @@ class BrokerOtaEngine:
                 "status": "IDLE",
                 "phase": None,
                 "recovery_required": False,
+                "install_accepted": False,
+                "authorization_consumed": False,
                 "error_code": None,
                 "transaction_id_sha256": None,
             }
@@ -843,6 +894,8 @@ class BrokerOtaEngine:
             "status": tx["status"],
             "phase": tx["phase"],
             "recovery_required": tx["recovery_required"],
+            "install_accepted": broker_install_accepted(tx),
+            "authorization_consumed": tx["authorization_consumed"],
             "error_code": tx.get("failure_code"),
             "transaction_id_sha256": tx["transaction_id_sha256"],
             "predecessor_image": tx["predecessor_image"],

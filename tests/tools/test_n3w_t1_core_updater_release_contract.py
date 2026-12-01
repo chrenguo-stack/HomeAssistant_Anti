@@ -529,7 +529,7 @@ def test_manager_product_apply_requires_offline_signed_admission(signer, tmp_pat
 
 @pytest.mark.parametrize(("fault", "reason"), [
     (None, None),
-    ("unsigned_prepare", "unprotected_install_archive"),
+    ("unsigned_prepare", "signed_release_unprotected_install_archive"),
     ("legacy_prepared", "broker_preparation_drift"),
     ("signature_changed", "signature_invalid"),
     ("wrong_transaction", "install_authorization_invalid"),
@@ -561,8 +561,11 @@ def test_broker_product_prepare_and_install_recheck_signed_material(signer, tmp_
     monkeypatch.setattr(socket, "create_connection", no_network)
     monkeypatch.setattr(socket.socket, "connect", no_network)
     if fault == "unsigned_prepare":
-        with pytest.raises(UpdaterV2Error, match=reason):
-            engine.prepare(target, baseline, unsigned)
+        rejected = engine.prepare(target, baseline, unsigned)
+        assert rejected["status"] == "PREPARE_REJECTED"
+        assert rejected["error_code"] == reason
+        assert rejected["install_accepted"] is False
+        assert rejected["authorization_consumed"] is False
         assert store.read() is None
         assert TARGET_IMAGE not in host.images
         assert host.quiesce_calls == 0

@@ -18,7 +18,9 @@ from n3w_t1_core_updater_broker import BrokerOtaEngine
 from n3w_t1_core_updater_broker_acceptance import MqttCredentials
 from n3w_t1_core_updater_broker_backup import DYNSEC_FILENAME, parse_dynsec_summary
 from n3w_t1_core_updater_broker_state import (
+    B1,
     B2,
+    B2R,
     B3,
     B4,
     B5,
@@ -28,8 +30,10 @@ from n3w_t1_core_updater_broker_state import (
     B9,
     B10A,
     B10B,
+    PREPARE_REJECTED,
     BrokerStateStore,
 )
+from n3w_t1_core_updater_common import UpdaterError
 from n3w_t1_core_updater_host import EXPECTED_LISTENERS
 from n3w_t1_core_updater_v2_common import (
     A1_CLASSIFICATION_SHA256,
@@ -319,6 +323,12 @@ def _dummy_creds() -> tuple[MqttCredentials, MqttCredentials]:
     )
 
 
+def _accepted_install(store):
+    tx = store.read()
+    tx.update(phase=B4, authorization_claimed=True, authorization_consumed=True, authorization_id_sha256="a" * 64)
+    return store.write(tx)
+
+
 def test_broker_normal_commit_and_postcommit_reboot_immutability(tmp_path: Path) -> None:
     host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
     engine = BrokerOtaEngine(
@@ -376,10 +386,27 @@ def test_broker_dynamic_capacity_prestop_and_poststop_fail_closed(tmp_path: Path
         acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
     )
     prep = engine.prepare(target, baseline, tar_path)
-    assert prep["phase"] == B10B
-    assert prep["status"] == "ROLLED_BACK"
+    assert prep["phase"] == B2R
+    assert prep["status"] == PREPARE_REJECTED
+    assert prep["install_accepted"] is False
+    assert prep["authorization_consumed"] is False
     assert prep["error_code"] == "broker_internal_target_space_insufficient"
     assert host.quiesce_calls == 0
+    assert host.activate_calls == 0
+    assert engine.status()["status"] == PREPARE_REJECTED
+    assert engine.advance_or_recover()["status"] == "NO_PENDING_RECOVERY"
+    with pytest.raises(UpdaterV2Error, match="broker_ready_to_install_required"):
+        engine.install(authorization_id="N3W_T1_CORE_UPDATER_BROKER_TEST_03", confirmation=APPLY_CONFIRMATION_V2)
+    with V2StateStore(store.root).lock():
+        assert V2StateStore(store.root).require_idle()["broker"]["status"] == PREPARE_REJECTED
+    host.root_free_bytes = 500_000_000
+    replacement = engine.prepare(target, baseline, tar_path)
+    assert replacement["phase"] == B3
+    assert replacement["transaction_id_sha256"] != prep["transaction_id_sha256"]
+    archived = json.loads(next(store.history.glob("*-broker-*.json")).read_text())
+    assert archived["status"] == PREPARE_REJECTED
+    assert archived["authorization_id_sha256"] is None
+    assert archived["rolled_back_at_unix"] is None
 
     # 2. Post-first-stop shortage in B5: restores healthy predecessor before reporting failure!
     host2, store2, data_dir2, target2, baseline2, tar_path2, run_dir2 = _setup_fixture(
@@ -398,9 +425,87 @@ def test_broker_dynamic_capacity_prestop_and_poststop_fail_closed(tmp_path: Path
     )
     assert res["phase"] == B10B
     assert res["status"] == "ROLLED_BACK"
+    assert res["install_accepted"] is True
+    assert res["authorization_consumed"] is True
     assert res["error_code"] == "broker_internal_backup_space_insufficient"
     assert host2.running is True and host2.broker_running is True
     assert host2.binding == PRED_IMAGE
+
+
+@pytest.mark.parametrize("interrupted_phase", [B1, B2])
+def test_broker_startup_rejects_interrupted_prepare_without_rollback(tmp_path, monkeypatch, interrupted_phase):
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(host=host, store=store, policy=_FakePolicy(), require_root=False)
+    write = store.write
+
+    def persist_then_interrupt(tx):
+        saved = write(tx)
+        if saved["phase"] == interrupted_phase:
+            raise KeyboardInterrupt
+        return saved
+
+    with monkeypatch.context() as process:
+        process.setattr(store, "write", persist_then_interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            engine.prepare(target, baseline, tar_path)
+
+    recovered = BrokerOtaEngine(host=host, store=BrokerStateStore(store.root), policy=_FakePolicy(), require_root=False)
+    assert recovered.advance_or_recover(pending_only=True)["status"] == PREPARE_REJECTED
+    assert recovered.status()["error_code"] == "broker_pre_stop_interrupted"
+    assert recovered.status()["install_accepted"] is False
+    assert recovered.status()["authorization_consumed"] is False
+    assert recovered.advance_or_recover()["status"] == "NO_PENDING_RECOVERY"
+    assert host.quiesce_calls == host.activate_calls == 0
+
+
+@pytest.mark.parametrize("fault", ["manifest", "digest", "load", "locked"])
+def test_broker_prepare_cli_reports_rejected_without_opening_install(tmp_path, monkeypatch, capsys, fault):
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(host=host, store=store, policy=_FakePolicy(), require_root=False)
+    monkeypatch.setattr(updater_cli, "BrokerOtaEngine", lambda **_: engine)
+    target_file = tmp_path / "target.json"
+    baseline_file = tmp_path / "baseline.json"
+    target_file.write_text(json.dumps(target.public()))
+    baseline_file.write_text(json.dumps(baseline.public()))
+    if fault == "manifest":
+        target_file.write_text("{}")
+    elif fault == "digest":
+        tar_path.write_bytes(b"changed archive")
+    elif fault == "load":
+        def fail_load(_):
+            raise UpdaterError("command_failed:docker:fixture details should not appear")
+
+        monkeypatch.setattr(host, "load_image", fail_load)
+
+    args = [
+        "broker-prepare", "--target-manifest", str(target_file), "--baseline-manifest", str(baseline_file),
+        "--image-tar", str(tar_path),
+    ]
+    if fault == "locked":
+        with store.lock():
+            assert updater_cli.main(args) == 2
+    else:
+        assert updater_cli.main(args) == 2
+    captured = capsys.readouterr().out
+    reply = json.loads(captured)
+    assert reply["status"] == PREPARE_REJECTED
+    assert reply["phase"] == B2R
+    assert reply["error_code"] == {
+        "manifest": "target_manifest_schema_invalid",
+        "digest": "broker_target_archive_sha256_mismatch",
+        "load": "broker_prepare_execution_failed",
+        "locked": "upgrade_transaction_busy",
+    }[fault]
+    assert "fixture details" not in captured
+    assert reply["install_accepted"] is False
+    assert reply["authorization_consumed"] is False
+    tx = store.read()
+    if fault in {"manifest", "locked"}:
+        assert tx is None
+    else:
+        assert tx["status"] == PREPARE_REJECTED
+        assert tx["authorization_id_sha256"] is None
+    assert host.quiesce_calls == host.activate_calls == 0
 
 
 def test_broker_acceptance_failure_rolls_back_and_eliminates_data_canary(tmp_path: Path) -> None:
@@ -518,12 +623,11 @@ def test_broker_reboot_in_b7_boot_guard_blocks_and_autonomous_recovery_restores(
     assert engine.prepare(target, baseline, tar_path)["phase"] == B3
 
     # Manually advance state to B7 with backup + target binding + target canary + reboot (stopped, empty /run)
-    tx = store.read()
-    assert tx is not None
+    tx = _accepted_install(store)
     backup_dir = store.backup_dir_for(tx["transaction_id_sha256"])
     from n3w_t1_core_updater_broker_backup import create_broker_backup
     meta = create_broker_backup(data_dir, backup_dir, expected_owner=None)
-    for phase in (B4, B5, B6):
+    for phase in (B5, B6):
         tx["phase"] = phase
         store.write(tx)
     tx["broker_backup"] = {
@@ -595,12 +699,11 @@ def test_broker_b9_secondary_sigkill_after_published_never_overwrites_twice(tmp_
         acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
     )
     assert engine.prepare(target, baseline, tar_path)["phase"] == B3
-    tx = store.read()
-    assert tx is not None
+    tx = _accepted_install(store)
     backup_dir = store.backup_dir_for(tx["transaction_id_sha256"])
     from n3w_t1_core_updater_broker_backup import create_broker_backup
     meta = create_broker_backup(data_dir, backup_dir, expected_owner=None)
-    for phase in (B4, B5, B6, B7, B9):
+    for phase in (B5, B6, B7, B9):
         tx["phase"] = phase
         store.write(tx)
     live_inode = data_dir.stat().st_ino
@@ -647,12 +750,11 @@ def test_broker_b8_transient_retry_recovers_to_committed(tmp_path: Path) -> None
         acceptance_fn=flaky_acceptance, credentials_loader=_dummy_creds, require_root=False,
     )
     assert engine.prepare(target, baseline, tar_path)["phase"] == B3
-    tx = store.read()
-    assert tx is not None
+    tx = _accepted_install(store)
     backup_dir = store.backup_dir_for(tx["transaction_id_sha256"])
     from n3w_t1_core_updater_broker_backup import create_broker_backup
     meta = create_broker_backup(data_dir, backup_dir, expected_owner=None)
-    for phase in (B4, B5, B6, B7, B8):
+    for phase in (B5, B6, B7, B8):
         tx["phase"] = phase
         store.write(tx)
     tx["target_writes_possible"] = True
@@ -1049,12 +1151,7 @@ def test_b4_recovery_allows_b4_to_b9_and_requires_healthy_state(tmp_path: Path) 
         acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
     )
     assert eng1.prepare(target1, baseline1, tar1)["phase"] == B3
-    tx1 = store1.read()
-    assert tx1 is not None
-    tx1["phase"] = B4
-    tx1["authorization_claimed"] = True
-    tx1["authorization_consumed"] = True
-    store1.write(tx1)
+    _accepted_install(store1)
     host1.broker_running = False
     host1.running = False
 
@@ -1082,10 +1179,7 @@ def test_b4_recovery_allows_b4_to_b9_and_requires_healthy_state(tmp_path: Path) 
         acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
     )
     assert eng2.prepare(target2, baseline2, tar2)["phase"] == B3
-    tx2 = store2.read()
-    assert tx2 is not None
-    tx2["phase"] = B4
-    store2.write(tx2)
+    _accepted_install(store2)
 
     res2 = eng2.advance_or_recover(pending_only=True)
     assert res2["phase"] == B10B
@@ -1108,15 +1202,27 @@ def test_b4_recovery_allows_b4_to_b9_and_requires_healthy_state(tmp_path: Path) 
         acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
     )
     assert eng3.prepare(target3, baseline3, tar3)["phase"] == B3
-    tx3 = store3.read()
-    assert tx3 is not None
-    tx3["phase"] = B4
-    store3.write(tx3)
+    _accepted_install(store3)
 
     res3 = eng3.advance_or_recover(pending_only=True)
     assert res3["phase"] == B10B
     assert res3["error_code"] == "broker_revalidation_interrupted"
     assert res3["rollback_step"] is None
+
+
+def test_broker_does_not_recover_an_install_without_persisted_acceptance(tmp_path):
+    host, store, _, target, baseline, tar_path, _ = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(host=host, store=store, policy=_FakePolicy(), require_root=False)
+    assert engine.prepare(target, baseline, tar_path)["phase"] == B3
+    tx = store.read()
+    tx.update(phase=B4, authorization_claimed=True, authorization_consumed=True)
+    store.write(tx)
+    before = store.path.read_bytes()
+    with pytest.raises(UpdaterV2Error, match="broker_install_acceptance_unproven"):
+        engine.advance_or_recover()
+    assert engine.status()["install_accepted"] is False
+    assert store.path.read_bytes() == before
+    assert host.quiesce_calls == host.activate_calls == 0
 
 
 def test_b9_legacy_static_reentry_recovers_half_written_compose_env_drift(
@@ -1195,10 +1301,7 @@ def test_b9_legacy_static_reentry_recovers_half_written_compose_env_drift(
         acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
     )
     assert engine.prepare(target, baseline, tar_path)["phase"] == B3
-    tx = store.read()
-    assert tx is not None
-    tx["phase"] = B4
-    store.write(tx)
+    tx = _accepted_install(store)
     tx["phase"] = B5
     tx["recovery_required"] = True
     store.write(tx)
@@ -1259,8 +1362,8 @@ def guarded_broker_start(tmp_path):
         expected_broker_owner=None, volatile_run_dir=run_dir, require_root=False,
     )
     engine.prepare(target, baseline, tar_path)
-    document = store.read()
-    for phase in (B4, B5, B6, B7):
+    document = _accepted_install(store)
+    for phase in (B5, B6, B7):
         document["phase"] = phase
         document["target_writes_possible"] = phase == B7
         store.write(document)
