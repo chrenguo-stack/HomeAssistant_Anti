@@ -664,6 +664,27 @@ def validate_transaction_document(document: dict[str, Any]) -> dict[str, Any]:
         raise UpdaterV2Error("ha_usb_failed_emergency_without_recovery")
     if "ha_data_restore" in document:
         _validate_data_restore(document)
+    if "predecessor_health_pending" in document:
+        restore = document.get("ha_data_restore")
+        admission = document.get("predecessor_release_admission")
+        if (
+            document["predecessor_health_pending"] is not True
+            or not recovery_required or not has_start_binding
+            or (status != "ACTIVE" and (
+                status != "FAILED_EMERGENCY" or phase not in PRE_CUTOVER_RECOVERY_PHASES
+            ))
+            or (restore is not None and restore["step"] != "PUBLISHED")
+            or (
+                phase not in PRE_CUTOVER_RECOVERY_PHASES and restore is None
+                and (phase not in {U9, U10} or "predecessor_release_intent" not in document)
+            )
+            or (
+                isinstance(admission, dict) and "recovery_workspace_bytes" in admission
+                and (restore is not None or document.get("predecessor_release_observed") is True)
+                and document.get("target_release_step") != "RELEASED"
+            )
+        ):
+            raise UpdaterV2Error("ha_usb_predecessor_health_checkpoint_invalid")
     single_image = False
     if "predecessor_release_admission" in document:
         admission = document["predecessor_release_admission"]
@@ -848,6 +869,7 @@ def transition(
                 "created_at_unix",
                 "predecessor_start",
                 "pre_cutover_predecessor_restored",
+                "predecessor_health_pending",
                 "ha_data_restore",
                 "target_load_identity",
                 "target_loaded_image_id",

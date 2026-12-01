@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import sqlite3
 import stat
 import sys
@@ -423,9 +424,15 @@ class StartupRuntime(recovery_startup.LocalHaPredecessorRuntime):
         if argv == ("systemctl", "cat", unit):
             return SimpleNamespace(stdout=("test unit\n" + recovery_startup.BOOT_CONDITION).encode())
         if argv == ("systemctl", "cat", recovery_startup.RECOVERY_STARTUP_UNIT):
-            return SimpleNamespace(stdout=f"ExecStart={recovery_startup.RECOVERY_COMMAND}".encode())
+            return SimpleNamespace(stdout=(
+                "ConditionPathExists=|/var/lib/n3w-t1-core-updater/homeassistant-usb-upgrade.json\n"
+                f"ExecStart={recovery_startup.RECOVERY_COMMAND}"
+            ).encode())
         if argv == ("systemctl", "cat", recovery_startup.RECOVERY_RETRY_UNIT):
-            return SimpleNamespace(stdout=f"ExecStart={recovery_startup.RECOVERY_COMMAND} --resume-pending".encode())
+            return SimpleNamespace(stdout=(
+                "ConditionPathExists=|/var/lib/n3w-t1-core-updater/homeassistant-usb-upgrade.json\n"
+                f"ExecStart={recovery_startup.RECOVERY_COMMAND} --resume-pending"
+            ).encode())
         if argv == ("/usr/bin/python3", "-I", recovery_startup.RECOVERY_ARCHIVE, "--help"):
             return SimpleNamespace(stdout=b"--check-application-start --resume-pending")
         if argv == ("systemctl", "start", unit):
@@ -711,8 +718,11 @@ def test_release_and_boot_reconcile_exact_predecessor(tmp_path, monkeypatch, cap
     runtime = ReleaseStartupRuntime(tmp_path / "application", fault)
     live = runtime.ha_data_root / "protected-data"
     live.write_bytes(b"old HA data")
+    recovery_space = HaInternalSpace(
+        3_000, 1_000, 2_000, recovery_workspace_bytes=512 if fault == "after_container" else None,
+    )
     materials = SimpleNamespace(verify_install_materials=lambda _: HaInstallMaterials(
-        USB_UUID, target, predecessor, media.report, True, HaInternalSpace(3_000, 1_000, 2_000),
+        USB_UUID, target, predecessor, media.report, True, recovery_space,
     ))
     backups = SimpleNamespace(create_consistent_backup=lambda **_: backup, verify_backup=lambda record: record)
     health = SimpleNamespace(verify_predecessor_health=lambda _: None)
@@ -761,6 +771,22 @@ def test_release_and_boot_reconcile_exact_predecessor(tmp_path, monkeypatch, cap
         assert json.loads(capsys.readouterr().out)["status"] == "RECOVERY_STARTUP_NEEDS_REVIEW"
         assert store.read() == interrupted
         runtime.fault = None
+
+    if fault == "after_container":
+        def missing_health(_):
+            raise recovery_startup.HaRecoveryPredecessorHealthPending("wait for resident predecessor")
+
+        with monkeypatch.context() as pending:
+            pending.setattr(runtime, "verify_resident_predecessor_health", missing_health)
+            assert recovery_startup.main() == 0
+            assert json.loads(capsys.readouterr().out) == {"status": "RECOVERY_PREDECESSOR_HEALTH_PENDING"}
+            checkpoint = store.read()
+            assert checkpoint["predecessor_health_pending"] is True and checkpoint["phase"] == U9
+            assert "target_release_step" not in checkpoint
+            pending.setattr(runtime, "observe_predecessor_released", lambda _: pytest.fail("replayed image removal"))
+            assert recovery_startup.main(pending_only=True) == 0
+            assert json.loads(capsys.readouterr().out) == {"status": "RECOVERY_PREDECESSOR_HEALTH_PENDING"}
+            assert store.read() == checkpoint and runtime.starts == 1
 
     assert recovery_startup.main() == 0
     reported = json.loads(capsys.readouterr().out)["status"]
@@ -831,7 +857,7 @@ def test_boot_entry_leaves_legacy_and_post_cutover_transactions_alone(tmp_path, 
     assert store.read() == post_cutover
 
 
-@pytest.mark.parametrize("pending_kind", ["error", "protected", "monitoring"])
+@pytest.mark.parametrize("pending_kind", ["error", "health", "protected", "monitoring"])
 def test_boot_reconciles_selected_data_rollback_and_waits_for_health(tmp_path, monkeypatch, capsys, pending_kind):
     units = Path(__file__).resolve().parents[2] / "infra" / "n3w-t1" / "systemd"
     guard = units / f"{recovery_startup.SERVICES_UNIT}.d" / "ota-ha-recovery.conf"
@@ -876,6 +902,8 @@ def test_boot_reconciles_selected_data_rollback_and_waits_for_health(tmp_path, m
 
     def health_pending(document):
         assert recovery_startup.main(application_condition=True) == 0
+        if pending_kind == "health":
+            raise recovery_startup.HaRecoveryPredecessorHealthPending("simulated readiness interruption")
         if pending_kind == "monitoring":
             raise recovery_startup.HaRecoveryMonitoringPending("simulated monitoring interruption")
         if pending_kind == "protected":
@@ -890,6 +918,7 @@ def test_boot_reconciles_selected_data_rollback_and_waits_for_health(tmp_path, m
         assert recovery_startup.main() == (1 if pending_kind == "error" else 0)
         expected = {
             "error": "RECOVERY_STARTUP_NEEDS_REVIEW",
+            "health": "RECOVERY_PREDECESSOR_HEALTH_PENDING",
             "protected": "RECOVERY_PROTECTED_DATA_EVIDENCE_PENDING",
             "monitoring": "RECOVERY_MONITORING_EVIDENCE_PENDING",
         }[pending_kind]
@@ -899,20 +928,57 @@ def test_boot_reconciles_selected_data_rollback_and_waits_for_health(tmp_path, m
     assert runtime.starts == runtime.rewrites == 1
 
     monkeypatch.setattr(runtime, "mounted_recovery_provider", lambda *_: pytest.fail("unneeded original media"))
-    manager = runtime.compose["services"]["manager"]
-    original_policy = manager["pull_policy"]
-    manager["pull_policy"] = "always"
-    assert recovery_startup.main(application_condition=True) == 1
-    assert recovery_startup.main() == 1
-    assert json.loads(capsys.readouterr().out) == {"status": "RECOVERY_STARTUP_NEEDS_REVIEW"}
-    assert store.read()["phase"] == U11
-    manager["pull_policy"] = original_policy
-    assert recovery_startup.main() == 0
-    assert json.loads(capsys.readouterr().out) == {"status": "ROLLED_BACK"}
+    assert store.read()["predecessor_health_pending"] is True
+    original_authorization = store.read()["authorization_id_sha256"]
+    live_identity = live.stat().st_ino
+    new_data = live / "new-history"
+    new_data.write_bytes(b"new predecessor writes")
+
+    def no_replay(*_args, **_kwargs):
+        pytest.fail("predecessor verification replayed a rollback operation")
+
+    monkeypatch.setattr(runtime, "resume_published_predecessor", no_replay)
+    monkeypatch.setattr(runtime, "ensure_rollback_predecessor", no_replay)
+    monkeypatch.setattr(runtime, "quiesce_for_data_restore", no_replay)
+    if pending_kind != "error":
+        with monkeypatch.context() as health:
+            health.setattr(runtime, "verify_published_predecessor_health", health_pending)
+            for tick in range(12):
+                assert recovery_startup.main(pending_only=bool(tick % 2)) == 0
+                assert json.loads(capsys.readouterr().out) == {"status": expected}
+                existing = store.read()
+                assert existing["predecessor_health_pending"] is True
+                assert existing["authorization_id_sha256"] == original_authorization
+                assert existing["authorization_consumed"] is True
+                assert live.stat().st_ino == live_identity
+                assert new_data.read_bytes() == b"new predecessor writes"
+            assert runtime.starts == runtime.rewrites == 1
+
+    expected_starts = 1
+    if pending_kind == "health":
+        runtime.running = {"broker"}
+        runtime.owner = "inactive"
+        assert recovery_startup.main() == 0
+        assert json.loads(capsys.readouterr().out) == {"status": "ROLLED_BACK"}
+        expected_starts = 2
+        assert runtime.starts == expected_starts and runtime.rewrites == 1
+    else:
+        manager = runtime.compose["services"]["manager"]
+        original_policy = manager["pull_policy"]
+        manager["pull_policy"] = "always"
+        assert recovery_startup.main(application_condition=True) == 1
+        assert recovery_startup.main() == 1
+        assert json.loads(capsys.readouterr().out) == {"status": "RECOVERY_STARTUP_NEEDS_REVIEW"}
+        assert store.read()["phase"] == U11
+        manager["pull_policy"] = original_policy
+        assert recovery_startup.main() == 0
+        assert json.loads(capsys.readouterr().out) == {"status": "ROLLED_BACK"}
     closed = store.read()
     assert closed["phase"] == U13B
+    assert "predecessor_health_pending" not in closed
     assert closed["authorization_id_sha256"] == cutover["authorization_id_sha256"]
-    assert runtime.starts == runtime.rewrites == 1
+    assert runtime.starts == expected_starts and runtime.rewrites == 1
+    assert new_data.read_bytes() == b"new predecessor writes"
 
 
 def _write_restorable_image_archive(archive, *, extra_tag=False, reference=CURRENT):
@@ -953,7 +1019,7 @@ def test_target_import_and_activation_select_the_bound_rollback_path(tmp_path, m
 
 
 @pytest.mark.parametrize("fault", [
-    "install_worker", "accept_failed", "after_target_import", "after_target_binding",
+    "install_worker", "install_worker_late_signature", "accept_failed", "after_target_import", "after_target_binding",
     "before_target_start", "after_old_reload",
 ])
 def test_single_image_install_and_rollback(tmp_path, monkeypatch, capsys, fault):
@@ -968,10 +1034,11 @@ def _exercise_target_import(tmp_path, monkeypatch, capsys, fault, *, single_imag
     original_file.write_bytes(b"original data")
     original_inode = original_file.stat().st_ino
     live_inode = runtime.ha_data_root.stat().st_ino
+    production_worker = fault in {"install_worker", "install_worker_late_signature"}
     acceptance_case = fault in {
         "accept_ok", "accept_fallback", "accept_failed", "accept_unavailable",
-        "commit_interrupted", "commit_runtime_drift", "install_worker",
-    }
+        "commit_interrupted", "commit_runtime_drift",
+    } or production_worker
     activation_fault = acceptance_case or fault in {
         "target_runtime_drift", "after_target_binding", "write_intent_failed", "before_target_start",
         "after_target_start", "target_start_failed", "after_target_observed",
@@ -988,7 +1055,7 @@ def _exercise_target_import(tmp_path, monkeypatch, capsys, fault, *, single_imag
     bound = record_existing_media_bound(request_prepare(initial), filesystem_uuid=USB_UUID, capacity_report=usb.report)
     prepared = record_target_ready(start_target_preparation(bound), target=target, predecessor=predecessor)
     directory = usb.root / "N3W-OTA" / prepared["transaction_id_sha256"]
-    if fault != "install_worker":
+    if not production_worker:
         directory.mkdir(parents=True)
         shutil.copyfile(target_path, directory / "target.tar")
         shutil.copyfile(old_path, directory / "predecessor.tar")
@@ -1020,7 +1087,7 @@ def _exercise_target_import(tmp_path, monkeypatch, capsys, fault, *, single_imag
         ),
         verify_quiesced=runtime.rollback_writers_quiesced,
     )
-    if fault != "install_worker":
+    if not production_worker:
         store.write(request_install(prepared))
     single_workspace = 512 * 1024 if single_image else None
     recovery_bytes = 3 * 1024**2 + (single_workspace or 0)
@@ -1219,11 +1286,25 @@ def _exercise_target_import(tmp_path, monkeypatch, capsys, fault, *, single_imag
     monkeypatch.setattr(recovery_startup, "LocalHaPredecessorRuntime", lambda: runtime)
     monkeypatch.setattr(runtime, "mounted_recovery_provider", lambda *_args, **_kwargs: provider)
 
-    if fault == "install_worker":
+    if production_worker:
         from dataclasses import replace
 
         from test_n3w_t1_core_updater_a2 import target as test_component_target
         from test_n3w_t1_core_updater_release_contract import make_signer, write_install_bundle
+
+        def network_forbidden(*args, **kwargs):
+            pytest.fail("HA offline INSTALL attempted a network connection")
+
+        monkeypatch.setattr(socket, "create_connection", network_forbidden)
+        monkeypatch.setattr(socket.socket, "connect", network_forbidden)
+        stops = []
+        quiesce = runtime.quiesce_for_backup
+
+        def quiesce_once():
+            stops.append(True)
+            quiesce()
+
+        monkeypatch.setattr(runtime, "quiesce_for_backup", quiesce_once)
 
         def signed_snapshot():
             bindings, modes = runtime._image_binding_authority_v2()
@@ -1415,15 +1496,72 @@ def _exercise_target_import(tmp_path, monkeypatch, capsys, fault, *, single_imag
         assert not store.read()["authorization_consumed"]
         signature = signed_directory / "release.json.sig"
         good_signature = signature.read_bytes()
-        signature.write_bytes(b"x" * len(good_signature))
+        bad_signature = b"x" * len(good_signature)
+        signature.write_bytes(bad_signature)
         assert recovery_startup.cli(["--install-requested"]) == 1
         assert json.loads(capsys.readouterr().out)["status"] == "INSTALL_NEEDS_REVIEW"
         assert runtime.running == {"broker", "manager", "homeassistant"}
-        assert not loads and not store.read()["authorization_consumed"]
+        assert not loads and not stops and not store.read()["authorization_consumed"]
         signature.write_bytes(good_signature)
+
+        capture_baseline = observer.capture_baseline
+
+        def signature_changes_before_stop(document):
+            sample = capture_baseline(document)
+            signature.write_bytes(bad_signature)
+            return sample
+
+        assert submit("INSTALL")["accepted"] is True
+        with monkeypatch.context() as late:
+            late.setattr(observer, "capture_baseline", signature_changes_before_stop)
+            assert recovery_startup.cli(["--install-requested"]) == 1
+        assert json.loads(capsys.readouterr().out)["status"] == "INSTALL_NEEDS_REVIEW"
+        refused = store.read()
+        assert refused["phase"] == U4 and "predecessor_start" not in refused
+        assert not refused["authorization_consumed"] and not stops
+        assert runtime.running == {"broker", "manager", "homeassistant"}
+        signature.write_bytes(good_signature)
+
+        def peer_drifts_before_stop(document):
+            sample = capture_baseline(document)
+            runtime.running_ids["manager"] = "sha256:" + "f" * 64
+            return sample
+
+        manager_id = runtime.running_ids["manager"]
+        assert submit("INSTALL")["accepted"] is True
+        with monkeypatch.context() as late:
+            late.setattr(observer, "capture_baseline", peer_drifts_before_stop)
+            assert recovery_startup.cli(["--install-requested"]) == 1
+        assert json.loads(capsys.readouterr().out)["status"] == "INSTALL_NEEDS_REVIEW"
+        refused = store.read()
+        assert refused["phase"] == U4 and "predecessor_start" not in refused
+        assert not refused["authorization_consumed"] and not stops
+        runtime.running_ids["manager"] = manager_id
+
+        if fault == "install_worker_late_signature":
+            backup = provider.create_consistent_backup
+
+            def signature_changes_after_stop(**kwargs):
+                record = backup(**kwargs)
+                signature.write_bytes(bad_signature)
+                return record
+
+            assert submit("INSTALL")["accepted"] is True
+            monkeypatch.setattr(provider, "create_consistent_backup", signature_changes_after_stop)
+            assert recovery_startup.cli(["--install-requested"]) == 1
+            assert json.loads(capsys.readouterr().out)["status"] == "INSTALL_NEEDS_REVIEW"
+            closed = store.read()
+            assert closed["phase"] == U8 and closed["status"] == "ROLLED_BACK"
+            assert not closed["authorization_consumed"] and not loads
+            assert runtime.running == {"broker", "manager", "homeassistant"}
+            assert runtime.starts == 1 and stops == [True]
+            assert original_file.read_bytes() == b"original data"
+            return
+
         assert submit("INSTALL")["accepted"] is True
         assert recovery_startup.cli(["--resume-pending"]) == 0
         assert json.loads(capsys.readouterr().out)["status"] == "COMMITTED"
+        assert stops == [True]
         committed = store.read()
         assert committed["phase"] == U13A and committed["authorization_consumed"] is True
         assert loads == [TARGET] and target_starts == [U10]

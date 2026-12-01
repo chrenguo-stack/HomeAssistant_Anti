@@ -83,6 +83,9 @@ class HaPublishedRollbackRuntime(Protocol):
     def resume_published_predecessor(self, document: dict[str, Any]) -> None:
         ...
 
+    def start_published_predecessor_if_needed(self, document: dict[str, Any]) -> None:
+        ...
+
     def ensure_rollback_predecessor(
         self, document: dict[str, Any], original_media: Callable[[], HaDataRestoreProvider],
         record_load_intent: Callable[[PortableImageIdentity], None],
@@ -619,16 +622,21 @@ class HaPredecessorRecovery:
         ):
             raise UpdaterV2Error("ha_usb_predecessor_archive_identity_drift")
 
-        binding = self.runtime.capture_start_binding(current)
-        current = validate_transaction_document(
-            {
+        try:
+            binding = self.runtime.capture_start_binding(current)
+            start_intent = validate_transaction_document({
                 **current,
                 "predecessor_start": binding,
                 "updated_at_unix": max(current["updated_at_unix"], int(time.time())),
-            }
-        )
-        if authorize is not None:
-            authorize(current)
+            })
+            if authorize is not None:
+                authorize(start_intent)
+        except (UpdaterError, UpdaterV2Error, OSError):
+            self.store.write(transition(
+                current, U4, updates={"failure_code": "ha_usb_install_revalidation_failed"},
+            ))
+            raise
+        current = start_intent
         self.store.write(current)
         try:
             self.runtime.quiesce_for_backup()
@@ -777,6 +785,11 @@ def _reconcile_predecessor_release(
         return None
     if current["status"] != "ACTIVE":
         raise UpdaterV2Error("ha_usb_predecessor_release_status_unresolved")
+    if current.get("predecessor_health_pending"):
+        runtime.start_predecessor_if_needed(current["predecessor_start"])
+        runtime.verify_resident_predecessor_health(current)
+        _finish_rollback(store, current)
+        return "ROLLED_BACK"
     released = (
         runtime.observe_predecessor_released(current)
         if current["phase"] == U9 or original_media is None
@@ -791,9 +804,8 @@ def _reconcile_predecessor_release(
         return "PREDECESSOR_RELEASED_RECOVERY_PENDING"
 
     runtime.verify_untouched_release_launch(current)
-    if original_media is not None:
-        if released:
-            current = _release_failed_target(store, runtime, current, original_media, data_restore=False)
+    if released and original_media is not None:
+        current = _release_failed_target(store, runtime, current, original_media, data_restore=False)
 
         def record_reload_intent(identity: PortableImageIdentity) -> None:
             nonlocal current
@@ -803,8 +815,9 @@ def _reconcile_predecessor_release(
     if current.get("target_activation") == TARGET_BINDING:
         runtime.restore_untouched_launch_binding(current)
     runtime.start_predecessor_if_needed(current["predecessor_start"])
+    current = _mark_predecessor_health_pending(store, current)
     runtime.verify_resident_predecessor_health(current)
-    store.write(transition(current, U13B))
+    _finish_rollback(store, current)
     return "ROLLED_BACK"
 
 
@@ -909,6 +922,11 @@ def _resume_ha_data_rollback(
             }
         current = {**current, **updates}
         store.write(current)
+    if current.get("predecessor_health_pending"):
+        runtime.start_published_predecessor_if_needed(current)
+        runtime.verify_published_predecessor_health(current)
+        _finish_rollback(store, current)
+        return True
     current = _release_failed_target(store, runtime, current, image_provider, data_restore=True)
     if current.get("ha_data_restore", {}).get("step") != "PUBLISHED":
         runtime.quiesce_for_data_restore(current)
@@ -935,8 +953,9 @@ def _resume_ha_data_rollback(
 
     runtime.ensure_rollback_predecessor(current, lambda: image_provider(current), record_load_intent)
     runtime.resume_published_predecessor(current)
+    current = _mark_predecessor_health_pending(store, current)
     runtime.verify_published_predecessor_health(current)
-    store.write(transition(current, U13B))
+    _finish_rollback(store, current)
     return True
 
 
@@ -967,9 +986,28 @@ def _release_failed_target(
     return document
 
 
+def _mark_predecessor_health_pending(store: HaUsbStateStore, document: dict[str, Any]) -> dict[str, Any]:
+    if document.get("predecessor_health_pending"):
+        return document
+    pending = {
+        **document, "predecessor_health_pending": True,
+        "updated_at_unix": max(document["updated_at_unix"], int(time.time())),
+    }
+    store.write(pending)
+    return pending
+
+
+def _finish_rollback(store: HaUsbStateStore, document: dict[str, Any]) -> None:
+    completed = dict(document)
+    completed.pop("predecessor_health_pending", None)
+    store.write(transition(completed, U13B))
+
+
 def _finish_pre_cutover_recovery(store: HaUsbStateStore, document: dict[str, Any]) -> None:
+    completed = dict(document)
+    completed.pop("predecessor_health_pending", None)
     store.write({
-        **document, "status": "ROLLED_BACK", "recovery_required": False,
+        **completed, "status": "ROLLED_BACK", "recovery_required": False,
         "pre_cutover_predecessor_restored": True,
         "failure_code": document.get("failure_code") or "ha_usb_pre_cutover_interrupted",
         "updated_at_unix": max(document["updated_at_unix"], int(time.time())),
@@ -986,8 +1024,7 @@ def _start_pre_cutover_predecessor(
         current = {**current, "recovery_required": True}
         store.write(current)
     runtime.start_predecessor_if_needed(current["predecessor_start"])
-    return current
-
+    return _mark_predecessor_health_pending(store, current)
 
 
 def request_prepare(document: dict[str, Any]) -> dict[str, Any]:

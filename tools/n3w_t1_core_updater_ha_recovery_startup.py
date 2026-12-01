@@ -54,7 +54,7 @@ from n3w_t1_core_updater_ha_usb_state import (
     record_usb_capacity_event,
 )
 from n3w_t1_core_updater_host import DEFAULT_SERVICES_READINESS_TIMEOUT_SECONDS, LocalHost
-from n3w_t1_core_updater_release_contract import InstallAuthorization, LocalComponentInstall
+from n3w_t1_core_updater_release_contract import InstallAuthorization, LocalComponentInstall, require_unexpired
 from n3w_t1_core_updater_v2_common import (
     AUTHORIZATION_ID, COMPONENTS, HA_OTA_INSTALLED_VERSION_KEY, SHA256, ComponentTarget, UpdaterV2Error,
     homeassistant_image_version,
@@ -279,6 +279,10 @@ class HaRecoveryMonitoringPending(UpdaterError):
     pass
 
 
+class HaRecoveryPredecessorHealthPending(UpdaterError):
+    pass
+
+
 class LocalHaPredecessorRuntime(LocalHost):
     ha_data_root = DEFAULT_HA_DATA_ROOT
 
@@ -446,7 +450,7 @@ class LocalHaPredecessorRuntime(LocalHost):
         return f"{kind.upper()}_AUTHORITY_ISSUED"
 
     def _signed_release_inputs(
-        self, store: HaUsbStateStore, document: dict[str, Any],
+        self, store: HaUsbStateStore, document: dict[str, Any], *, snapshot: dict[str, Any] | None = None,
     ) -> tuple[ComponentTarget, LocalComponentInstall]:
         raw = read_local_release_input(IPC_SOCKET.with_name(APPROVED_MANIFEST), limit=32768, private=False)
         identity = document["target_manifest_identity"]
@@ -470,7 +474,7 @@ class LocalHaPredecessorRuntime(LocalHost):
         ):
             raise UpdaterV2Error("signed_release_ha_target_manifest_drift")
         baseline_sha = sha256_bytes(canonical(document["current_image_identity"]))
-        snapshot = self.inspect_v2()
+        snapshot = self.inspect_v2() if snapshot is None else snapshot
         return target, LocalComponentInstall.read(store.root, target, baseline_sha, snapshot)
 
     def _verify_signed_prepare(self, store: HaUsbStateStore, document: dict[str, Any]) -> dict[str, Any]:
@@ -617,6 +621,8 @@ class LocalHaPredecessorRuntime(LocalHost):
         if not image_storage.is_absolute():
             raise UpdaterV2Error("ha_usb_install_image_storage_invalid")
 
+        signed_snapshot: dict[str, Any] | None = None
+
         def authorize(current: dict[str, Any]) -> str:
             if (
                 _read_install_authority(store, current) != grant or current["authorization_consumed"]
@@ -627,19 +633,34 @@ class LocalHaPredecessorRuntime(LocalHost):
                 raise UpdaterV2Error("ha_usb_install_authority_changed")
             if "predecessor_start" in current:
                 _require_signed_predecessor(current, current["predecessor_start"])
+                if signed_snapshot is None:
+                    raise UpdaterV2Error("signed_release_ha_preparation_drift")
+                # Archive and launch authority are rechecked by the locked worker.
+                # Check signatures and expiry again even after the writers stop.
+                target, admission = signed_inputs(current, snapshot=signed_snapshot)
+                release = admission.verify_prepared_metadata(target)
+                require_unexpired(release.expires_at_unix)
             return grant["authorization_id"]
 
-        def verify_pre_stop_release(
-            current: dict[str, Any], proof: HaInstallMaterials, archive: BinaryIO,
-        ) -> None:
-            authorize(current)
-            target, admission = self._signed_release_inputs(store, current)
+        def signed_inputs(
+            current: dict[str, Any], *, snapshot: dict[str, Any],
+        ) -> tuple[ComponentTarget, LocalComponentInstall]:
+            target, admission = self._signed_release_inputs(store, current, snapshot=snapshot)
             if (
                 current.get("signed_release") != asdict(admission.prepared)
                 or current.get("signed_prepare_sha256") != admission.transaction_id
                 or admission.prepared.release_id != current["target_manifest_identity"]["release_identity"]
             ):
                 raise UpdaterV2Error("signed_release_ha_preparation_drift")
+            return target, admission
+
+        def verify_pre_stop_release(
+            current: dict[str, Any], proof: HaInstallMaterials, archive: BinaryIO,
+        ) -> None:
+            nonlocal signed_snapshot
+            authorize(current)
+            snapshot = self.inspect_v2()
+            target, admission = signed_inputs(current, snapshot=snapshot)
             tx_id = current["transaction_id_sha256"]
             authority = InstallAuthorization(
                 tx_id, admission.prepared, authorization_sha256, grant["expires_at_unix"], False,
@@ -648,6 +669,7 @@ class LocalHaPredecessorRuntime(LocalHost):
                 target, archive, transaction_id=tx_id, intent=authorization_sha256, authority=authority,
                 recovery_ready=proof.production_prestate_exact, capacity_ready=proof.capacity.capacity_pass,
             )
+            signed_snapshot = snapshot
 
         materials = HaMountedInstallMaterialVerifier(
             mountpoint=media.mountpoint, internal_storage=store.root, image_storage=image_storage,
@@ -872,9 +894,14 @@ class LocalHaPredecessorRuntime(LocalHost):
         ):
             raw = self._run(("systemctl", "cat", unit)).stdout.decode()
             starts = [line.strip() for line in raw.splitlines() if line.strip().startswith("ExecStart=")]
-            if starts != [command] or self._run(
-                ("systemctl", "show", "--property=NeedDaemonReload", "--value", unit)
-            ).stdout.strip() != b"no":
+            if (
+                starts != [command]
+                or "ConditionPathExists=|/var/lib/n3w-t1-core-updater/homeassistant-usb-upgrade.json"
+                not in raw.splitlines()
+                or self._run(
+                    ("systemctl", "show", "--property=NeedDaemonReload", "--value", unit)
+                ).stdout.strip() != b"no"
+            ):
                 raise UpdaterError("ha_usb_recovery_unit_unavailable")
         if (
             self._systemctl("is-enabled", RECOVERY_STARTUP_UNIT) != "enabled"
@@ -1280,6 +1307,9 @@ class LocalHaPredecessorRuntime(LocalHost):
             if not self.rollback_writers_quiesced():
                 raise UpdaterError("ha_usb_rollback_published_data_may_have_target_writes")
             self.rewrite_component_image("homeassistant", target, predecessor)
+        self.start_published_predecessor_if_needed(document)
+
+    def start_published_predecessor_if_needed(self, document: dict[str, Any]) -> None:
         binding, origins = self._verify_published_launch(document)
         counts = self._check_running_predecessor(binding, origins)
         owner = self._systemctl("is-active", SERVICES_UNIT)
@@ -1304,7 +1334,10 @@ class LocalHaPredecessorRuntime(LocalHost):
         sample = document.get("target_acceptance", {}).get("data_sample")
         if sample is None:
             return
-        if _protected_data_evidence(origins).compare(sample) != "PASS":
+        verdict = _protected_data_evidence(origins).compare(sample)
+        if verdict == "PROVEN_FAIL":
+            raise UpdaterError("ha_usb_rollback_protected_data_drift")
+        if verdict != "PASS":
             raise HaRecoveryProtectedDataPending("ha_usb_rollback_protected_data_evidence_pending")
 
     def _verify_recovered_monitoring(self, document: dict[str, Any], origins: dict[str, dict[str, str]]) -> None:
@@ -1325,23 +1358,17 @@ class LocalHaPredecessorRuntime(LocalHost):
     ) -> None:
         # Existing records without a frozen monitoring method still use their original checks.
         legacy = "monitoring_method" not in document.get("target_acceptance", {})
-        deadline = time.monotonic() + DEFAULT_SERVICES_READINESS_TIMEOUT_SECONDS
-        while time.monotonic() < deadline:
-            if (
-                self._systemctl("is-active", SERVICES_UNIT) == "active"
-                and all(self._check_running_predecessor(binding, origins).values())
-                and (
-                    not legacy or (
-                        self._homeassistant_http_status(allow_unavailable=True) in {200, 401}
-                        and all(self._mqtt_authenticated(name) for name in ("manager", "homeassistant"))
-                    )
-                )
-            ):
-                self._verify_restored_data(document, origins)
-                self._verify_recovered_monitoring(document, origins)
-                return
-            time.sleep(2)
-        raise UpdaterError("ha_usb_rollback_predecessor_health_pending")
+        if (
+            self._systemctl("is-active", SERVICES_UNIT) != "active"
+            or not all(self._check_running_predecessor(binding, origins).values())
+            or (legacy and (
+                self._homeassistant_http_status(allow_unavailable=True) not in {200, 401}
+                or not all(self._mqtt_authenticated(name) for name in ("manager", "homeassistant"))
+            ))
+        ):
+            raise HaRecoveryPredecessorHealthPending("ha_usb_rollback_predecessor_health_pending")
+        self._verify_restored_data(document, origins)
+        self._verify_recovered_monitoring(document, origins)
 
     def _original_mountpoint(self, uuid: str) -> Path:
         result = self._run((
@@ -1682,6 +1709,9 @@ def main(
         return 0
     except HaRecoveryProtectedDataPending:
         print(json.dumps({"status": "RECOVERY_PROTECTED_DATA_EVIDENCE_PENDING"}))
+        return 0
+    except HaRecoveryPredecessorHealthPending:
+        print(json.dumps({"status": "RECOVERY_PREDECESSOR_HEALTH_PENDING"}))
         return 0
     except HaRecoveryMonitoringPending:
         print(json.dumps({"status": "RECOVERY_MONITORING_EVIDENCE_PENDING"}))
