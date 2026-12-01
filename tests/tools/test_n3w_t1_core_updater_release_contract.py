@@ -161,6 +161,7 @@ def test_component_install_rechecks_cached_materials_offline(component, signer, 
     ("index_signature", "signature_invalid"),
     ("manifest_signature", "signature_invalid"),
     ("foreign_key", "signature_invalid"),
+    ("unsupported_key_encoding", "trust_key_invalid"),
     ("index_digest", "index_manifest_binding_mismatch"),
     ("index_release_id", "stack_scope_mismatch"),
     ("index_component", "stack_scope_mismatch"),
@@ -242,6 +243,8 @@ def test_signed_release_rejects_invalid_contract(fault, reason, signer):
         metadata = replace(metadata, manifest_signature=metadata.index_signature)
     elif fault == "foreign_key":
         policy["key"] = policy["key"][:-32] + b"\x00" * 32
+    elif fault == "unsupported_key_encoding":
+        policy["key"] = policy["key"][-32:]
     with pytest.raises(UpdaterV2Error, match=reason):
         verify_component_release(metadata, **policy)
 

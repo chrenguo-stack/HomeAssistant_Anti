@@ -88,12 +88,20 @@ def trust_key(value: Any) -> bytes:
         key = base64.b64decode(value, validate=True)
     except (TypeError, ValueError) as error:
         raise UpdaterV2Error("signed_release_trust_key_invalid") from error
-    if len(key) != len(ED25519_SPKI_PREFIX) + 32 or not key.startswith(ED25519_SPKI_PREFIX):
+    return _require_ed25519_key(key)
+
+
+def _require_ed25519_key(key: bytes) -> bytes:
+    if (
+        not isinstance(key, bytes) or len(key) != len(ED25519_SPKI_PREFIX) + 32
+        or not key.startswith(ED25519_SPKI_PREFIX)
+    ):
         raise UpdaterV2Error("signed_release_trust_key_invalid")
     return key
 
 
 def verify_signature(key: bytes, raw: bytes, signature: bytes) -> None:
+    _require_ed25519_key(key)
     if not isinstance(signature, bytes) or len(signature) != 64:
         raise UpdaterV2Error("signed_release_signature_invalid")
     try:
