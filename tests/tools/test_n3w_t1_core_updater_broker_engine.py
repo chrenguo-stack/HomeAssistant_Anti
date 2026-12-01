@@ -185,6 +185,9 @@ class _FakeBrokerHost:
     def assert_component_upgradeable(self, component: str) -> None:
         return None
 
+    def require_broker_recovery_dispatch(self) -> None:
+        return None
+
     def image_id(self, reference: str) -> str | None:
         return self.images.get(reference)
 
@@ -210,6 +213,9 @@ class _FakeBrokerHost:
         self.quiesce_calls += 1
         self.running = False
         self.broker_running = False
+
+    def start_broker_target(self) -> None:
+        self.activate_component("broker")
 
     def activate_component(self, component: str) -> None:
         assert component == "broker"
@@ -310,7 +316,7 @@ def _pass_acceptance(**kwargs: Any) -> dict[str, Any]:
 
 def _fail_acceptance(**kwargs: Any) -> dict[str, Any]:
     return {
-        "verdict": "FAIL",
+        "verdict": "PROVEN_FAIL",
         "failed_checks": ["negative_anonymous_and_bad_auth"],
         "checks": {"negative_anonymous_and_bad_auth": {"pass": False}},
     }
@@ -531,6 +537,9 @@ def test_broker_acceptance_failure_rolls_back_and_eliminates_data_canary(tmp_pat
     assert not (data_dir / "target-canary.txt").exists()
     assert parse_dynsec_summary(data_dir / DYNSEC_FILENAME) == orig_dynsec
     assert res["broker_data_restore"]["step"] == "CLEANED"
+    assert res["acceptance_attempts"] == 1
+    assert res["acceptance_verdict"] == "PROVEN_FAIL"
+    assert res["error_code"] == "broker_target_acceptance_proven_failed"
 
 
 def test_broker_failure_preserves_committed_manager_image_ledger_and_new_data(tmp_path, monkeypatch):
@@ -736,42 +745,91 @@ def test_broker_b9_secondary_sigkill_after_published_never_overwrites_twice(tmp_
     assert host.running and host.broker_running
 
 
-def test_broker_b8_transient_retry_recovers_to_committed(tmp_path: Path) -> None:
+def test_broker_b8_transient_retry_recovers_to_committed(tmp_path, monkeypatch):
+    import n3w_t1_core_updater_broker as broker
+
     host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
-    calls = {"n": 0}
+    host.mutate_on_target_start = True
+    now = 1000
+    monkeypatch.setattr(broker.time, "time", lambda: now)
 
-    def flaky_acceptance(**kwargs: Any) -> dict[str, Any]:
-        calls["n"] += 1
-        return _fail_acceptance() if calls["n"] == 1 else _pass_acceptance()
+    def acceptance(**kwargs):
+        attempt = store.read()["acceptance_attempts"]
+        if attempt == 1:
+            raise OSError("evidence_unavailable")
+        return _pass_acceptance()
 
-    engine = BrokerOtaEngine(
-        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
-        expected_broker_owner=None, volatile_run_dir=run_dir,
-        acceptance_fn=flaky_acceptance, credentials_loader=_dummy_creds, require_root=False,
+    def engine():
+        return BrokerOtaEngine(
+            host=host, store=BrokerStateStore(store.root), policy=_FakePolicy(), broker_data_dir=data_dir,
+            expected_broker_owner=None, volatile_run_dir=run_dir,
+            acceptance_fn=acceptance, credentials_loader=_dummy_creds, require_root=False,
+        )
+
+    assert engine().prepare(target, baseline, tar_path)["phase"] == B3
+    result = engine().install(
+        authorization_id="N3W_T1_CORE_UPDATER_BROKER_NO_EVIDENCE",
+        confirmation=APPLY_CONFIRMATION_V2,
     )
-    assert engine.prepare(target, baseline, tar_path)["phase"] == B3
-    tx = _accepted_install(store)
-    backup_dir = store.backup_dir_for(tx["transaction_id_sha256"])
-    from n3w_t1_core_updater_broker_backup import create_broker_backup
-    meta = create_broker_backup(data_dir, backup_dir, expected_owner=None)
-    for phase in (B5, B6, B7, B8):
-        tx["phase"] = phase
-        store.write(tx)
-    tx["target_writes_possible"] = True
-    tx["recovery_required"] = True
-    tx["broker_backup"] = {"backup_dir": meta["backup_dir"], "dynsec_summary": meta["dynsec_summary"]}
-    store.write(tx)
-    host.binding = TARGET_IMAGE
+    assert result["phase"] == B8
+    assert result["status"] == "RECOVERING"
+    assert result["acceptance_verdict"] == "EVIDENCE_UNAVAILABLE"
+    assert result["acceptance_attempts"] == 1
+    assert (data_dir / "target-canary.txt").exists()
+    assert host.quiesce_calls == host.activate_calls == 1
 
-    tick1 = engine.advance_or_recover(pending_only=True)
-    assert tick1["phase"] == B8
-    assert tick1["status"] == "RECOVERING"
-    assert tick1["acceptance_attempts"] == 1
+    early = engine().advance_or_recover(pending_only=True)
+    assert early["acceptance_attempts"] == 1
+    now = result["acceptance_next_attempt_at_unix"]
+    recovered = engine().advance_or_recover(pending_only=True)
+    assert recovered["phase"] == B10A
+    assert recovered["status"] == "COMMITTED"
+    assert recovered["acceptance_attempts"] == 2
+    assert recovered["acceptance_verdict"] == "PASS"
+    assert (data_dir / "target-canary.txt").exists()
+    assert host.quiesce_calls == host.activate_calls == 1
 
-    tick2 = engine.advance_or_recover(pending_only=True)
-    assert tick2["phase"] == B10A
-    assert tick2["status"] == "COMMITTED"
-    assert tick2["acceptance_attempts"] == 2
+
+def test_broker_b8_interrupted_attempt_cannot_reset_budget(tmp_path, monkeypatch):
+    import n3w_t1_core_updater_broker as broker
+
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    host.mutate_on_target_start = True
+    now = 1000
+    monkeypatch.setattr(broker.time, "time", lambda: now)
+
+    def interrupted(**kwargs):
+        assert store.read()["acceptance_attempts"] == 1
+        raise KeyboardInterrupt
+
+    def engine(acceptance):
+        return BrokerOtaEngine(
+            host=host, store=BrokerStateStore(store.root), policy=_FakePolicy(), broker_data_dir=data_dir,
+            expected_broker_owner=None, volatile_run_dir=run_dir,
+            acceptance_fn=acceptance, credentials_loader=_dummy_creds, require_root=False,
+        )
+
+    assert engine(interrupted).prepare(target, baseline, tar_path, max_acceptance_attempts=2)["phase"] == B3
+    with pytest.raises(KeyboardInterrupt):
+        engine(interrupted).install(
+            authorization_id="N3W_T1_CORE_UPDATER_BROKER_INTERRUPTED_EVIDENCE",
+            confirmation=APPLY_CONFIRMATION_V2,
+        )
+    assert store.read()["acceptance_attempts"] == 1
+    assert store.read()["last_acceptance_report"]["failed_checks"] == ["broker_target_collection_interrupted"]
+
+    recovered = engine(lambda **kwargs: {
+        "verdict": "EVIDENCE_UNAVAILABLE", "failed_checks": ["mqtt_missing"], "checks": {},
+    })
+    assert recovered.advance_or_recover(pending_only=True)["phase"] == B8
+    now = store.read()["acceptance_next_attempt_at_unix"]
+    result = recovered.advance_or_recover(pending_only=True)
+    assert result["phase"] == B10B
+    assert result["error_code"] == "broker_target_evidence_budget_exhausted"
+    assert result["acceptance_attempts"] == 2
+    assert result["acceptance_verdict"] == "EVIDENCE_UNAVAILABLE"
+    assert host.quiesce_calls == host.activate_calls == 2
+    assert not (data_dir / "target-canary.txt").exists()
 
 
 def test_broker_cli_and_recovery_startup_entrypoints_are_wired(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

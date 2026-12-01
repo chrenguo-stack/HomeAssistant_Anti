@@ -1051,7 +1051,13 @@ class LocalHost:
         result = self._run(command, check=False)
         if result.returncode or result.stdout.strip() != MANAGER_RECOVERY_GUARD.encode():
             raise UpdaterError("manager_recovery_guard_not_available")
-        recovery_command = f"/usr/bin/python3 -I {archive}"
+        self._require_recovery_dispatch("manager", "upgrade.json")
+
+    def require_broker_recovery_dispatch(self) -> None:
+        self._require_recovery_dispatch("broker", "broker-upgrade.json")
+
+    def _require_recovery_dispatch(self, component: str, ledger: str) -> None:
+        recovery_command = "/usr/bin/python3 -I /opt/n3w-t1-core-updater/ha-recovery.pyz"
         for unit, command_line in (
             ("n3w-t1-ha-recovery-startup.service", recovery_command),
             ("n3w-t1-ha-recovery-retry.service", f"{recovery_command} --resume-pending"),
@@ -1059,16 +1065,16 @@ class LocalHost:
             lines = self._run(("systemctl", "cat", unit)).stdout.decode().splitlines()
             if (
                 [line for line in lines if line.startswith("ExecStart=")] != [f"ExecStart={command_line}"]
-                or "ConditionPathExists=|/var/lib/n3w-t1-core-updater/upgrade.json" not in lines
+                or f"ConditionPathExists=|/var/lib/n3w-t1-core-updater/{ledger}" not in lines
                 or self._run(("systemctl", "show", "--property=NeedDaemonReload", "--value", unit)).stdout.strip() != b"no"
             ):
-                raise UpdaterError("manager_recovery_dispatch_not_loaded")
+                raise UpdaterError(f"{component}_recovery_dispatch_not_loaded")
         if (
             self._systemctl("is-enabled", "n3w-t1-ha-recovery-startup.service") != "enabled"
             or self._systemctl("is-enabled", "n3w-t1-ha-recovery-retry.timer") != "enabled"
             or self._systemctl("is-active", "n3w-t1-ha-recovery-retry.timer") != "active"
         ):
-            raise UpdaterError("manager_recovery_timer_not_armed")
+            raise UpdaterError(f"{component}_recovery_timer_not_armed")
 
     def manager_recovery_boot_identity(self) -> str:
         value = Path("/proc/sys/kernel/random/boot_id").read_bytes().strip()
@@ -1670,6 +1676,10 @@ class LocalHost:
             self.stop_broker()
             return
         self.stop_services()
+
+    def start_broker_target(self) -> None:
+        self._run(("systemctl", "start", BROKER_UNIT), timeout=120)
+        self._run(("systemctl", "start", SERVICES_UNIT), timeout=180)
 
     def activate_component(self, component: str) -> None:
         if component not in COMPONENTS:

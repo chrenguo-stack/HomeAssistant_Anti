@@ -12,6 +12,7 @@ on:
       - "tests/tools/test_n3w_t1_core_updater_a2.py"
       - "tests/tools/test_n3w_t1_core_updater_manager_data.py"
       - "tests/tools/test_n3w_t1_core_updater_broker_engine.py"
+      - "tests/tools/test_n3w_t1_core_updater_broker_acceptance.py"
       - "tests/tools/test_n3w_t1_core_updater_broker_state_and_backup.py"
       - "tests/tools/test_n3w_t1_core_updater_ha_usb_r1.py"
       - "tests/tools/test_n3w_t1_core_updater_ha_usb_r2.py"
@@ -81,6 +82,7 @@ jobs:
             tests/tools/test_n3w_t1_core_updater_a2.py \
             tests/tools/test_n3w_t1_core_updater_manager_data.py \
             tests/tools/test_n3w_t1_core_updater_broker_engine.py \
+            tests/tools/test_n3w_t1_core_updater_broker_acceptance.py \
             tests/tools/test_n3w_t1_core_updater_broker_state_and_backup.py \
             tests/tools/test_n3w_t1_core_updater_ha_usb_r1.py \
             tests/tools/test_n3w_t1_core_updater_ha_usb_r2.py \

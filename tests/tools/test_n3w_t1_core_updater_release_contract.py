@@ -534,6 +534,14 @@ def test_manager_product_apply_requires_offline_signed_admission(signer, tmp_pat
     ("signature_changed", "signature_invalid"),
     ("wrong_transaction", "install_authorization_invalid"),
     ("backup_capacity", "capacity_insufficient"),
+    ("broker_runtime", "broker_predecessor_drift"),
+    ("peer_runtime", "peer_runtime_drift:manager:runtime_contract_sha256"),
+    ("peer_platform", "broker_predecessor_combination_drift"),
+    ("peer_binding_mode", "broker_predecessor_combination_drift"),
+    ("a1_authority", "broker_predecessor_combination_drift"),
+    ("docker_volumes", "broker_predecessor_volume_drift"),
+    ("recovery_dispatch", "broker_recovery_timer_not_armed"),
+    ("staged_image", "broker_target_image_missing"),
 ])
 def test_broker_product_prepare_and_install_recheck_signed_material(signer, tmp_path, monkeypatch, fault, reason):
     from n3w_t1_core_updater_broker import BrokerOtaEngine
@@ -549,8 +557,9 @@ def test_broker_product_prepare_and_install_recheck_signed_material(signer, tmp_
     target, destination, release, _ = write_install_bundle(
         store.root, target, host.inspect_v2(), canonical_sha256(baseline.public()), signer,
     )
+    policy = _FakePolicy()
     engine = BrokerOtaEngine(
-        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
+        host=host, store=store, policy=policy, broker_data_dir=data_dir,
         expected_broker_owner=None, volatile_run_dir=run_dir, acceptance_fn=_pass_acceptance,
         credentials_loader=_dummy_creds, require_root=False,
     )
@@ -586,10 +595,39 @@ def test_broker_product_prepare_and_install_recheck_signed_material(signer, tmp_
     elif fault == "backup_capacity":
         host.root_free_bytes = 0
 
+    if fault == "a1_authority":
+        monkeypatch.setattr(policy, "hard_authority", lambda _: {"hard": "changed"})
+    elif fault == "docker_volumes":
+        host.volumes = (*host.volumes, "unexpected")
+    elif fault == "recovery_dispatch":
+        def timer_unavailable():
+            raise UpdaterV2Error("broker_recovery_timer_not_armed")
+
+        monkeypatch.setattr(host, "require_broker_recovery_dispatch", timer_unavailable)
+    elif fault == "staged_image":
+        host.images[TARGET_IMAGE] = "sha256:" + "a" * 64
+    elif fault in {"broker_runtime", "peer_runtime", "peer_platform", "peer_binding_mode"}:
+        original_observe = host.observe_v2
+
+        def drifted_snapshot():
+            snapshot = original_observe()
+            if fault == "broker_runtime":
+                snapshot["runtime"]["broker"]["image_id"] = "sha256:" + "0" * 64
+            elif fault == "peer_runtime":
+                snapshot["runtime"]["manager"]["runtime_contract_sha256"] = "0" * 64
+            elif fault == "peer_platform":
+                snapshot["runtime"]["manager"]["platform"] = "linux/amd64"
+            else:
+                snapshot["image_binding_modes"]["homeassistant"] = "legacy_static"
+            return snapshot
+
+        monkeypatch.setattr(host, "observe_v2", drifted_snapshot)
+
     if reason:
         with pytest.raises(UpdaterV2Error, match=reason):
             engine.install(authorization_id=authorization, confirmation=APPLY_CONFIRMATION_V2)
         assert store.read()["phase"] == B3
+        assert store.read()["authorization_claimed"] is False
         assert store.read()["authorization_consumed"] is False
         assert host.quiesce_calls == 0
         assert host.binding == PRED_IMAGE

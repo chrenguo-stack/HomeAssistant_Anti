@@ -17,6 +17,9 @@ from n3w_t1_core_updater_a1_policy import A1Policy, LocalA1Policy
 from n3w_t1_core_updater_broker_acceptance import (
     DEFAULT_BROKER_CA_FILE,
     DEFAULT_BROKER_TLS_SERVER_NAME,
+    EVIDENCE_UNAVAILABLE,
+    PASS,
+    PROVEN_FAIL,
     MqttCredentials,
     evaluate_broker_acceptance,
     load_ha_mqtt_credentials,
@@ -59,8 +62,10 @@ from n3w_t1_core_updater_common import IMAGE_ID, UpdaterError
 from n3w_t1_core_updater_components import adapter_for
 from n3w_t1_core_updater_host import LocalHost
 from n3w_t1_core_updater_v2_common import (
+    A1_CLASSIFICATION_SHA256,
     APPLY_CONFIRMATION_V2,
     AUTHORIZATION_ID,
+    COMPONENTS,
     STATUS_SCHEMA_V2,
     ComponentTarget,
     UpgradeBaseline,
@@ -76,6 +81,8 @@ from n3w_t1_core_updater_v2_common import (
 DEFAULT_VOLATILE_RUN_DIR = Path("/run/n3w-t1-core-updater")
 START_TOKEN_FILENAME = "allow-broker-start.token"
 BROKER_STATUS_SCHEMA = "gh.n3w-t1-core-updater-broker-status/1"
+# Preserve the existing ten-minute readiness window across three default attempts.
+ACCEPTANCE_RETRY_SECONDS = 300
 
 AcceptanceFn = Callable[..., dict[str, Any]]
 CredentialsFn = Callable[[], tuple[MqttCredentials, MqttCredentials]]
@@ -452,6 +459,36 @@ class BrokerOtaEngine:
             transaction_id=tx["transaction_id_sha256"],
         )
 
+    def _recheck_predecessor(self, tx: dict[str, Any], pre: dict[str, Any]) -> None:
+        adapter = adapter_for("broker")
+        runtime = pre["runtime"]
+        broker = runtime["broker"]
+        if (
+            adapter.current_binding(pre) != tx["predecessor_image"]
+            or broker["image_ref"] != tx["predecessor_image"]
+            or broker["image_id"] != tx["predecessor_image_id"]
+            or broker["network_mode"] != tx["predecessor_network_mode"]
+            or broker["runtime_contract_sha256"] != tx["predecessor_runtime_contract_sha256"]
+            or pre["image_binding_modes"]["broker"] != tx["predecessor_binding_mode"]
+        ):
+            raise UpdaterV2Error("broker_predecessor_drift")
+        adapter.verify_peer_runtime(pre, tx["pre_peer_runtime"])
+
+        policy = self.policy.capture()
+        self.policy.validate_pre("broker", policy)
+        current_baseline = UpgradeBaseline(
+            stack_images=pre["image_bindings"],
+            image_binding_modes=pre["image_binding_modes"],
+            platforms={name: runtime[name]["platform"] for name in COMPONENTS},
+            runtime_contract_sha256={name: runtime[name]["runtime_contract_sha256"] for name in COMPONENTS},
+            a1_hard_authority=self.policy.hard_authority(policy),
+            a1_classification_sha256=A1_CLASSIFICATION_SHA256,
+        )
+        if sha256_bytes(canonical(current_baseline.public())) != tx["baseline_sha256"]:
+            raise UpdaterV2Error("broker_predecessor_combination_drift")
+        if sorted(self.host.docker_volume_names()) != tx["pre_docker_volumes"]:
+            raise UpdaterV2Error("broker_predecessor_volume_drift")
+
     def _install_locked(
         self,
         tx: dict[str, Any],
@@ -461,10 +498,9 @@ class BrokerOtaEngine:
         # B4: re-validate pre-stop health & safety before claiming authority
         self.host.assert_mutation_safe("broker")
         self.host.assert_component_upgradeable("broker")
+        self.host.require_broker_recovery_dispatch()
         pre = self.host.inspect_v2()
-        adapter = adapter_for("broker")
-        if adapter.current_binding(pre) != tx["predecessor_image"]:
-            raise UpdaterV2Error("broker_predecessor_drift")
+        self._recheck_predecessor(tx, pre)
         if self.host.image_id(tx["predecessor_image"]) != tx["predecessor_image_id"]:
             raise UpdaterV2Error("broker_predecessor_image_missing")
         if self.host.image_id(tx["target_image"]) != tx["target_runtime_image_id"]:
@@ -555,12 +591,11 @@ class BrokerOtaEngine:
             tx = self.store.write(tx)
 
             with self._controlled_broker_start_window(tx):
-                self.host.activate_component("broker")
+                self.host.start_broker_target()
 
             # B8: Run V1.3 Section 6 Broker acceptance & negative security boundary checks
             tx["phase"] = B8
             tx = self.store.write(tx)
-            return self._run_acceptance_or_rollback(tx, operation="install")
         except Exception as error:
             clean_tx = self.store.read()
             if clean_tx is None or clean_tx["status"] in BROKER_TERMINAL_STATUSES:
@@ -569,6 +604,7 @@ class BrokerOtaEngine:
                 clean_tx,
                 failure_code=f"broker_install_error:{safe_error_code(error)}",
             )
+        return self._run_acceptance_or_rollback(tx, operation="install")
 
     def _run_acceptance_or_rollback(
         self,
@@ -576,72 +612,95 @@ class BrokerOtaEngine:
         *,
         operation: str,
     ) -> dict[str, Any]:
-        max_attempts = int(tx.get("max_acceptance_attempts", 3))
-        while tx["acceptance_attempts"] < max_attempts:
-            tx["acceptance_attempts"] = int(tx["acceptance_attempts"]) + 1
-            report = self._evaluate_target_acceptance(tx)
-            tx["last_acceptance_report"] = report
-            if report["verdict"] == "PASS":
-                tx["phase"] = B10A
-                tx["status"] = "COMMITTED"
-                tx["recovery_required"] = False
-                tx["failure_code"] = None
-                tx["committed_at_unix"] = int(time.time())
-                tx = self.store.write(tx)
-                return self._public_result(operation, tx)
-            tx["status"] = "RECOVERING"
-            tx["recovery_required"] = True
-            tx = self.store.write(tx)
-            # In recovery timer ticks, allow bounded tick-by-tick retries; in install loop, retry up to max_attempts
-            if operation == "recover":
-                if tx["acceptance_attempts"] < max_attempts:
-                    return self._public_result(operation, tx)
-                break
+        if tx.get("failure_code"):
+            return self._execute_rollback(tx, failure_code=tx["failure_code"])
 
-        failed_checks = (
-            tx.get("last_acceptance_report", {}).get("failed_checks") or ["unknown"]
+        max_attempts = tx["max_acceptance_attempts"]
+        if tx["acceptance_attempts"] >= max_attempts:
+            return self._execute_rollback(tx, failure_code="broker_target_evidence_budget_exhausted")
+        now = int(time.time())
+        if now < tx.get("acceptance_next_attempt_at_unix", 0):
+            return self._public_result(operation, tx)
+
+        # Reserve the attempt before collection so an interrupted process cannot reset the budget.
+        tx["acceptance_attempts"] += 1
+        tx["acceptance_next_attempt_at_unix"] = now + ACCEPTANCE_RETRY_SECONDS
+        tx["last_acceptance_report"] = self._acceptance_observation(
+            EVIDENCE_UNAVAILABLE, "broker_target_collection_interrupted",
         )
-        return self._execute_rollback(
-            tx,
-            failure_code="broker_target_acceptance_failed:" + ",".join(failed_checks[:4]),
-        )
+        tx["status"] = "RECOVERING"
+        tx["recovery_required"] = True
+        tx = self.store.write(tx)
+
+        report = self._evaluate_target_acceptance(tx)
+        tx["last_acceptance_report"] = report
+        if report["verdict"] == PASS:
+            tx["phase"] = B10A
+            tx["status"] = "COMMITTED"
+            tx["recovery_required"] = False
+            tx["committed_at_unix"] = int(time.time())
+            return self._public_result(operation, self.store.write(tx))
+
+        if report["verdict"] == PROVEN_FAIL:
+            tx["failure_code"] = "broker_target_acceptance_proven_failed"
+        elif tx["acceptance_attempts"] >= max_attempts:
+            tx["failure_code"] = "broker_target_evidence_budget_exhausted"
+        tx = self.store.write(tx)
+        if tx["failure_code"]:
+            return self._execute_rollback(tx, failure_code=tx["failure_code"])
+        return self._public_result(operation, tx)
+
+    @staticmethod
+    def _acceptance_observation(verdict: str, code: str) -> dict[str, Any]:
+        return {"verdict": verdict, "failed_checks": [code], "checks": {}}
 
     def _evaluate_target_acceptance(self, tx: dict[str, Any]) -> dict[str, Any]:
         try:
             snapshot = self.host.observe_v2()
-        except Exception as error:
-            return {
-                "verdict": "FAIL",
-                "failed_checks": [f"observe_v2:{safe_error_code(error)}"],
-                "checks": {},
+        except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError) as error:
+            code = safe_error_code(error)
+            proven = code in {
+                "compose_env_manager_image_drift", "host_network_contract_drift",
+                "runtime_network_contract_drift", "pull_policy_contract_drift",
+            } or code in {
+                f"{component}_{check}"
+                for component in COMPONENTS
+                for check in ("runtime_image_drift", "compose_env_image_drift", "mqtt_authenticated_identity_mismatch")
             }
+            if proven:
+                return self._acceptance_observation(PROVEN_FAIL, code)
+            return self._acceptance_observation(EVIDENCE_UNAVAILABLE, "broker_target_runtime_unavailable")
+
         try:
             ha_creds, mgr_creds = self.credentials_loader()
-        except Exception as error:
-            return {
-                "verdict": "FAIL",
-                "failed_checks": [f"credentials_unavailable:{safe_error_code(error)}"],
-                "checks": {},
-            }
-        return self.acceptance_fn(
-            snapshot=snapshot,
-            expected_image_ref=tx["target_image"],
-            expected_image_id=tx["target_runtime_image_id"],
-            expected_runtime_contract_sha256=tx["predecessor_runtime_contract_sha256"],
-            expected_peer_runtime=tx["pre_peer_runtime"],
-            expected_docker_volumes=tx["pre_docker_volumes"],
-            observed_docker_volumes=self.host.docker_volume_names(),
-            broker_residue_containers=self.host.component_container_residue("broker"),
-            port_1883_endpoints=self.host.broker_listener_endpoints(1883),
-            ingress_guard_active=self.host.broker_ingress_guard_active(),
-            expected_dynsec_summary=tx["broker_backup"]["dynsec_summary"],
-            broker_data_dir=self.broker_data_dir,
-            expected_owner=self.expected_broker_owner,
-            ha_credentials=ha_creds,
-            manager_credentials=mgr_creds,
-            ca_file=self.ca_file,
-            tls_server_name=self.tls_server_name,
-        )
+        except (UpdaterV2Error, UpdaterError, OSError):
+            return self._acceptance_observation(EVIDENCE_UNAVAILABLE, "broker_probe_credentials_unavailable")
+        try:
+            report = self.acceptance_fn(
+                snapshot=snapshot,
+                expected_image_ref=tx["target_image"],
+                expected_image_id=tx["target_runtime_image_id"],
+                expected_runtime_contract_sha256=tx["predecessor_runtime_contract_sha256"],
+                expected_network_mode=tx["predecessor_network_mode"],
+                expected_peer_runtime=tx["pre_peer_runtime"],
+                expected_docker_volumes=tx["pre_docker_volumes"],
+                observed_docker_volumes=self.host.docker_volume_names(),
+                broker_residue_containers=self.host.component_container_residue("broker"),
+                port_1883_endpoints=self.host.broker_listener_endpoints(1883),
+                ingress_guard_active=self.host.broker_ingress_guard_active(),
+                expected_dynsec_summary=tx["broker_backup"]["dynsec_summary"],
+                broker_data_dir=self.broker_data_dir,
+                expected_owner=self.expected_broker_owner,
+                ha_credentials=ha_creds,
+                manager_credentials=mgr_creds,
+                ca_file=self.ca_file,
+                tls_server_name=self.tls_server_name,
+            )
+        except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError):
+            return self._acceptance_observation(EVIDENCE_UNAVAILABLE, "broker_target_checks_unavailable")
+        if report.get("verdict") not in {PASS, PROVEN_FAIL, EVIDENCE_UNAVAILABLE}:
+            return self._acceptance_observation(EVIDENCE_UNAVAILABLE, "broker_target_verdict_invalid")
+        return report
 
     def _execute_rollback(
         self,
@@ -847,17 +906,7 @@ class BrokerOtaEngine:
                     )
 
                 if phase == B8:
-                    observed = self.host.observe_state_v2()
-                    if (
-                        observed.get("application_state") == "running"
-                        and observed["image_bindings"].get("broker") == tx["target_image"]
-                        and int(tx.get("acceptance_attempts", 0))
-                        < int(tx.get("max_acceptance_attempts", 3))
-                    ):
-                        return self._run_acceptance_or_rollback(tx, operation="recover")
-                    return self._execute_rollback(
-                        tx, failure_code="broker_acceptance_interrupted"
-                    )
+                    return self._run_acceptance_or_rollback(tx, operation="recover")
 
                 if phase == B9:
                     return self._execute_rollback(
@@ -901,6 +950,8 @@ class BrokerOtaEngine:
             "predecessor_image": tx["predecessor_image"],
             "target_image": tx["target_image"],
             "acceptance_attempts": tx["acceptance_attempts"],
+            "acceptance_verdict": (tx.get("last_acceptance_report") or {}).get("verdict"),
+            "acceptance_next_attempt_at_unix": tx.get("acceptance_next_attempt_at_unix") if tx["phase"] == B8 else None,
             "rollback_step": tx.get("rollback_step"),
             "broker_data_restore": tx.get("broker_data_restore"),
             "capacity_events": tx.get("capacity_events", []),

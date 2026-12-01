@@ -231,6 +231,15 @@ def validate_broker_transaction(document: Any) -> dict[str, Any]:
     ):
         raise UpdaterV2Error("broker_tx_predecessor_binding_mode_invalid")
 
+    if (
+        not _is_nonneg_int(document.get("acceptance_attempts"))
+        or not _is_nonneg_int(document.get("max_acceptance_attempts"))
+        or document["max_acceptance_attempts"] == 0
+        or document["acceptance_attempts"] > document["max_acceptance_attempts"]
+        or not _is_nonneg_int(document.get("acceptance_next_attempt_at_unix", 0))
+    ):
+        raise UpdaterV2Error("broker_tx_acceptance_budget_invalid")
+
     events = document.get("capacity_events")
     if not isinstance(events, list):
         raise UpdaterV2Error("broker_tx_capacity_events_invalid")

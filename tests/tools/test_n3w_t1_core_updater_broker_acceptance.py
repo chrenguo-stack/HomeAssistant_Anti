@@ -61,7 +61,7 @@ def _generate_tls_materials(root: Path, *, san_dns: str = "armbian") -> tuple[Pa
     return ca_cert, srv_cert, srv_key
 
 
-def _decode_mqtt5_connect(data: bytes) -> tuple[str | None, str | None]:
+def _decode_mqtt5_connect(data: bytes) -> tuple[str, str | None, str | None]:
     # Fixed header: 0x10 + varint remaining length
     assert data[0] == 0x10
     idx = 1
@@ -78,14 +78,14 @@ def _decode_mqtt5_connect(data: bytes) -> tuple[str | None, str | None]:
         end = offset + 2 + length
         return data[offset + 2 : end].decode("utf-8"), end
 
-    _client_id, pos = read_str(pos)
+    client_id, pos = read_str(pos)
     username = None
     password = None
     if flags & 0x80:
         username, pos = read_str(pos)
     if flags & 0x40:
         password, pos = read_str(pos)
-    return username, password
+    return client_id, username, password
 
 
 class _LocalMqtt5TestBroker:
@@ -101,6 +101,7 @@ class _LocalMqtt5TestBroker:
         tls_key: Path | None = None,
     ) -> None:
         self.valid_users = valid_users
+        self.client_ids: list[str] = []
         self.allow_anonymous = allow_anonymous
         self.accept_any_password = accept_any_password
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -148,7 +149,8 @@ class _LocalMqtt5TestBroker:
             data = conn.recv(4096)
             if not data:
                 return
-            username, password = _decode_mqtt5_connect(data)
+            client_id, username, password = _decode_mqtt5_connect(data)
+            self.client_ids.append(client_id)
             if username is None:
                 code = 0x00 if self.allow_anonymous else 0x87  # Not Authorized
             elif self.accept_any_password or self.valid_users.get(username) == password:
@@ -209,12 +211,14 @@ def _snapshot(image_ref: str = "local/n3w-mosquitto:2.1.4-abcdef01") -> tuple[di
     snap = {
         "listeners": dict(EXPECTED_LISTENERS),
         "homeassistant_http_status": 401,
+        "mqtt_authenticated": {"manager": True, "homeassistant": True},
         "runtime": {
             **peers,
             "broker": {
                 "image_ref": image_ref,
                 "image_id": "sha256:" + "3" * 64,
                 "network_mode": "default",
+                "platform": "linux/arm64",
                 "runtime_contract_sha256": "c" * 64,
             },
         },
@@ -244,6 +248,7 @@ def test_broker_acceptance_passes_all_8_core_gates_and_leaks_zero_secrets(tmp_pa
             expected_image_ref="local/n3w-mosquitto:2.1.4-abcdef01",
             expected_image_id="sha256:" + "3" * 64,
             expected_runtime_contract_sha256="c" * 64,
+            expected_network_mode="default",
             expected_peer_runtime=peers,
             expected_docker_volumes=["vol_a", "vol_b"],
             observed_docker_volumes=["vol_a", "vol_b"],
@@ -269,6 +274,10 @@ def test_broker_acceptance_passes_all_8_core_gates_and_leaks_zero_secrets(tmp_pa
         from n3w_t1_core_updater_broker_state import _check_no_secrets
         _check_no_secrets({"last_acceptance_report": report})
         assert "invalid_auth_1883" in report["checks"]["negative_anonymous_and_bad_auth"]
+        probe_ids = [*plain_broker.client_ids, *tls_broker.client_ids]
+        assert len(probe_ids) == len(set(probe_ids)) == 3
+        assert all(value.startswith("n3w-ota-broker-probe-") for value in probe_ids)
+        assert {"probe-ha", "probe-mgr"}.isdisjoint(probe_ids)
     finally:
         plain_broker.stop()
         tls_broker.stop()
@@ -296,6 +305,7 @@ def test_broker_acceptance_blocks_anonymous_access_and_security_regressions(tmp_
             expected_image_ref="local/n3w-mosquitto:2.1.4-abcdef01",
             expected_image_id="sha256:" + "3" * 64,
             expected_runtime_contract_sha256="c" * 64,
+            expected_network_mode="default",
             expected_peer_runtime=peers,
             expected_docker_volumes=["vol_a"],
             observed_docker_volumes=["vol_a", "orphan_mosquitto_log_vol"],
@@ -312,7 +322,7 @@ def test_broker_acceptance_blocks_anonymous_access_and_security_regressions(tmp_
             plaintext_port=plain_broker.port,
             tls_port=tls_broker.port,
         )
-        assert report["verdict"] == "FAIL"
+        assert report["verdict"] == "PROVEN_FAIL"
         assert set(report["failed_checks"]) == {
             "docker_volume_invariant",
             "dynsec_semantic_continuity",
@@ -346,6 +356,7 @@ def test_broker_acceptance_rejects_wrong_server_cert_hostname(tmp_path: Path) ->
         )
         assert probe.connected is False
         assert probe.error_code == "tls_cert_verification_failed"
+        assert probe.hostname_mismatch is True
     finally:
         tls_broker.stop()
 
@@ -411,15 +422,13 @@ def test_negative_probes_reject_io_errors_and_malformed_responses(
 
     def _fake_probe(**kwargs):
         cid = kwargs["client_id"]
-        if cid == "probe-mgr":
-            return MqttProbeResult(connected=True, connack_reason_code=0, tls_version="TLSv1.3")
-        if cid == "n3w-ota-broker-probe-wrong-sni":
-            return MqttProbeResult(connected=False, error_code="tls_cert_verification_failed")
-        if cid == "probe-ha":
-            return MqttProbeResult(connected=True, connack_reason_code=0)
-        if cid == "n3w-ota-broker-probe-anon-1883":
+        if cid.endswith("-sni"):
+            return MqttProbeResult(
+                connected=False, error_code="tls_cert_verification_failed", hostname_mismatch=True,
+            )
+        if cid.endswith("-plain"):
             return bad_probe
-        if cid == "n3w-ota-broker-probe-anon-8883":
+        if cid.endswith("-tls"):
             return MqttProbeResult(
                 connected=False,
                 connack_reason_code=135,
@@ -438,6 +447,7 @@ def test_negative_probes_reject_io_errors_and_malformed_responses(
         expected_image_ref="local/n3w-mosquitto:2.1.4-abcdef01",
         expected_image_id="sha256:" + "3" * 64,
         expected_runtime_contract_sha256="c" * 64,
+        expected_network_mode="default",
         expected_peer_runtime=peers,
         expected_docker_volumes=["vol_a"],
         observed_docker_volumes=["vol_a"],
@@ -452,7 +462,7 @@ def test_negative_probes_reject_io_errors_and_malformed_responses(
         ca_file=tmp_path / "ca.crt",
         tls_server_name="armbian",
     )
-    assert report["verdict"] == "FAIL"
+    assert report["verdict"] == "EVIDENCE_UNAVAILABLE"
     assert "negative_anonymous_and_bad_auth" in report["failed_checks"]
 
 
@@ -467,13 +477,11 @@ def test_negative_8883_probe_requires_established_tls(
 
     def _fake_probe(**kwargs):
         cid = kwargs["client_id"]
-        if cid == "probe-mgr":
-            return MqttProbeResult(connected=True, connack_reason_code=0, tls_version="TLSv1.3")
-        if cid == "n3w-ota-broker-probe-wrong-sni":
-            return MqttProbeResult(connected=False, error_code="tls_cert_verification_failed")
-        if cid == "probe-ha":
-            return MqttProbeResult(connected=True, connack_reason_code=0)
-        if cid == "n3w-ota-broker-probe-anon-8883":
+        if cid.endswith("-sni"):
+            return MqttProbeResult(
+                connected=False, error_code="tls_cert_verification_failed", hostname_mismatch=True,
+            )
+        if cid.endswith("-tls"):
             # Missing TLS version on 8883 must NOT pass as valid MQTT-layer rejection
             return MqttProbeResult(connected=False, tls_version=None, error_code="mqtt_peer_closed")
         return MqttProbeResult(
@@ -488,6 +496,7 @@ def test_negative_8883_probe_requires_established_tls(
         expected_image_ref="local/n3w-mosquitto:2.1.4-abcdef01",
         expected_image_id="sha256:" + "3" * 64,
         expected_runtime_contract_sha256="c" * 64,
+        expected_network_mode="default",
         expected_peer_runtime=peers,
         expected_docker_volumes=["vol_a"],
         observed_docker_volumes=["vol_a"],
@@ -502,7 +511,44 @@ def test_negative_8883_probe_requires_established_tls(
         ca_file=tmp_path / "ca.crt",
         tls_server_name="armbian",
     )
-    assert report["verdict"] == "FAIL"
+    assert report["verdict"] == "EVIDENCE_UNAVAILABLE"
     assert "negative_anonymous_and_bad_auth" in report["failed_checks"]
 
 
+
+
+@pytest.mark.parametrize("peer_drift", [False, True])
+def test_missing_formal_connection_and_proven_peer_drift_remain_distinct(tmp_path, monkeypatch, peer_drift):
+    import n3w_t1_core_updater_broker_acceptance as acc
+
+    data_dir = _make_broker_dir(tmp_path)
+    snap, peers = _snapshot()
+    snap["mqtt_authenticated"]["homeassistant"] = False
+    if peer_drift:
+        snap["runtime"]["manager"] = {**peers["manager"], "image_id": "sha256:" + "0" * 64}
+
+    def probe(**kwargs):
+        return MqttProbeResult(connected=False, error_code="connection_unavailable")
+
+    monkeypatch.setattr(acc, "mqtt5_connect_probe", probe)
+    report = evaluate_broker_acceptance(
+        snapshot=snap,
+        expected_image_ref=snap["runtime"]["broker"]["image_ref"],
+        expected_image_id=snap["runtime"]["broker"]["image_id"],
+        expected_runtime_contract_sha256="c" * 64,
+        expected_network_mode="default",
+        expected_peer_runtime=peers,
+        expected_docker_volumes=[],
+        observed_docker_volumes=[],
+        broker_residue_containers=[],
+        port_1883_endpoints=["127.0.0.1:1883"],
+        ingress_guard_active=True,
+        expected_dynsec_summary=parse_dynsec_summary(data_dir / DYNSEC_FILENAME),
+        broker_data_dir=data_dir,
+        expected_owner=None,
+        ha_credentials=MqttCredentials("homeassistant", "ha-pw", "formal-ha"),
+        manager_credentials=MqttCredentials("manager", "mgr-pw", "formal-manager"),
+    )
+    expected = "PROVEN_FAIL" if peer_drift else "EVIDENCE_UNAVAILABLE"
+    assert report["verdict"] == expected
+    assert report["checks"]["plaintext_1883_authenticated"]["verdict"] == "EVIDENCE_UNAVAILABLE"
