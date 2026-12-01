@@ -28,6 +28,12 @@ from n3w_t1_core_updater_ha_usb_media import (
 from n3w_t1_core_updater_v2_common import UpdaterV2Error
 
 
+@pytest.fixture
+def admitted_legacy_capacity_fixture(monkeypatch):
+    """Exercise legacy media behavior below the separately tested signed admission."""
+    monkeypatch.setattr(startup.LocalHaPredecessorRuntime, "_verify_signed_prepare", lambda *_: {})
+
+
 def test_v13_architecture_freezes_16gb_media_and_dynamic_per_operation_capacity() -> None:
     text = (
         REPO
@@ -193,7 +199,7 @@ def test_capacity_events_persist_failed_retry_and_completed_write() -> None:
 
 
 def test_v13_takeover_reuses_verified_legacy_u3_archives_without_fabricating_capacity_events(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, admitted_legacy_capacity_fixture
 ) -> None:
     predecessor_identity = "b" * 64
     tx = new_transaction(
@@ -797,7 +803,7 @@ def test_install_recovery_point_preserves_protected_data_backup_usb_capacity_eve
 
 
 def test_u1_prepare_with_qualified_16gb_usb_and_low_free_space_reaches_u3_target_capacity_block(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, admitted_legacy_capacity_fixture
 ) -> None:
     """KF-158: U1->U2 must enforce Layer-1 14GiB media qualification only so U3 records target_archive capacity block."""
     from n3w_t1_core_updater_ha_usb_state import replaceable_capacity_blocked_preparation
@@ -884,7 +890,7 @@ def test_u1_prepare_with_qualified_16gb_usb_and_low_free_space_reaches_u3_target
 
 
 def test_u1_prepare_with_sub_14gib_usb_still_fails_closed_at_u1_media_qualification(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, admitted_legacy_capacity_fixture
 ) -> None:
     """Layer-1 14GiB floor must still reject under-sized USB media in U1 before binding."""
     uuid = "12345678-1234-5678-1234-567812345678"

@@ -473,6 +473,16 @@ class LocalHaPredecessorRuntime(LocalHost):
         snapshot = self.inspect_v2()
         return target, LocalComponentInstall.read(store.root, target, baseline_sha, snapshot)
 
+    def _verify_signed_prepare(self, store: HaUsbStateStore, document: dict[str, Any]) -> dict[str, Any]:
+        target, admission = self._signed_release_inputs(store, document)
+        release = admission.verify_prepared_metadata(target)
+        if (
+            release.pin.release_id != document["target_manifest_identity"]["release_identity"]
+            or release.archive_size != document["target_archive_size"]
+        ):
+            raise UpdaterV2Error("signed_release_ha_target_manifest_drift")
+        return {"signed_release": asdict(release.pin), "signed_prepare_sha256": admission.transaction_id}
+
     def prepare_requested(self, store: HaUsbStateStore) -> str:
         with store.lock():
             document = store.read()
@@ -490,13 +500,7 @@ class LocalHaPredecessorRuntime(LocalHost):
             _require_signed_predecessor(document, binding)
             if binding["launch_sha256"] != grant["launch_sha256"]:
                 raise UpdaterV2Error("ha_usb_prepare_authority_drift")
-            prepared_target, admission = self._signed_release_inputs(store, document)
-            release = admission.verify_prepared_metadata(prepared_target)
-            if (
-                release.pin.release_id != document["target_manifest_identity"]["release_identity"]
-                or release.archive_size != document["target_archive_size"]
-            ):
-                raise UpdaterV2Error("signed_release_ha_target_manifest_drift")
+            signed_binding = self._verify_signed_prepare(store, document)
             mountpoint = self._original_mountpoint(uuid)
             if document["phase"] == U1:
                 capacity = measure_preparation_capacity(
@@ -595,9 +599,7 @@ class LocalHaPredecessorRuntime(LocalHost):
                 raise UpdaterV2Error("ha_usb_prepare_authority_drift")
             _retire_owned_candidate_archive(store, latest, Path(grant["target_source"]))
             ready = record_target_ready(latest, target=target, predecessor=predecessor)
-            store.write({
-                **ready, "signed_release": asdict(release.pin), "signed_prepare_sha256": admission.transaction_id,
-            })
+            store.write({**ready, **signed_binding})
             return "READY_TO_INSTALL"
 
     def install_requested(self, store: HaUsbStateStore) -> str:
