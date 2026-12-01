@@ -87,6 +87,55 @@ MQTT_IDENTITY_FILES = {
         "/opt/greenhouse-secrets/mqtt/homeassistant/mqtt-bootstrap.json"
     ),
 }
+MANAGER_DATA_BINDS = {
+    "/var/lib/greenhouse-manager/manager": Path("/var/lib/greenhouse-manager/manager"),
+    "/var/lib/greenhouse-manager/n3w": Path("/var/lib/greenhouse-manager/n3w"),
+}
+MANAGER_DATA_PATHS = {
+    "GH_PAIRING_DB_PATH": "/var/lib/greenhouse-manager/manager/manager-state.sqlite3",
+    "GH_HISTORY_DB_PATH": "/var/lib/greenhouse-manager/manager/manager-state.sqlite3",
+    "GH_N3W_REPLAY_DB_PATH": "/var/lib/greenhouse-manager/n3w/replay.sqlite3",
+    "GH_N3W_RELAY_AUTHORIZATION_DB_PATH": "/var/lib/greenhouse-manager/n3w/relay-authorization.sqlite3",
+    "GH_N3W_RELAY_KEY_DIR": "/var/lib/greenhouse-manager/n3w/relay-keys",
+    "GH_N3W_PEER_TRUST_DB_PATH": "/var/lib/greenhouse-manager/n3w/system-peer-trust.sqlite3",
+    "GH_N3W_CREDENTIAL_LIFECYCLE_DB_PATH": "/var/lib/greenhouse-manager/n3w/credential-lifecycle.sqlite3",
+}
+MANAGER_DEFAULT_DATA_PATHS = {"GH_N3W_PEER_TRUST_DB_PATH", "GH_N3W_CREDENTIAL_LIFECYCLE_DB_PATH"}
+MANAGER_EPHEMERAL_MOUNTS = {"/tmp", "/run/greenhouse-manager"}
+
+
+def _overlaps_directory(path: Path, directory: Path) -> bool:
+    return path.is_relative_to(directory) or directory.is_relative_to(path)
+
+
+def _validate_manager_data_mounts(mounts: list[dict[str, Any]], *, runtime: bool) -> None:
+    bound = set()
+    for mount in mounts:
+        if runtime:
+            kind, source, target, writable = (mount.get(key) for key in ("Type", "Source", "Destination", "RW"))
+        else:
+            kind, source, target = (mount.get(key) for key in ("type", "source", "target"))
+            read_only = mount.get("read_only", False)
+            writable = not read_only if type(read_only) is bool else None
+        if not isinstance(target, str) or not Path(target).is_absolute() or ".." in Path(target).parts or type(writable) is not bool:
+            raise UpdaterError("manager_data_mount_invalid")
+        if target in MANAGER_DATA_BINDS:
+            if kind != "bind" or source != str(MANAGER_DATA_BINDS[target]) or not writable or target in bound:
+                raise UpdaterError("manager_data_mount_drift")
+            bound.add(target)
+        elif any(_overlaps_directory(Path(target), Path(root)) for root in MANAGER_DATA_BINDS):
+            raise UpdaterError("manager_data_mount_shadowed")
+        elif writable and not (kind == "tmpfs" and target in MANAGER_EPHEMERAL_MOUNTS):
+            raise UpdaterError("manager_data_writable_mount_unscoped")
+    if bound != MANAGER_DATA_BINDS.keys():
+        raise UpdaterError("manager_data_mount_missing")
+
+
+def _validate_manager_data_paths(environment: dict[str, Any]) -> None:
+    for key, expected in MANAGER_DATA_PATHS.items():
+        default = expected if key in MANAGER_DEFAULT_DATA_PATHS else None
+        if environment.get(key, default) != expected:
+            raise UpdaterError("manager_data_setting_drift")
 
 
 class LocalHost:
@@ -897,11 +946,100 @@ class LocalHost:
         self._validate_converged_health_v2(snapshot)
         return snapshot
 
+    def _assert_manager_data_authority(self) -> None:
+        manager = self.render_compose().get("services", {}).get("manager")
+        if not isinstance(manager, dict) or manager.get("read_only") is not True or manager.get("restart", "no") != "no":
+            raise UpdaterError("manager_data_compose_start_contract_invalid")
+        mounts = manager.get("volumes")
+        environment = manager.get("environment")
+        tmpfs = manager.get("tmpfs", [])
+        if (
+            not isinstance(mounts, list) or not all(isinstance(mount, dict) for mount in mounts)
+            or not isinstance(environment, dict) or not isinstance(tmpfs, list)
+            or any(not isinstance(item, str) or item.split(":", 1)[0] not in MANAGER_EPHEMERAL_MOUNTS for item in tmpfs)
+        ):
+            raise UpdaterError("manager_data_compose_invalid")
+        _validate_manager_data_mounts(mounts, runtime=False)
+        _validate_manager_data_paths(environment)
+        for source in MANAGER_DATA_BINDS.values():
+            if not source.is_dir() or source.resolve(strict=True) != source:
+                raise UpdaterError("manager_data_host_directory_invalid")
+
+        manager_id = self._container_id("manager")
+        ids = self._run(("docker", "ps", "--quiet", "--no-trunc"), check=False)
+        container_ids = ids.stdout.decode().splitlines()
+        if ids.returncode or not container_ids or any(re.fullmatch(r"[a-f0-9]{64}", item) is None for item in container_ids):
+            raise UpdaterError("manager_data_writer_inventory_unavailable")
+        result = self._run(("docker", "inspect", "--type", "container", *container_ids), check=False)
+        if result.returncode:
+            raise UpdaterError("manager_data_writer_inventory_unavailable")
+        try:
+            containers = json.loads(result.stdout)
+        except (ValueError, UnicodeError) as error:
+            raise UpdaterError("manager_data_writer_inventory_unavailable") from error
+        if (
+            not isinstance(containers, list) or len(containers) != len(container_ids)
+            or not all(isinstance(container, dict) and isinstance(container.get("Id"), str) for container in containers)
+            or sorted(container.get("Id", "") for container in containers) != sorted(container_ids)
+        ):
+            raise UpdaterError("manager_data_writer_inventory_unavailable")
+        managers = [container for container in containers if container["Id"].startswith(manager_id)]
+        if len(managers) != 1:
+            raise UpdaterError("manager_data_writer_inventory_unavailable")
+
+        for container in containers:
+            runtime_mounts = container.get("Mounts")
+            if not isinstance(runtime_mounts, list) or not all(isinstance(item, dict) for item in runtime_mounts):
+                raise UpdaterError("manager_data_writer_inventory_unavailable")
+            if container is managers[0]:
+                self._assert_manager_runtime_data_authority(container, runtime_mounts)
+                continue
+            for mount in runtime_mounts:
+                if mount.get("RW") is False or mount.get("Type") == "tmpfs":
+                    continue
+                source = mount.get("Source")
+                if not isinstance(source, str) or not Path(source).is_absolute() or mount.get("RW") is not True:
+                    raise UpdaterError("manager_data_writer_inventory_unavailable")
+                real_source = Path(source).resolve()
+                if any(_overlaps_directory(real_source, root) for root in MANAGER_DATA_BINDS.values()):
+                    raise UpdaterError("manager_data_additional_container_writer")
+
+    @staticmethod
+    def _assert_manager_runtime_data_authority(container: dict[str, Any], mounts: list[dict[str, Any]]) -> None:
+        host = container.get("HostConfig")
+        config = container.get("Config")
+        state = container.get("State")
+        if not all(isinstance(value, dict) for value in (host, config, state)):
+            raise UpdaterError("manager_data_running_start_contract_invalid")
+        environment = config.get("Env")
+        restart = host.get("RestartPolicy")
+        tmpfs = host.get("Tmpfs") or {}
+        if (
+            host.get("ReadonlyRootfs") is not True or host.get("Privileged") is not False
+            or not isinstance(restart, dict) or restart.get("Name") not in {"", "no"}
+            or not isinstance(tmpfs, dict) or not tmpfs.keys() <= MANAGER_EPHEMERAL_MOUNTS
+            or state.get("Running") is not True or not isinstance(environment, list)
+        ):
+            raise UpdaterError("manager_data_running_start_contract_invalid")
+        selected = {}
+        for item in environment:
+            if not isinstance(item, str) or "=" not in item:
+                raise UpdaterError("manager_data_running_environment_invalid")
+            key, value = item.split("=", 1)
+            if key in MANAGER_DATA_PATHS:
+                if key in selected:
+                    raise UpdaterError("manager_data_running_environment_invalid")
+                selected[key] = value
+        _validate_manager_data_paths(selected)
+        _validate_manager_data_mounts(mounts, runtime=True)
+
     def assert_mutation_safe(self, component: str) -> None:
         if component not in COMPONENTS:
             raise UpdaterError("component_invalid")
         if self._listener_count("tcp", 47112) != 0:
             raise UpdaterError("pairing_or_registration_active")
+        if component == "manager":
+            self._assert_manager_data_authority()
         if (
             component == "broker"
             and self._systemctl("is-active", CERT_LIFECYCLE_UNIT) == "active"

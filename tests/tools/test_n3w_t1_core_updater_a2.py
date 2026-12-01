@@ -4,6 +4,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 
@@ -256,6 +257,103 @@ class FakeHost:
         if self.peer_drift_after_activate is not None:
             peer = self.peer_drift_after_activate
             self.image_ids[self.bindings[peer]] = "sha256:" + "9" * 64
+
+
+@pytest.fixture
+def manager_data_host(tmp_path, monkeypatch):
+    roots = {target: tmp_path / Path(target).name for target in hostmod.MANAGER_DATA_BINDS}
+    for root in roots.values():
+        root.mkdir()
+    monkeypatch.setattr(hostmod, "MANAGER_DATA_BINDS", roots)
+    compose = {
+        "environment": {key: value for key, value in hostmod.MANAGER_DATA_PATHS.items()
+                        if key not in hostmod.MANAGER_DEFAULT_DATA_PATHS},
+        "read_only": True,
+        "restart": "no",
+        "tmpfs": ["/tmp:size=16m", "/run/greenhouse-manager:size=4m"],
+        "volumes": [{"type": "bind", "target": target, "source": str(root)} for target, root in roots.items()],
+    }
+    container = {
+        "Id": "a" * 64,
+        "State": {"Running": True},
+        "Config": {"Env": [f"{key}={value}" for key, value in compose["environment"].items()]},
+        "HostConfig": {"ReadonlyRootfs": True, "Privileged": False, "RestartPolicy": {"Name": "no"}},
+        "Mounts": [{"Type": "bind", "Destination": target, "Source": str(root), "RW": True}
+                   for target, root in roots.items()],
+    }
+    # A reader can inspect the Manager roots without becoming a second writer.
+    reader = {"Id": "b" * 64, "Mounts": [
+        {"Type": "bind", "Destination": "/inspect", "Source": str(tmp_path), "RW": False},
+    ]}
+
+    class GuardedHost(FakeHost, hostmod.LocalHost):
+        assert_mutation_safe = hostmod.LocalHost.assert_mutation_safe
+
+        def _listener_count(self, protocol, port):
+            return 0
+
+        def render_compose(self):
+            return {"services": {"manager": compose}}
+
+        def _container_id(self, service):
+            assert service == "manager"
+            return container["Id"][:12]
+
+        def _run(self, argv, *, check):
+            if argv == ("docker", "ps", "--quiet", "--no-trunc"):
+                return CompletedProcess(argv, 0, f"{container['Id']}\n{reader['Id']}\n".encode())
+            assert argv == ("docker", "inspect", "--type", "container", container["Id"], reader["Id"])
+            return CompletedProcess(argv, 0, json.dumps([container, reader]).encode())
+
+    return GuardedHost(), compose, container, reader
+
+
+def test_manager_plan_checks_writable_bind_and_runtime_authority(tmp_path, manager_data_host):
+    host, _, _, _ = manager_data_host
+    archive = tmp_path / "manager.tar"
+    archive.write_bytes(b"synthetic manager image")
+    updater = core.MultiComponentCoreUpdater(host, V2StateStore(tmp_path / "state"), FakePolicy())
+    result = updater.plan(target("manager", hashlib.sha256(archive.read_bytes()).hexdigest()), baseline(), archive)
+    assert result["status"] == "PASS"
+    assert host.events == []
+    assert not updater.store.root.exists()
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ("shadowed", "manager_data_mount_shadowed"),
+    ("unscoped_writable", "manager_data_writable_mount_unscoped"),
+    ("changed_live_source", "manager_data_mount_drift"),
+    ("changed_live_setting", "manager_data_setting_drift"),
+    ("second_writer", "manager_data_additional_container_writer"),
+    ("autostart", "manager_data_running_start_contract_invalid"),
+])
+def test_manager_apply_rejects_unbounded_data_before_claim(tmp_path, monkeypatch, manager_data_host, fault, reason):
+    host, compose, container, reader = manager_data_host
+    if fault == "shadowed":
+        root = compose["volumes"][0]
+        compose["volumes"].append({**root, "target": root["target"] + "/manager-state.sqlite3", "read_only": True})
+    elif fault == "unscoped_writable":
+        compose["volumes"].append({"type": "bind", "target": "/external", "source": "/tmp"})
+    elif fault == "changed_live_source":
+        container["Mounts"][0]["Source"] = str(tmp_path / "other")
+    elif fault == "changed_live_setting":
+        container["Config"]["Env"].append("GH_N3W_CREDENTIAL_LIFECYCLE_DB_PATH=/tmp/other.sqlite3")
+    elif fault == "second_writer":
+        reader["Mounts"][0]["RW"] = True
+    elif fault == "autostart":
+        container["HostConfig"]["RestartPolicy"]["Name"] = "always"
+
+    monkeypatch.setattr(core.os, "geteuid", lambda: 0)
+    archive = tmp_path / "manager.tar"
+    archive.write_bytes(b"synthetic manager image")
+    updater = core.MultiComponentCoreUpdater(host, V2StateStore(tmp_path / "state"), FakePolicy())
+    with pytest.raises(hostmod.UpdaterError, match=reason):
+        updater.apply(
+            target("manager", hashlib.sha256(archive.read_bytes()).hexdigest()), baseline(), archive,
+            authorization_id="N3W_T1_CORE_UPDATER_MANAGER_GUARD", confirmation=APPLY_CONFIRMATION_V2,
+        )
+    assert updater.store.read() is None
+    assert host.events == ["release-guard"]
 
 
 def test_component_upgradeable_fails_closed_on_nonrunning_residue(monkeypatch):
