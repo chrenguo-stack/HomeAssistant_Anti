@@ -37,7 +37,6 @@ jobs:
       SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       N3W_OTA_TEST_BROKER_IMAGE: eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
       N3W_OTA_TEST_MANAGER_IMAGE: n3w-mqtt-manager:isolated
-      N3W_OTA_TEST_RECOVERY_PACKAGE: ${{ runner.temp }}/n3w-mqtt-recovery
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,6 +52,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
           docker build --tag "$N3W_OTA_TEST_MANAGER_IMAGE" host/greenhouse-manager
-          python tools/n3w_t1_core_updater_ha_recovery_deploy.py --source-head "$SOURCE_HEAD" --destination "$N3W_OTA_TEST_RECOVERY_PACKAGE"
+          package="$RUNNER_TEMP/n3w-mqtt-recovery"
+          python tools/n3w_t1_core_updater_ha_recovery_deploy.py --source-head "$SOURCE_HEAD" --destination "$package"
+          printf 'N3W_OTA_TEST_RECOVERY_PACKAGE=%s\n' "$package" >> "$GITHUB_ENV"
       - name: Prove natural MQTT delivery without probe interference
         run: python -m pytest -q tests/tools/test_n3w_ha_mqtt_bootstrap_isolated_runtime.py

@@ -779,10 +779,11 @@ def _assert_broker_probe_noninterference(manager_name, broker_name, ha_name, rep
     # simulated telemetry is sent during the probe window.
     before, _ = _probe_activity(broker_name)
     assert all(connected > 0 for connected, _ in before.values())
-    _run([
+    probes = _run([
         "docker", "exec", ha_name, "python3", "-I", "-c", CHECK_OTA_BROKER_PROBES,
         USERNAME, CLIENT_ID, MANAGER_USERNAME, MANAGER_CLIENT_ID,
-    ], timeout_s=30)
+    ], check=False, timeout_s=30)
+    assert probes.returncode == 0, _sanitize(probes.stderr)
     assert _retained_telemetry(broker_name) == before_retained
     assert _recorder_states(ha_name, before_history) == before_history
     assert _assert_natural_monitoring(
@@ -854,6 +855,7 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
                 "-keyout", str(broker_dir / "fixture-key.pem"), "-out", str(broker_dir / "fixture-ca.pem"),
                 "-subj", "/CN=armbian", "-addext", "subjectAltName=DNS:armbian,IP:127.0.0.1",
             ])
+            (broker_dir / "fixture-ca.pem").chmod(0o644)
             tls_config = (
                 "listener 8883 127.0.0.1\n"
                 "certfile /mosquitto/config/fixture-ca.pem\n"
