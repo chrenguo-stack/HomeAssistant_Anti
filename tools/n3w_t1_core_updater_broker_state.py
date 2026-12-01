@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import copy
-import fcntl
 import json
 import os
 import stat
 import tempfile
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +13,6 @@ from n3w_t1_core_updater_common import IMAGE_ID
 from n3w_t1_core_updater_v2_common import (
     IMAGE_PREFIXES,
     SHA256,
-    TERMINAL_TX_V2,
     UpdaterV2Error,
     canonical,
     sha256_bytes,
@@ -326,27 +322,11 @@ class BrokerStateStore:
             path.mkdir(mode=0o700)
         self._validate_private_dir(path)
 
-    @contextmanager
-    def lock(self) -> Iterator[None]:
-        self._ensure_root()
-        fd = os.open(self.root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                raise UpdaterV2Error("upgrade_transaction_busy") from error
-            yield
-        finally:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
-            os.close(fd)
+    def lock(self):
+        return self._v2_store.lock()
 
     def read(self) -> dict[str, Any] | None:
-        if not self._existing_root() or not self.path.exists():
-            return None
-        return self._read_transaction(self.path)
+        return self._v2_store.read_broker_guard()
 
     def _read_transaction(self, path: Path) -> dict[str, Any]:
         if path.is_symlink() or not path.is_file():
@@ -391,23 +371,7 @@ class BrokerStateStore:
 
     def prepare_new(self) -> None:
         self._ensure_root()
-        current_v2 = self._v2_store.read()
-        legacy = self._v2_store.read_legacy()
-        ha_usb = self._v2_store.read_ha_usb_guard()
-        current_broker = self.read()
-
-        if current_v2 is not None and current_v2.get("status") not in TERMINAL_TX_V2:
-            raise UpdaterV2Error("v2_upgrade_transaction_active")
-        if legacy is not None and legacy.get("status") not in {"COMMITTED", "ROLLED_BACK"}:
-            raise UpdaterV2Error("legacy_transaction_reconciliation_required")
-        if ha_usb is not None and ha_usb.get("status") not in {"COMMITTED", "ROLLED_BACK"}:
-            raise UpdaterV2Error("ha_usb_transaction_active")
-        if (
-            current_broker is not None
-            and current_broker.get("status") not in BROKER_TERMINAL_STATUSES
-        ):
-            raise UpdaterV2Error("broker_transaction_active")
-
+        current_broker = self._v2_store.require_idle()["broker"]
         if current_broker is not None:
             self._archive_active(current_broker)
 

@@ -736,7 +736,7 @@ class BrokerOtaEngine:
 
     def advance_or_recover(self, *, pending_only: bool = False) -> dict[str, Any]:
         """Host-autonomous startup/timer recovery entrypoint (V1.3 two-terminal-state)."""
-        if not self.store.path.exists():
+        if not self.store.path.exists() and not self.store.path.is_symlink():
             return {
                 "schema": BROKER_STATUS_SCHEMA,
                 "status": "NO_PENDING_RECOVERY",

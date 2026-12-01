@@ -25,6 +25,47 @@ HA_USB_ACTIVE_FILE_GUARD = "homeassistant-usb-upgrade.json"
 BROKER_TX_SCHEMA_GUARD = "gh.n3w-t1-core-updater-broker-transaction/1"
 BROKER_ACTIVE_FILE_GUARD = "broker-upgrade.json"
 
+_MANAGER_PHASES = {
+    "v2": {
+        "APPLYING": frozenset({
+            "AUTHORIZED", "TARGET_IMAGE_READY", "QUIESCING", "QUIESCED", "TARGET_BINDING_PUBLISHED",
+            "ACTIVATING", "TARGET_RUNTIME_STARTED", "VERIFYING",
+        }),
+        "ROLLING_BACK": frozenset({"ROLLBACK_AUTHORIZED"}),
+        "FAILED_EMERGENCY": frozenset({"FAILED_EMERGENCY", "ROLLBACK_FAILED"}),
+        "COMMITTED": frozenset({"COMMITTED"}),
+        "ROLLED_BACK": frozenset({"ROLLED_BACK", "ROLLBACK_COMPLETE"}),
+    },
+    "legacy": {
+        "APPLYING": frozenset({
+            "AUTHORIZED", "TARGET_IMAGE_LOADED", "STOPPING_APPLICATION_SERVICES",
+            "APPLICATION_SERVICES_STOPPED", "MANAGER_BINDING_PUBLISHED", "TARGET_RUNTIME_STARTED",
+        }),
+        "ROLLING_BACK": frozenset({"ROLLBACK_AUTHORIZED", "RECOVERY_ROLLBACK_AUTHORIZED"}),
+        "FAILED_EMERGENCY": frozenset({"ROLLBACK_FAILED"}),
+        "COMMITTED": frozenset({"COMMITTED"}),
+        "ROLLED_BACK": frozenset({
+            "ROLLBACK_COMPLETE", "ROLLBACK_COMPLETE_PRESTOP", "RECOVERY_COMPLETE_PRESTOP",
+            "RECOVERY_COMPLETE_FAILED_EMERGENCY", "RECOVERY_ROLLBACK_COMPLETE",
+        }),
+    },
+}
+_ACTIVE_REASONS = {
+    "v2": "upgrade_transaction_active",
+    "legacy": "legacy_transaction_reconciliation_required",
+    "ha": "ha_usb_transaction_active",
+    "broker": "broker_transaction_active",
+}
+
+
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    document = {}
+    for key, value in pairs:
+        if key in document:
+            raise ValueError("duplicate transaction field")
+        document[key] = value
+    return document
+
 
 class V2StateStore:
     def __init__(self, root: Path = STATE_ROOT_V2) -> None:
@@ -54,7 +95,7 @@ class V2StateStore:
 
     def _ensure_root(self) -> None:
         if not self._existing_root():
-            self.root.mkdir(parents=True, mode=0o700)
+            self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._validate_private_dir(self.root)
 
     @contextmanager
@@ -62,13 +103,16 @@ class V2StateStore:
         self._ensure_root()
         descriptor = os.open(
             self.root,
-            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
         )
         try:
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise UpdaterV2Error("upgrade_transaction_busy") from error
+            if not os.path.samestat(os.fstat(descriptor), self.root.lstat()):
+                raise UpdaterV2Error("transaction_root_changed")
+            self._ledger_snapshot()
             yield
         finally:
             try:
@@ -78,9 +122,13 @@ class V2StateStore:
             os.close(descriptor)
 
     def _read_path(self, path: Path, schema: str) -> dict[str, Any] | None:
-        if not self._existing_root() or not path.exists():
+        if not self._existing_root():
             return None
-        if path.is_symlink() or not path.is_file():
+        if path.is_symlink():
+            raise UpdaterV2Error("transaction_invalid")
+        if not path.exists():
+            return None
+        if not path.is_file():
             raise UpdaterV2Error("transaction_invalid")
         metadata = path.stat()
         if stat.S_IMODE(metadata.st_mode) != 0o600:
@@ -88,8 +136,8 @@ class V2StateStore:
         if metadata.st_uid != os.getuid():
             raise UpdaterV2Error("transaction_owner_invalid")
         try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            document = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+        except (OSError, ValueError) as error:
             raise UpdaterV2Error("transaction_invalid") from error
         if not isinstance(document, dict) or document.get("schema") != schema:
             raise UpdaterV2Error("transaction_schema_invalid")
@@ -102,10 +150,57 @@ class V2StateStore:
         return self._read_path(self.legacy_path, LEGACY_TX_SCHEMA)
 
     def read_ha_usb_guard(self) -> dict[str, Any] | None:
-        return self._read_path(self.ha_usb_path, HA_USB_TX_SCHEMA_GUARD)
+        document = self._read_path(self.ha_usb_path, HA_USB_TX_SCHEMA_GUARD)
+        if document is None:
+            return None
+        from n3w_t1_core_updater_ha_usb_state import validate_transaction_document
+
+        return validate_transaction_document(document)
 
     def read_broker_guard(self) -> dict[str, Any] | None:
-        return self._read_path(self.broker_path, BROKER_TX_SCHEMA_GUARD)
+        document = self._read_path(self.broker_path, BROKER_TX_SCHEMA_GUARD)
+        if document is None:
+            return None
+        from n3w_t1_core_updater_broker_state import validate_broker_transaction
+
+        return validate_broker_transaction(document)
+
+    def _ledger_snapshot(self) -> tuple[dict[str, dict[str, Any] | None], str | None]:
+        records = {
+            "v2": self.read(),
+            "legacy": self.read_legacy(),
+            "ha": self.read_ha_usb_guard(),
+            "broker": self.read_broker_guard(),
+        }
+        active = []
+        for owner, record in records.items():
+            if record is None:
+                continue
+            status = record.get("status")
+            if owner in _MANAGER_PHASES:
+                phase = record.get("phase")
+                if (
+                    not isinstance(status, str) or not isinstance(phase, str)
+                    or phase not in _MANAGER_PHASES[owner].get(status, ())
+                ):
+                    raise UpdaterV2Error("transaction_status_phase_invalid")
+            if status in TERMINAL_TX_V2:
+                if record.get("recovery_required", False) is not False:
+                    raise UpdaterV2Error("terminal_transaction_recovery_required")
+            else:
+                active.append(owner)
+        if len(active) > 1:
+            raise UpdaterV2Error("multiple_active_transactions")
+        return records, active[0] if active else None
+
+    def require_idle(
+        self, *, allow_active: str | None = None, active_reason: str | None = None,
+    ) -> dict[str, dict[str, Any] | None]:
+        """Validate all four ledgers before claiming a new or replaceable transaction."""
+        records, active = self._ledger_snapshot()
+        if active is not None and active != allow_active:
+            raise UpdaterV2Error(active_reason or _ACTIVE_REASONS[active])
+        return records
 
     def was_authorization_consumed(self, authorization_sha256: str) -> bool:
         paths = [self.path]
@@ -149,32 +244,8 @@ class V2StateStore:
     def prepare_new(self) -> None:
         self._ensure_root()
 
-        current = self.read()
-        legacy = self.read_legacy()
-        ha_usb = self.read_ha_usb_guard()
-        broker = self.read_broker_guard()
-
-        if (
-            current is not None
-            and current.get("status") not in TERMINAL_TX_V2
-        ):
-            raise UpdaterV2Error("upgrade_transaction_active")
-        if (
-            legacy is not None
-            and legacy.get("status") not in {"COMMITTED", "ROLLED_BACK"}
-        ):
-            raise UpdaterV2Error("legacy_transaction_reconciliation_required")
-        if (
-            ha_usb is not None
-            and ha_usb.get("status") not in {"COMMITTED", "ROLLED_BACK"}
-        ):
-            raise UpdaterV2Error("ha_usb_transaction_active")
-        if (
-            broker is not None
-            and broker.get("status") not in {"COMMITTED", "ROLLED_BACK"}
-        ):
-            raise UpdaterV2Error("broker_transaction_active")
-
+        records = self.require_idle()
+        current, legacy = records["v2"], records["legacy"]
         if current is not None:
             self._archive_path(self.path, current, "v2")
         if legacy is not None:

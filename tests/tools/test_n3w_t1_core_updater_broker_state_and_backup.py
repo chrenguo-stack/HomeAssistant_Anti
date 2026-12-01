@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier, Event
 
 import pytest
 
@@ -34,6 +36,9 @@ from n3w_t1_core_updater_broker_state import (
     record_capacity_event,
     validate_broker_transaction,
 )
+from n3w_t1_core_updater_common import TX_SCHEMA, UpdaterError
+from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+from n3w_t1_core_updater_state import StateStore
 from n3w_t1_core_updater_v2 import MultiComponentCoreUpdater
 from n3w_t1_core_updater_v2_common import (
     A1_CLASSIFICATION_SHA256,
@@ -138,6 +143,88 @@ def _new_tx() -> dict:
         target_document=_sample_target_doc(),
         baseline_sha256="c" * 64,
     )
+
+
+def test_four_ledgers_share_one_lock_and_reject_duplicate_claims(tmp_path: Path) -> None:
+    state_root = tmp_path / "state"
+    broker = BrokerStateStore(state_root)
+    stores = [broker, StateStore(state_root), V2StateStore(state_root), HaUsbStateStore(state_root)]
+    ready = Barrier(len(stores))
+    attempted = [Event() for _ in stores]
+
+    def claim(index):
+        store = stores[index]
+        ready.wait(timeout=10)
+        try:
+            with store.lock():
+                attempted[index].set()
+                assert all(event.wait(timeout=10) for event in attempted)
+                store.prepare_new()
+                return True
+        except (UpdaterV2Error, UpdaterError) as error:
+            assert str(error) == "upgrade_transaction_busy"
+            attempted[index].set()
+            return False
+
+    with ThreadPoolExecutor(max_workers=len(stores)) as executor:
+        assert sum(executor.map(claim, range(len(stores)))) == 1
+
+    with broker.lock():
+        broker.prepare_new()
+        broker.write(_new_tx())
+    before = broker.path.read_bytes()
+    for store in stores:
+        with store.lock(), pytest.raises((UpdaterError, UpdaterV2Error), match="transaction_active"):
+            store.prepare_new()
+    assert broker.path.read_bytes() == before
+    assert list(state_root.iterdir()) == [broker.path]
+
+
+@pytest.mark.parametrize("defect,reason", [
+    ("duplicate_field", "transaction_invalid"),
+    ("unknown_schema", "transaction_schema_invalid"),
+    ("unexpected_phase", "transaction_status_phase_invalid"),
+    ("terminal_recovery", "terminal_transaction_recovery_required"),
+    ("dangling_symlink", "transaction_invalid"),
+    ("two_active", "multiple_active_transactions"),
+])
+def test_shared_claim_fails_closed_for_all_stores(tmp_path: Path, defect: str, reason: str) -> None:
+    state_root = tmp_path / "state"
+    state_root.mkdir(mode=0o700)
+    legacy = StateStore(state_root)
+    v2 = V2StateStore(state_root)
+    broker = BrokerStateStore(state_root)
+    document = {"schema": TX_SCHEMA, "status": "COMMITTED", "phase": "COMMITTED"}
+
+    if defect == "dangling_symlink":
+        legacy.path.symlink_to(state_root / "missing")
+    elif defect == "duplicate_field":
+        legacy.path.write_text(json.dumps(document)[:-1] + ',"status":"APPLYING"}', encoding="utf-8")
+        legacy.path.chmod(0o600)
+    else:
+        if defect == "unknown_schema":
+            document["schema"] = "unknown"
+        elif defect == "unexpected_phase":
+            document["phase"] = "AUTHORIZED"
+        elif defect == "terminal_recovery":
+            document["recovery_required"] = True
+        elif defect == "two_active":
+            document.update(status="APPLYING", phase="AUTHORIZED")
+            broker.write(_new_tx())
+        legacy.path.write_text(json.dumps(document), encoding="utf-8")
+        legacy.path.chmod(0o600)
+
+    original = {
+        path.name: path.readlink() if path.is_symlink() else path.read_bytes()
+        for path in state_root.iterdir()
+    }
+    for store in (legacy, v2, broker, HaUsbStateStore(state_root)):
+        with pytest.raises((UpdaterError, UpdaterV2Error), match=reason), store.lock():
+            pytest.fail("a damaged transaction directory admitted a mutation")
+    assert {
+        path.name: path.readlink() if path.is_symlink() else path.read_bytes()
+        for path in state_root.iterdir()
+    } == original
 
 
 def test_broker_state_store_transitions_secret_guard_and_mutual_exclusion(tmp_path: Path) -> None:

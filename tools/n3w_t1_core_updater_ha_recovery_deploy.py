@@ -38,7 +38,7 @@ from n3w_t1_core_updater_signed_release import (
 )
 from n3w_t1_core_updater_host import HOMEASSISTANT_SERVICES_READINESS_TIMEOUT_SECONDS
 from n3w_t1_core_updater_v2_common import (
-    SHA256, TERMINAL_TX_V2, canonical, converge_homeassistant_ota_version_env,
+    SHA256, UpdaterV2Error, canonical, converge_homeassistant_ota_version_env,
 )
 from n3w_t1_core_updater_v2_state import STATE_ROOT_V2, V2StateStore
 from n3w_t1_portable_image_identity import parse_verified_load_archive
@@ -584,14 +584,10 @@ def activate_candidate_runtime(
 
 
 def _require_idle(store: V2StateStore) -> None:
-    for transaction, terminal in (
-        (store.read(), TERMINAL_TX_V2),
-        (store.read_legacy(), {"COMMITTED", "ROLLED_BACK"}),
-        (store.read_ha_usb_guard(), {"COMMITTED", "ROLLED_BACK"}),
-        (store.read_broker_guard(), {"COMMITTED", "ROLLED_BACK"}),
-    ):
-        if transaction is not None and transaction.get("status") not in terminal:
-            raise UpdaterError("ha_recovery_install_transaction_active")
+    try:
+        store.require_idle(active_reason="ha_recovery_install_transaction_active")
+    except UpdaterV2Error as error:
+        raise UpdaterError(str(error)) from error
 
 
 def _stage_target_archive(

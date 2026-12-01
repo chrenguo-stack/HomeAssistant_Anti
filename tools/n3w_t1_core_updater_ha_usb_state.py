@@ -28,7 +28,6 @@ from n3w_t1_core_updater_v2_common import (
     COMPONENTS,
     IMAGE_PREFIXES,
     SHA256,
-    TERMINAL_TX_V2,
     UpdaterV2Error,
     canonical,
     sha256_bytes,
@@ -981,9 +980,7 @@ class HaUsbStateStore:
         self._validate_private_dir(self.history)
 
     def read(self) -> dict[str, Any] | None:
-        if not self._existing_root() or not self.path.exists():
-            return None
-        return self._read_record(self.path)
+        return V2StateStore(self.root).read_ha_usb_guard()
 
     @staticmethod
     def _read_record(path: Path) -> dict[str, Any]:
@@ -1039,38 +1036,12 @@ class HaUsbStateStore:
 
     def prepare_new(self, *, replacement: dict[str, Any] | None = None) -> None:
         self._ensure_root()
-        generic = V2StateStore(self.root)
-        current_generic = generic.read()
-        legacy = generic.read_legacy()
-        broker = generic.read_broker_guard()
-        if (
-            current_generic is not None
-            and current_generic.get("status") not in TERMINAL_TX_V2
-        ):
-            raise UpdaterV2Error("upgrade_transaction_active")
-        if (
-            legacy is not None
-            and legacy.get("status") not in {"COMMITTED", "ROLLED_BACK"}
-        ):
-            raise UpdaterV2Error("legacy_transaction_reconciliation_required")
-        if (
-            broker is not None
-            and broker.get("status") not in {"COMMITTED", "ROLLED_BACK"}
-        ):
-            raise UpdaterV2Error("broker_transaction_active")
-
         current = self.read()
         replaceable_block = (
-            current is not None
-            and replacement is not None
+            current is not None and replacement is not None
             and replaceable_capacity_blocked_preparation(current)
         )
-        if (
-            current is not None
-            and current["status"] not in HA_USB_TERMINAL_STATUSES
-            and not replaceable_block
-        ):
-            raise UpdaterV2Error("ha_usb_transaction_active")
+        V2StateStore(self.root).require_idle(allow_active="ha" if replaceable_block else None)
         if replacement is not None:
             replacement = validate_transaction_document(replacement)
             if replacement["phase"] not in {U0, U1}:

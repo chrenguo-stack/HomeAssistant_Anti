@@ -598,6 +598,7 @@ def test_terminal_transaction_archived_before_next_apply(tmp_path):
     store.write({
         "schema": m.TX_SCHEMA,
         "status": "COMMITTED",
+        "phase": "COMMITTED",
     })
     store.prepare_new()
     assert store.read() is None
@@ -636,6 +637,7 @@ def test_nonterminal_transaction_blocks_new_apply(tmp_path):
     store.write({
         "schema": m.TX_SCHEMA,
         "status": "APPLYING",
+        "phase": "AUTHORIZED",
     })
     with pytest.raises(
         m.UpdaterError,

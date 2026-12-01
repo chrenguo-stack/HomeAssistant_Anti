@@ -348,6 +348,7 @@ def test_ha_usb_store_blocks_nonterminal_generic_v2_transaction(tmp_path):
         {
             "schema": TX_SCHEMA_V2,
             "status": "APPLYING",
+            "phase": "AUTHORIZED",
         }
     )
     store = HaUsbStateStore(root)
