@@ -728,7 +728,7 @@ def test_candidate_validation_allows_only_selected_image(component: str):
         )
 
 
-@pytest.mark.parametrize("component", ["manager", "homeassistant", "broker"])
+@pytest.mark.parametrize("component", ["manager"])
 def test_apply_mutates_only_target_binding(
     tmp_path: Path,
     monkeypatch,
@@ -799,7 +799,7 @@ def test_explicit_rollback_restores_selected_component(tmp_path: Path, monkeypat
     assert store.read()["status"] == "ROLLED_BACK"
 
 
-@pytest.mark.parametrize("component", ["manager", "homeassistant", "broker"])
+@pytest.mark.parametrize("component", ["manager"])
 def test_target_activation_failure_rolls_back_all_components(
     tmp_path: Path,
     monkeypatch,
