@@ -407,15 +407,6 @@ class BrokerOtaEngine:
                   prepare_rejected_at_unix=int(time.time()))
         return self._public_result("prepare", self.store.write(tx))
 
-    def _finalize_unstarted_install(self, tx: dict[str, Any], failure_code: str) -> dict[str, Any]:
-        tx["phase"] = B10B
-        tx["status"] = "ROLLED_BACK"
-        tx["recovery_required"] = False
-        tx["failure_code"] = failure_code
-        tx["rolled_back_at_unix"] = int(time.time())
-        tx = self.store.write(tx)
-        return self._public_result("recover", tx)
-
     def install(
         self,
         *,
@@ -1033,23 +1024,13 @@ class BrokerOtaEngine:
                 raise UpdaterV2Error("broker_install_acceptance_unproven")
             try:
                 if phase == B4:
-                    # Stopped or unhealthy? Only skip rollback if predecessor is running AND HEALTHY
-                    observed = self.host.observe_state_v2()
-                    if (
-                        observed.get("application_state") == "running"
-                        and observed.get("health_state") == "HEALTHY"
-                        and observed["image_bindings"].get("broker") == tx["predecessor_image"]
-                    ):
-                        if self._monitoring_digest(observed["snapshot"], self_test=False) is not None:
-                            return self._finalize_unstarted_install(
-                                tx, "broker_revalidation_interrupted"
-                            )
-                        tx.update(phase=B9, status="RECOVERING", recovery_required=True,
-                                  rollback_step=VERIFYING_PREDECESSOR, failure_code="broker_revalidation_interrupted")
-                        return self._resume_predecessor(self.store.write(tx))
-                    return self._execute_rollback(
-                        tx, failure_code="broker_pre_cutover_interrupted"
+                    # B4 precedes the first stop and any target writes. Keep the
+                    # running predecessor and verify its exact identity through B9.
+                    tx.update(
+                        phase=B9, status="RECOVERING", recovery_required=True,
+                        rollback_step=VERIFYING_PREDECESSOR, failure_code="broker_revalidation_interrupted",
                     )
+                    return self._resume_predecessor(self.store.write(tx))
 
                 if phase in PRE_TARGET_WRITE_STOPPED_PHASES:
                     return self._execute_rollback(

@@ -61,7 +61,7 @@ _ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
     B2: frozenset({B3, B2R}),
     B2R: frozenset(),
     B3: frozenset({B4, B10B}),
-    B4: frozenset({B3, B5, B9, B10B}),
+    B4: frozenset({B3, B5, B9}),
     B5: frozenset({B6, B9, B10B}),
     B6: frozenset({B7, B9, B10B}),
     B7: frozenset({B8, B9}),

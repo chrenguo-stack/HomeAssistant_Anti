@@ -1549,72 +1549,115 @@ def test_recovery_systemd_units_and_deploy_manifest_cover_fresh_broker_devices()
     assert deploy.BROKER_CERT_LIFECYCLE_GUARD in deploy.GUARDS
 
 
-def test_b4_recovery_allows_b4_to_b9_and_requires_healthy_state(tmp_path: Path) -> None:
-    # 1. B4 interrupted while stopped -> must cleanly transition B4 -> B9 -> B10B (no transition error)
-    host1, store1, data1, target1, baseline1, tar1, run1 = _setup_fixture(tmp_path / "b4_stopped")
-    eng1 = BrokerOtaEngine(
-        host=host1, store=store1, policy=_FakePolicy(), broker_data_dir=data1,
-        expected_broker_owner=None, volatile_run_dir=run1,
+@pytest.mark.parametrize("stopped", [False, True])
+def test_b4_recovery_verifies_predecessor_before_finishing(tmp_path, stopped):
+    host, store, data, target, baseline, archive, run_dir = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data,
+        expected_broker_owner=None, volatile_run_dir=run_dir,
         acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
     )
-    assert eng1.prepare(target1, baseline1, tar1)["phase"] == B3
-    _accepted_install(store1)
-    host1.broker_running = False
-    host1.running = False
+    assert engine.prepare(target, baseline, archive)["phase"] == B3
+    _accepted_install(store)
+    host.running = host.broker_running = not stopped
 
-    res1 = eng1.advance_or_recover(pending_only=True)
-    assert res1["phase"] == B10B
-    assert res1["status"] == "ROLLED_BACK"
-    assert res1["error_code"] == "broker_pre_cutover_interrupted"
-    assert host1.broker_running is True and host1.running is True
+    result = engine.advance_or_recover(pending_only=True)
 
-    # 2. B4 interrupted while running BUT unhealthy -> must NOT finalize without rollback
-    host2, store2, data2, target2, baseline2, tar2, run2 = _setup_fixture(tmp_path / "b4_unhealthy")
-    orig_observe = host2.observe_state_v2
-    unhealthy = {"flag": True}
+    assert result["phase"] == B10B
+    assert result["status"] == "ROLLED_BACK"
+    assert result["error_code"] == "broker_revalidation_interrupted"
+    assert result["predecessor_health"] == {"verdict": "PASS", "reason": None}
+    assert store.read()["predecessor_monitoring_method"] == NATURAL_MONITORING_METHOD
+    assert host.running and host.broker_running
+    assert host.activate_calls == int(stopped)
+    assert host.quiesce_calls == 0
 
-    def _observe_unhealthy() -> dict[str, Any]:
-        obs = orig_observe()
-        if unhealthy["flag"] and host2.activate_calls == 0:
-            obs["health_state"] = "UNHEALTHY"
-        return obs
 
-    host2.observe_state_v2 = _observe_unhealthy  # type: ignore[method-assign]
-    eng2 = BrokerOtaEngine(
-        host=host2, store=store2, policy=_FakePolicy(), broker_data_dir=data2,
-        expected_broker_owner=None, volatile_run_dir=run2,
+@pytest.mark.parametrize(("fault", "verdict", "reason"), [
+    ("broker", "PROVEN_FAIL", "broker_predecessor_runtime_drift"),
+    ("manager", "PROVEN_FAIL", "broker_predecessor_peer_runtime_drift"),
+    ("http_503", "EVIDENCE_UNAVAILABLE", "broker_predecessor_health_unavailable"),
+    ("observation", "EVIDENCE_UNAVAILABLE", "broker_predecessor_observation_unavailable"),
+    ("monitoring", "EVIDENCE_UNAVAILABLE", "broker_predecessor_monitoring_unavailable"),
+])
+def test_b4_recovery_keeps_unverified_predecessor_open(tmp_path, monkeypatch, fault, verdict, reason):
+    host, store, data, target, baseline, archive, run_dir = _setup_fixture(tmp_path)
+
+    def new_engine():
+        return BrokerOtaEngine(
+            host=host, store=BrokerStateStore(store.root), policy=_FakePolicy(), broker_data_dir=data,
+            expected_broker_owner=None, volatile_run_dir=run_dir,
+            acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
+        )
+
+    assert new_engine().prepare(target, baseline, archive)["phase"] == B3
+    tx = _accepted_install(store)
+    tx["monitoring_baseline"] = {"method": NATURAL_MONITORING_METHOD, "sha256": "4" * 64}
+    store.write(tx)
+    observation = host.observe_state_v2
+    fault_active = True
+    monitoring_calls = []
+
+    def observe():
+        if fault_active and fault == "observation":
+            raise OSError("synthetic temporary observation failure")
+        observed = observation()
+        if fault_active and fault in {"broker", "manager"}:
+            observed["snapshot"]["runtime"][fault]["image_id"] = "sha256:" + "7" * 64
+        if fault_active and fault == "http_503":
+            observed["health_state"] = "CONVERGING"
+            observed["snapshot"]["homeassistant_http_status"] = 503
+        return observed
+
+    def monitoring(snapshot, *, self_test=False):
+        monitoring_calls.append(self_test)
+        return None if fault_active and fault == "monitoring" else "5" * 64
+
+    monkeypatch.setattr(host, "observe_state_v2", observe)
+    monkeypatch.setattr(host, "observe_broker_monitoring", monitoring)
+    data_bytes = (data / DYNSEC_FILENAME).read_bytes()
+
+    for _ in range(2):
+        pending = new_engine().advance_or_recover(pending_only=True)
+        assert (pending["phase"], pending["status"], pending["recovery_required"]) == (B9, "RECOVERING", True)
+        assert pending["predecessor_health"] == {"verdict": verdict, "reason": reason}
+
+    assert monitoring_calls == ([False, False] if fault == "monitoring" else [])
+    fault_active = False
+    finished = new_engine().advance_or_recover(pending_only=True)
+    assert (finished["phase"], finished["recovery_required"]) == (B10B, False)
+    assert finished["predecessor_health"] == {"verdict": "PASS", "reason": None}
+    assert store.read()["authorization_id_sha256"] == tx["authorization_id_sha256"]
+    assert store.read()["authorization_consumed"] is True
+    assert monitoring_calls[-1:] == [False]
+    assert host.quiesce_calls == host.activate_calls == 0
+    assert (data / DYNSEC_FILENAME).read_bytes() == data_bytes
+
+
+@pytest.mark.parametrize("has_natural_receipt", [False, True])
+def test_b4_recovery_reuses_qualified_monitoring_with_natural_priority(tmp_path, monkeypatch, has_natural_receipt):
+    host, store, data, target, baseline, archive, run_dir = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data,
+        expected_broker_owner=None, volatile_run_dir=run_dir,
         acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
     )
-    assert eng2.prepare(target2, baseline2, tar2)["phase"] == B3
-    _accepted_install(store2)
+    assert engine.prepare(target, baseline, archive)["phase"] == B3
+    tx = _accepted_install(store)
+    tx["monitoring_baseline"] = {"method": SELF_TEST_MONITORING_METHOD, "sha256": "4" * 64}
+    store.write(tx)
+    monitoring_calls = []
 
-    res2 = eng2.advance_or_recover(pending_only=True)
-    assert res2["phase"] == B10B
-    assert res2["error_code"] == "broker_pre_cutover_interrupted"
-    assert res2["rollback_step"] == "COMPLETED"
+    def monitoring(snapshot, *, self_test=False):
+        monitoring_calls.append(self_test)
+        return "5" * 64 if has_natural_receipt or self_test else None
 
-    # 3. B4 interrupted while running AND healthy -> fast pre-stop finalize (no service restart)
-    host3, store3, data3, target3, baseline3, tar3, run3 = _setup_fixture(tmp_path / "b4_healthy")
-    orig_observe3 = host3.observe_state_v2
-
-    def _observe_healthy() -> dict[str, Any]:
-        obs = orig_observe3()
-        obs["health_state"] = "HEALTHY"
-        return obs
-
-    host3.observe_state_v2 = _observe_healthy  # type: ignore[method-assign]
-    eng3 = BrokerOtaEngine(
-        host=host3, store=store3, policy=_FakePolicy(), broker_data_dir=data3,
-        expected_broker_owner=None, volatile_run_dir=run3,
-        acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds, require_root=False,
-    )
-    assert eng3.prepare(target3, baseline3, tar3)["phase"] == B3
-    _accepted_install(store3)
-
-    res3 = eng3.advance_or_recover(pending_only=True)
-    assert res3["phase"] == B10B
-    assert res3["error_code"] == "broker_revalidation_interrupted"
-    assert res3["rollback_step"] is None
+    monkeypatch.setattr(host, "observe_broker_monitoring", monitoring)
+    assert engine.advance_or_recover(pending_only=True)["phase"] == B10B
+    assert monitoring_calls == ([False] if has_natural_receipt else [False, True])
+    method = NATURAL_MONITORING_METHOD if has_natural_receipt else SELF_TEST_MONITORING_METHOD
+    assert store.read()["predecessor_monitoring_method"] == method
+    assert host.quiesce_calls == host.activate_calls == 0
 
 
 def test_broker_does_not_recover_an_install_without_persisted_acceptance(tmp_path):
