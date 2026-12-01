@@ -479,6 +479,15 @@ def test_broker_reboot_in_b7_boot_guard_blocks_and_autonomous_recovery_restores(
         calls.append(True)
         return engine
 
+    activate = host.activate_component
+
+    def guarded_activate(component):
+        assert host.binding == PRED_IMAGE
+        assert engine.check_broker_start() is True
+        assert engine.check_broker_start() is False
+        activate(component)
+
+    monkeypatch.setattr(host, "activate_component", guarded_activate)
     monkeypatch.setattr(broker_mod, "BrokerOtaEngine", bind_engine)
     assert recovery_startup.cli(argv) == 0
     assert calls == [True]
@@ -1157,3 +1166,67 @@ def test_broker_keeps_durable_commit_when_operation_result_fails(tmp_path, monke
     assert store.read()["status"] == "COMMITTED"
     assert host.binding == TARGET_IMAGE
     assert host.quiesce_calls == host.activate_calls == 1
+
+
+@pytest.fixture
+def guarded_broker_start(tmp_path):
+    host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(
+        host=host, store=store, policy=_FakePolicy(), broker_data_dir=data_dir,
+        expected_broker_owner=None, volatile_run_dir=run_dir, require_root=False,
+    )
+    engine.prepare(target, baseline, tar_path)
+    document = store.read()
+    for phase in (B4, B5, B6, B7):
+        document["phase"] = phase
+        document["target_writes_possible"] = phase == B7
+        store.write(document)
+    host.binding = TARGET_IMAGE
+    return host, engine, document
+
+
+def test_broker_live_permit_requires_matching_binding_image_and_transaction(guarded_broker_start):
+    host, engine, document = guarded_broker_start
+    with engine._controlled_broker_start_window({**document, "transaction_id_sha256": "9" * 64}):
+        assert engine.check_broker_start() is False
+
+    with engine._controlled_broker_start_window(document):
+        host.binding = PRED_IMAGE
+        assert engine.check_broker_start() is False
+        host.binding = TARGET_IMAGE
+        host.images[TARGET_IMAGE] = "sha256:" + "a" * 64
+        assert engine.check_broker_start() is False
+        host.images[TARGET_IMAGE] = TARGET_ID
+        assert engine.check_broker_start() is True
+        assert engine.check_broker_start() is False
+
+
+def test_broker_sigkill_leaves_a_file_without_start_authority(guarded_broker_start):
+    import multiprocessing
+    import signal
+
+    _, engine, document = guarded_broker_start
+    context = multiprocessing.get_context("fork")
+    ready = context.Event()
+
+    def hold():
+        with engine._controlled_broker_start_window(document):
+            ready.set()
+            signal.pause()
+
+    process = context.Process(target=hold)
+    process.start()
+    try:
+        assert ready.wait(5)
+        assert engine._start_token_path.is_file()
+        process.kill()
+        process.join(5)
+        assert process.exitcode == -signal.SIGKILL
+        assert engine._start_token_path.is_file()
+        assert engine.check_broker_start() is False
+        with engine._controlled_broker_start_window(document):
+            assert engine.check_broker_start() is True
+    finally:
+        if process.is_alive():
+            process.kill()
+            process.join(5)

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import copy
+import fcntl
 import os
+import stat
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -48,7 +50,7 @@ from n3w_t1_core_updater_broker_state import (
     new_broker_transaction,
     record_capacity_event,
 )
-from n3w_t1_core_updater_common import UpdaterError
+from n3w_t1_core_updater_common import IMAGE_ID, UpdaterError
 from n3w_t1_core_updater_components import adapter_for
 from n3w_t1_core_updater_host import LocalHost
 from n3w_t1_core_updater_v2_common import (
@@ -116,37 +118,89 @@ class BrokerOtaEngine:
     def _start_token_path(self) -> Path:
         return self.volatile_run_dir / START_TOKEN_FILENAME
 
-    @contextmanager
-    def _controlled_broker_start_window(self, tx_id: str) -> Iterator[None]:
-        """Write a volatile /run token that automatically disappears across real reboot."""
-        self.volatile_run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        token_path = self._start_token_path
-        token_path.write_text(tx_id + "\n", encoding="utf-8")
-        os.chmod(token_path, 0o600)
-        try:
-            yield
-        finally:
-            token_path.unlink(missing_ok=True)
+    @staticmethod
+    def _start_binding(tx: dict[str, Any]) -> dict[str, str] | None:
+        if tx["phase"] == B7 and tx["target_writes_possible"]:
+            reference, image_id = tx["target_image"], tx["target_runtime_image_id"]
+        elif tx["phase"] == B9 and tx.get("rollback_step") == "STARTING_PREDECESSOR":
+            reference, image_id = tx["predecessor_image"], tx["predecessor_image_id"]
+        else:
+            return None
+        if not isinstance(image_id, str) or IMAGE_ID.fullmatch(image_id) is None:
+            return None
+        return {
+            "transaction_id": tx["transaction_id_sha256"], "phase": tx["phase"],
+            "reference": reference, "image_id": image_id,
+        }
 
-    def _has_valid_start_token(self, tx_id: str) -> bool:
-        path = self._start_token_path
-        if path.is_symlink() or not path.is_file():
-            return False
+    @contextmanager
+    def _start_permit_descriptor(self, flags: int) -> Iterator[int]:
+        directory = self.volatile_run_dir.lstat()
+        if (
+            not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid()
+            or directory.st_mode & 0o077
+        ):
+            raise UpdaterV2Error("broker_start_permit_directory_invalid")
+        fd = os.open(self._start_token_path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         try:
-            return path.read_text(encoding="utf-8").strip() == tx_id
-        except OSError:
+            entry = os.fstat(fd)
+            if (
+                not stat.S_ISREG(entry.st_mode) or stat.S_IMODE(entry.st_mode) != 0o600
+                or entry.st_uid != os.geteuid() or entry.st_nlink != 1
+            ):
+                raise UpdaterV2Error("broker_start_permit_invalid")
+            yield fd
+        finally:
+            os.close(fd)
+
+    @contextmanager
+    def _controlled_broker_start_window(self, tx: dict[str, Any]) -> Iterator[None]:
+        binding = self._start_binding(tx)
+        if binding is None:
+            raise UpdaterV2Error("broker_start_permit_not_admitted")
+        self.volatile_run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with self._start_permit_descriptor(os.O_RDWR | os.O_CREAT) as fd:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            payload = canonical(binding)
+            os.ftruncate(fd, 0)
+            if os.write(fd, payload) != len(payload):
+                raise UpdaterV2Error("broker_start_permit_write_incomplete")
+            try:
+                yield
+            finally:
+                self._start_token_path.unlink(missing_ok=True)
+
+    def _take_live_start_permit(self, binding: dict[str, str]) -> bool:
+        try:
+            with self._start_permit_descriptor(os.O_RDONLY) as fd:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    expected = canonical(binding)
+                    if os.pread(fd, len(expected) + 1, 0) != expected:
+                        return False
+                    if not os.path.samestat(os.fstat(fd), self._start_token_path.lstat()):
+                        return False
+                    self._start_token_path.unlink()
+                    return True
+        except (OSError, UpdaterV2Error):
             return False
+        return False
 
     def check_broker_start(self) -> bool:
-        """Systemd ExecCondition boot-guard for n3wfc4-broker-activation.service."""
+        """Allow a guarded start only while its controlling process is active."""
         tx = self.store.read()
-        if tx is None:
+        if tx is None or tx["status"] in BROKER_TERMINAL_STATUSES or tx["phase"] not in BOOT_GUARD_PHASES:
             return True
-        if tx["status"] in BROKER_TERMINAL_STATUSES:
-            return True
-        if tx["phase"] not in BOOT_GUARD_PHASES:
-            return True
-        return self._has_valid_start_token(tx["transaction_id_sha256"])
+        binding = self._start_binding(tx)
+        if binding is None:
+            return False
+        if (
+            self.host.component_binding_v2("broker") != binding["reference"]
+            or self.host.image_id(binding["reference"]) != binding["image_id"]
+        ):
+            return False
+        return self._take_live_start_permit(binding)
 
     def check_cert_lifecycle_allowed(self) -> bool:
         """Systemd ExecCondition mutual-exclusion guard for broker-certificate-lifecycle."""
@@ -455,7 +509,7 @@ class BrokerOtaEngine:
             tx["phase"] = B7
             tx = self.store.write(tx)
 
-            with self._controlled_broker_start_window(tx["transaction_id_sha256"]):
+            with self._controlled_broker_start_window(tx):
                 self.host.activate_component("broker")
 
             # B8: Run V1.3 Section 6 Broker acceptance & negative security boundary checks
@@ -651,10 +705,10 @@ class BrokerOtaEngine:
                     tx["predecessor_image"],
                 )
 
-        # Step 4: Start predecessor Broker + Services under controlled volatile start token
+        # Step 4: Start predecessor Broker + Services under controlled live start permit
         tx["rollback_step"] = "STARTING_PREDECESSOR"
         tx = self.store.write(tx)
-        with self._controlled_broker_start_window(tx["transaction_id_sha256"]):
+        with self._controlled_broker_start_window(tx):
             self.host.activate_component("broker")
 
         # Step 5: Verify predecessor Broker + Services healthy
