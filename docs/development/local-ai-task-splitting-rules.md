@@ -34,9 +34,9 @@
 | 操作系统 | Ubuntu 24.04（x86_64） |
 | 用户与仓库 | VM 普通用户，仓库位于 `$HOME/<owner>/<repo>` |
 | Python | 3.12（与 CI 和 T1 侧 Python 3.12+ 更接近） |
-| 主虚拟环境 | `<repo>/.venv`：`greenhouse-manager[dev,pairing,bootstrap,physical-handoff]`，`cryptography` 遵守 `<50` 约束 |
+| 主虚拟环境 | `<repo>/.venv`：`greenhouse-manager[dev,pairing,bootstrap,physical-handoff]` 与 `greenhouse-simulator[dev]`，`cryptography` 遵守 `<50` 约束 |
 | ESPHome | 独立虚拟环境 `<repo>/.venv-esphome`，入口 `~/.local/bin/esphome`；与主环境隔离，因 ESPHome 依赖 `cryptography>=50` |
-| Docker | 可用；需项目网络规则放行镜像仓库及 CDN 重定向域名（Docker Hub：`registry-1.docker.io`、`auth.docker.io`、`production.cloudfront.docker.com`；GHCR：`ghcr.io`、`pkg-containers.githubusercontent.com`）后才能拉取镜像 |
+| Docker 与 ARM64 交叉构建 | 预装 `docker-ce` + `docker-buildx-plugin`；通过 `tonistiigi/binfmt --install arm64` 注册 `qemu-aarch64` 并启用 `multi-arch-builder`（支持 `linux/amd64`、`linux/arm64`）；需项目网络规则放行镜像仓库及 CDN 重定向域名（Docker Hub：`registry-1.docker.io`、`auth.docker.io`、`production.cloudfront.docker.com`；GHCR：`ghcr.io`、`pkg-containers.githubusercontent.com`） |
 | 环境初始化 | 项目级 `$HOME/env-setup.sh`，幂等、非交互，新 VM 自动执行（依赖 PyPI：`pypi.org`、`files.pythonhosted.org`） |
 | 持久性 | `/home` 保留；`/`（系统包等）可能在 VM 休眠后重置，由 `env-setup.sh` 恢复 |
 | 网络 | 受项目网络规则限制；**不能且不得**访问用户局域网中的 T1、实板或其他内网设备 |
@@ -47,6 +47,8 @@
 - Ruff 与 pytest（`tests/tools` 全量约 2000+ 用例，约 2.5 分钟）；
 - greenhouse-manager 与 simulator 测试；
 - ESPHome 命令可用（`config`/编译按变更范围执行）；
+- 隔离 Docker 集成预检（已验证 Docker Hub 与 GHCR 镜像拉取及隔离运行时测试）；
+- `linux/arm64` 交叉架构容器构建与模拟运行（`qemu-aarch64` + Buildx `multi-arch-builder`）；
 - 确定性构建产物（如 `ha-recovery.pyz`、manifest）的离线重建与 SHA-256 核对。
 
 ### 2.2 L3 用户 Mac（实机终端与本地编译备选）
@@ -338,11 +340,11 @@ Board/T1 live passed/pending
 1. 默认在 L1 完成开发、测试和编译，不把可在 L1 完成的工作转交给用户；
 2. 修改代码前区分 L1、CI 和实机三层测试；
 3. 对可安全并行的工作明确拆分；
-4. 新对话或 VM 恢复后先确认 `env-setup.sh` 环境可用；
-5. 重型测试在后台运行期间继续不冲突工作；
+4. 新对话、VM 恢复或执行测试/构建前，先确认 `.venv`（及涉及 T1 镜像时的 `linux/arm64` Buildx）已就绪，必要时先运行 `env-setup.sh`；
+5. 重型测试或 ARM64 构建在后台运行期间继续不冲突工作；
 6. 失败时先定位首个根因，不立即推送试错；
-7. 通过后尽量一次推送，并及时把有价值成果同步到 GitHub；
-8. 明确 Docker required gate、T1 和实板任务不可被 L1 替代；
+7. 通过后尽量一次推送，并及时把有价值成果与测试证据同步到 GitHub；
+8. 明确 Docker required gate、T1 和实板任务不可被 L1 替代；遇到 L1 不可达的物理设备（T1 / ESP32-C6 实板）边界时，必须直接停止在实机边界并转交用户通过 Mac 执行，不得绕过网络边界或硬跑制造假失败；
 9. 需要实机时只给用户一条符合第 10 节的命令；
 10. 每轮只汇报增量结果、剩余 gate 和是否需要用户操作；
 11. 达到完成条件后停止扩展。
@@ -352,9 +354,9 @@ Board/T1 live passed/pending
 ### 开始前
 
 - [ ] 已确认唯一目标和文件范围
-- [ ] 已确认 L1 环境可用（必要时运行 `env-setup.sh`）
+- [ ] 已确认 L1 的 `.venv`（及必要时的 ARM64 Buildx）已就绪（必要时运行 `env-setup.sh`）
 - [ ] 已从最新目标分支创建任务分支
-- [ ] 已区分 L1、CI、实机任务
+- [ ] 已区分 L1、CI、实机任务；不可达物理目标不硬跑
 - [ ] 已识别可并行工作包
 - [ ] 已确认安全边界
 
