@@ -26,7 +26,7 @@ import n3w_t1_core_updater_ha_mounted_media as mounted_media
 import n3w_t1_core_updater_ha_recovery_startup as recovery_startup
 import n3w_t1_core_updater_ha_usb as ha_usb_mod
 from n3w_t1_core_updater_ha_acceptance import (
-    HA_ACCEPTANCE_CHECKS, NATURAL_MONITORING_METHOD, HaAcceptanceEvidence, LocalHaAcceptanceObserver,
+    HA_ACCEPTANCE_CHECKS, NATURAL_MONITORING_METHOD, SELF_TEST_MONITORING_METHOD, HaAcceptanceEvidence, LocalHaAcceptanceObserver,
 )
 from n3w_t1_core_updater_ha_backup import (
     BACKUP_ARCHIVE_NAME,
@@ -1159,9 +1159,14 @@ def _exercise_target_import(tmp_path, monkeypatch, capsys, fault, *, single_imag
                 INSERT INTO registrations VALUES ('fixture-node', 'fixture-assignment', 1, NULL);
                 """
             )
+        def capture_monitoring_baseline(_):
+            if fault == "accept_fallback":
+                raise UpdaterV2Error("ha_usb_natural_monitoring_baseline_unavailable")
+            return "1" * 64
+
         observer = LocalHaAcceptanceObserver(
             SimpleNamespace(
-                capture_baseline=lambda _: "1" * 64,
+                capture_baseline=capture_monitoring_baseline,
                 observe=lambda *_args, **_kwargs: HaAcceptanceEvidence(
                     {
                         "accept_failed": "PROVEN_FAIL", "accept_fallback": "EVIDENCE_UNAVAILABLE",
@@ -1682,7 +1687,9 @@ def _exercise_target_import(tmp_path, monkeypatch, capsys, fault, *, single_imag
                 assert projected["error_code"] == result["failure_code"]
         if fault == "accept_fallback":
             assert self_tests == [CURRENT, TARGET]
-            assert result["target_acceptance"]["monitoring_fallback_sha256"] == "c" * 64
+            assert result["target_acceptance"]["monitoring_method"] == SELF_TEST_MONITORING_METHOD
+            assert result["target_acceptance"]["baseline"]["monitoring_path"] == "c" * 64
+            assert "monitoring_fallback_sha256" not in result["target_acceptance"]
             assert result["target_acceptance"]["receipt"]["observations"]["monitoring_path"] == "c" * 64
             result["target_acceptance"]["monitoring_fallback_sha256"] = "invalid"
             with pytest.raises(UpdaterV2Error, match="target_acceptance_invalid"):

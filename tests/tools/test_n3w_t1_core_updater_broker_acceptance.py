@@ -226,6 +226,44 @@ def _snapshot(image_ref: str = "local/n3w-mosquitto:2.1.4-abcdef01") -> tuple[di
     return snap, peers
 
 
+@pytest.mark.parametrize("peer_drift", [False, True])
+def test_broker_503_preserves_uncertainty_without_masking_peer_drift(tmp_path, monkeypatch, peer_drift):
+    import n3w_t1_core_updater_broker_acceptance as broker_acceptance
+
+    data = _make_broker_dir(tmp_path)
+    snapshot, peers = _snapshot()
+    snapshot["homeassistant_http_status"] = 503
+    if peer_drift:
+        snapshot["runtime"]["manager"] = {**peers["manager"], "image_id": "sha256:" + "f" * 64}
+    hostname_mismatch = MqttProbeResult(False, error_code="tls_cert_verification_failed", hostname_mismatch=True)
+    tls_rejected = MqttProbeResult(False, 135, "TLSv1.3", "mqtt_connack_rejected:135")
+    plain_rejected = MqttProbeResult(False, 135, None, "mqtt_connack_rejected:135")
+    monkeypatch.setattr(
+        broker_acceptance, "collect_broker_boundary_probes",
+        lambda **_: (hostname_mismatch, tls_rejected, plain_rejected, plain_rejected),
+    )
+    report = evaluate_broker_acceptance(
+        snapshot=snapshot,
+        expected_image_ref=snapshot["runtime"]["broker"]["image_ref"],
+        expected_image_id=snapshot["runtime"]["broker"]["image_id"],
+        expected_runtime_contract_sha256="c" * 64,
+        expected_network_mode="default",
+        expected_peer_runtime=peers,
+        expected_docker_volumes=[],
+        observed_docker_volumes=[],
+        broker_residue_containers=[],
+        port_1883_endpoints=["127.0.0.1:1883"],
+        ingress_guard_active=True,
+        expected_dynsec_summary=parse_dynsec_summary(data / DYNSEC_FILENAME),
+        broker_data_dir=data,
+        expected_owner=None,
+        ha_credentials=MqttCredentials("ha", "fixture", "formal-ha"),
+        manager_credentials=MqttCredentials("manager", "fixture", "formal-manager"),
+    )
+    assert report["verdict"] == ("PROVEN_FAIL" if peer_drift else "EVIDENCE_UNAVAILABLE")
+    assert report["failed_checks"] == ["application_and_peer_continuity"]
+
+
 def test_broker_acceptance_passes_all_8_core_gates_and_leaks_zero_secrets(tmp_path: Path) -> None:
     ca_cert, srv_cert, srv_key = _generate_tls_materials(tmp_path, san_dns="armbian")
     data_dir = _make_broker_dir(tmp_path)

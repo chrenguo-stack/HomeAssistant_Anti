@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from n3w_t1_core_updater_common import IMAGE_ID
+from n3w_t1_core_updater_ha_acceptance import MONITORING_METHODS
 from n3w_t1_core_updater_v2_common import (
     IMAGE_PREFIXES,
     SHA256,
@@ -244,11 +245,28 @@ def validate_broker_transaction(document: Any) -> dict[str, Any]:
     ):
         raise UpdaterV2Error("broker_tx_acceptance_budget_invalid")
 
+    if "monitoring_baseline" in document:
+        monitoring = document["monitoring_baseline"]
+        if (
+            not isinstance(monitoring, dict)
+            or set(monitoring) != {"method", "sha256"}
+            or monitoring["method"] not in MONITORING_METHODS
+            or not _is_sha256(monitoring["sha256"])
+            or phase in {B0, B1, B2, B2R, B3}
+            or not broker_install_accepted(document)
+        ):
+            raise UpdaterV2Error("broker_tx_monitoring_baseline_invalid")
+
     if "predecessor_start_boot" in document and not _is_sha256(document["predecessor_start_boot"]):
         raise UpdaterV2Error("broker_tx_predecessor_start_boot_invalid")
     if (
         "predecessor_monitoring_sha256" in document
         and (phase != B10B or not _is_sha256(document["predecessor_monitoring_sha256"]))
+    ):
+        raise UpdaterV2Error("broker_tx_predecessor_monitoring_invalid")
+    if "predecessor_monitoring_method" in document and (
+        document["predecessor_monitoring_method"] not in MONITORING_METHODS
+        or not _is_sha256(document.get("predecessor_monitoring_sha256"))
     ):
         raise UpdaterV2Error("broker_tx_predecessor_monitoring_invalid")
     if "predecessor_health" in document:
@@ -444,6 +462,11 @@ class BrokerStateStore:
             existing["transaction_id_sha256"] == validated["transaction_id_sha256"]
         ):
             validate_transition(existing["phase"], validated["phase"])
+            if (
+                "monitoring_baseline" in existing
+                and validated.get("monitoring_baseline") != existing["monitoring_baseline"]
+            ):
+                raise UpdaterV2Error("broker_tx_monitoring_baseline_changed")
         validated["updated_at_unix"] = int(time.time())
         self._ensure_root()
         payload = json.dumps(validated, sort_keys=True, indent=2) + "\n"

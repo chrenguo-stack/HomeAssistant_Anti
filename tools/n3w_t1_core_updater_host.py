@@ -855,8 +855,16 @@ class LocalHost:
             ("docker", "exec", container_id, "python3", "-I", "-c", READ_HA_RECEIPTS), timeout=5,
         ).stdout
 
-    def observe_broker_monitoring(self, snapshot: dict[str, Any]) -> str | None:
-        """Return fresh natural telemetry evidence from the exact sampled services."""
+    def _request_ha_monitoring_self_test(self, container_id: str, challenge: str, started_ns: int) -> None:
+        from n3w_t1_core_updater_ha_monitoring_evidence import REQUEST_MANAGER_SELF_TEST
+
+        self._run((
+            "docker", "exec", container_id, "python3", "-I", "-c", REQUEST_MANAGER_SELF_TEST,
+            challenge, str(started_ns),
+        ), timeout=5)
+
+    def observe_broker_monitoring(self, snapshot: dict[str, Any], *, self_test: bool = False) -> str | None:
+        """Return a fresh receipt from the exact sampled services."""
         from n3w_t1_core_updater_ha_monitoring_evidence import LocalHaMonitoringEvidence
 
         service = snapshot["compose_render"]["services"]["manager"]
@@ -881,8 +889,10 @@ class LocalHost:
 
         observer = LocalHaMonitoringEvidence(
             system_id, replay_root / Path(replay_path).name, bound_runtime, self._read_ha_receipts,
+            self._request_ha_monitoring_self_test if self_test else None,
         )
-        return observer.observe({}, fallback=False).sha256
+        evidence = observer.run_self_test() if self_test else observer.observe({}, fallback=False)
+        return evidence.sha256 if evidence.verdict == "PASS" else None
 
     def observe_state_v2(self) -> dict[str, Any]:
         return self._observe_state_v2(self.observe_v2)

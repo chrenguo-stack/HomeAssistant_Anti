@@ -34,6 +34,7 @@ from n3w_t1_core_updater_broker_state import (
     BrokerStateStore,
 )
 from n3w_t1_core_updater_common import UpdaterError
+from n3w_t1_core_updater_ha_acceptance import NATURAL_MONITORING_METHOD, SELF_TEST_MONITORING_METHOD
 from n3w_t1_core_updater_host import EXPECTED_LISTENERS
 from n3w_t1_core_updater_v2_common import (
     A1_CLASSIFICATION_SHA256,
@@ -163,7 +164,7 @@ class _FakeBrokerHost:
             },
         }
 
-    def observe_broker_monitoring(self, snapshot: dict[str, Any]) -> str | None:
+    def observe_broker_monitoring(self, snapshot: dict[str, Any], *, self_test: bool = False) -> str | None:
         return "5" * 64
 
     def observe_state_v2(self) -> dict[str, Any]:
@@ -959,7 +960,7 @@ def test_broker_b9_proven_drift_keeps_recovery_open_without_mutation(broker_roll
 
 
 @pytest.mark.parametrize("missing_on", ["predecessor", "target"])
-def test_broker_requires_natural_monitoring_before_stop_and_target_commit(
+def test_broker_requires_qualified_monitoring_before_stop_and_target_commit(
     tmp_path, monkeypatch, missing_on,
 ):
     host, store, data, target, baseline, archive, run_dir = _setup_fixture(tmp_path)
@@ -969,8 +970,13 @@ def test_broker_requires_natural_monitoring_before_stop_and_target_commit(
         credentials_loader=_dummy_creds, require_root=False,
     )
 
-    def observe(snapshot):
+    self_tests = []
+
+    def observe(snapshot, *, self_test=False):
         binding = snapshot["image_bindings"]["broker"]
+        if self_test:
+            self_tests.append(binding)
+            return None
         missing = PRED_IMAGE if missing_on == "predecessor" else TARGET_IMAGE
         return None if binding == missing else "5" * 64
 
@@ -981,15 +987,18 @@ def test_broker_requires_natural_monitoring_before_stop_and_target_commit(
         confirmation=APPLY_CONFIRMATION_V2,
     )
     if missing_on == "predecessor":
-        with pytest.raises(UpdaterV2Error, match="broker_predecessor_natural_monitoring_unavailable"):
+        with pytest.raises(UpdaterV2Error, match="broker_predecessor_monitoring_unavailable"):
             engine.install(**install)
         tx = store.read()
         assert tx["phase"] == B3 and tx["authorization_consumed"] is False
         assert host.quiesce_calls == host.activate_calls == 0
+        assert "monitoring_baseline" not in tx and self_tests == [PRED_IMAGE]
     else:
         result = engine.install(**install)
         assert result["phase"] == B8 and result["acceptance_verdict"] == "EVIDENCE_UNAVAILABLE"
-        assert store.read()["last_acceptance_report"]["failed_checks"] == ["natural_monitoring_path"]
+        assert store.read()["last_acceptance_report"]["failed_checks"] == ["monitoring_path"]
+        assert store.read()["monitoring_baseline"]["method"] == NATURAL_MONITORING_METHOD
+        assert not self_tests
 
 
 def test_broker_predecessor_needs_fresh_monitoring_without_replaying_restore(
@@ -998,16 +1007,91 @@ def test_broker_predecessor_needs_fresh_monitoring_without_replaying_restore(
     fixture = broker_rollback_fixture
     assert fixture.install()["phase"] == B9
     fixture.observations["health"] = "HEALTHY"
-    monkeypatch.setattr(fixture.host, "observe_broker_monitoring", lambda _: None)
+    monkeypatch.setattr(fixture.host, "observe_broker_monitoring", lambda *_, **__: None)
     result = fixture.engine().advance_or_recover(pending_only=True)
     assert result["predecessor_health"] == {
-        "verdict": "EVIDENCE_UNAVAILABLE", "reason": "broker_predecessor_natural_monitoring_unavailable",
+        "verdict": "EVIDENCE_UNAVAILABLE", "reason": "broker_predecessor_monitoring_unavailable",
     }
     assert fixture.restore_calls == [True]
     assert fixture.host.quiesce_calls == fixture.host.activate_calls == 2
-    monkeypatch.setattr(fixture.host, "observe_broker_monitoring", lambda _: "6" * 64)
+    monkeypatch.setattr(fixture.host, "observe_broker_monitoring", lambda *_, **__: "6" * 64)
     assert fixture.engine().advance_or_recover()["phase"] == B10B
     assert fixture.store.read()["predecessor_monitoring_sha256"] == "6" * 64
+
+
+@pytest.mark.parametrize("finish", ["target_self_test", "target_natural", "rollback"])
+def test_broker_quiet_monitoring_stays_qualified_after_process_restart(tmp_path, monkeypatch, finish):
+    import n3w_t1_core_updater_broker as broker
+
+    host, store, data, target, baseline, archive, run_dir = _setup_fixture(tmp_path)
+    now = 1000
+    ready = False
+    requests = []
+    monkeypatch.setattr(broker.time, "time", lambda: now)
+
+    def observe(snapshot, *, self_test=False):
+        binding = snapshot["image_bindings"]["broker"]
+        if not self_test:
+            return "6" * 64 if ready and finish == "target_natural" else None
+        requests.append(binding)
+        if not host.quiesce_calls:
+            assert store.read()["phase"] == B3
+            assert store.read()["authorization_consumed"] is False
+            return "4" * 64
+        return "5" * 64 if ready else None
+
+    monkeypatch.setattr(host, "observe_broker_monitoring", observe)
+
+    def engine():
+        return BrokerOtaEngine(
+            host=host, store=BrokerStateStore(store.root), policy=_FakePolicy(), broker_data_dir=data,
+            expected_broker_owner=None, volatile_run_dir=run_dir, credentials_loader=_dummy_creds,
+            require_root=False, acceptance_fn=_fail_acceptance if finish == "rollback" else _pass_acceptance,
+        )
+
+    assert engine().prepare(target, baseline, archive)["phase"] == B3
+    result = engine().install(
+        authorization_id="N3W_T1_CORE_UPDATER_BROKER_QUIET_MONITORING",
+        confirmation=APPLY_CONFIRMATION_V2,
+    )
+    tx = store.read()
+    assert tx["monitoring_baseline"] == {"method": SELF_TEST_MONITORING_METHOD, "sha256": "4" * 64}
+    with pytest.raises(UpdaterV2Error, match="broker_tx_monitoring_baseline_changed"):
+        store.write({**tx, "monitoring_baseline": {"method": NATURAL_MONITORING_METHOD, "sha256": "9" * 64}})
+
+    if finish == "rollback":
+        assert result["phase"] == B9
+        assert result["predecessor_health"]["verdict"] == "EVIDENCE_UNAVAILABLE"
+        assert requests == [PRED_IMAGE, PRED_IMAGE]
+        (data / "restored-predecessor-data").write_bytes(b"new protected data")
+    else:
+        assert result["phase"] == B8
+        assert result["acceptance_verdict"] == "EVIDENCE_UNAVAILABLE"
+        assert requests == [PRED_IMAGE, TARGET_IMAGE]
+        now = result["acceptance_next_attempt_at_unix"]
+
+    ready = True
+    result = engine().advance_or_recover(pending_only=True)
+    tx = store.read()
+    if finish == "rollback":
+        assert result["phase"] == B10B
+        assert tx["predecessor_monitoring_method"] == SELF_TEST_MONITORING_METHOD
+        assert tx["predecessor_monitoring_sha256"] == "5" * 64
+        assert host.activate_calls == host.quiesce_calls == 2
+        assert requests == [PRED_IMAGE, PRED_IMAGE, PRED_IMAGE]
+        assert (data / "restored-predecessor-data").read_bytes() == b"new protected data"
+    else:
+        assert result["phase"] == B10A
+        proof = tx["last_acceptance_report"]["checks"]["monitoring_path"]
+        if finish == "target_natural":
+            assert proof == {"pass": True, "verdict": "PASS", "method": NATURAL_MONITORING_METHOD,
+                             "evidence_sha256": "6" * 64}
+            assert requests == [PRED_IMAGE, TARGET_IMAGE]
+        else:
+            assert proof == {"pass": True, "verdict": "PASS", "method": SELF_TEST_MONITORING_METHOD,
+                             "evidence_sha256": "5" * 64}
+            assert requests == [PRED_IMAGE, TARGET_IMAGE, TARGET_IMAGE]
+        assert host.activate_calls == host.quiesce_calls == 1
 
 
 def test_broker_b8_transient_retry_recovers_to_committed(tmp_path, monkeypatch):

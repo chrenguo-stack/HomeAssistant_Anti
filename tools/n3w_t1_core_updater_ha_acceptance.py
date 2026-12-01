@@ -74,27 +74,14 @@ class LocalHaAcceptanceObserver:
         except UpdaterV2Error:
             if self.self_test is None:
                 raise
-            monitoring_sha256 = None
-        fallback_sha256 = None
-        if self.self_test is not None:
-            # Qualify the fallback while the previous services are still running.
             evidence = self.run_monitoring_self_test()
             if (
                 evidence.verdict != "PASS" or not isinstance(evidence.sha256, str)
                 or SHA256.fullmatch(evidence.sha256) is None
             ):
-                if monitoring_sha256 is None:
-                    raise UpdaterV2Error("ha_usb_monitoring_fallback_unavailable")
-                # V1.3: a valid natural baseline is sufficient to proceed. The
-                # unqualified fallback is simply not recorded, so it can never
-                # be used for target acceptance or rollback judgement.
-                method = NATURAL_MONITORING_METHOD
-            elif monitoring_sha256 is None:
-                monitoring_sha256 = evidence.sha256
-                method = SELF_TEST_MONITORING_METHOD
-            else:
-                method = NATURAL_MONITORING_METHOD
-                fallback_sha256 = evidence.sha256
+                raise UpdaterV2Error("ha_usb_monitoring_fallback_unavailable")
+            monitoring_sha256 = evidence.sha256
+            method = SELF_TEST_MONITORING_METHOD
         return HaAcceptanceBaseline(
             checks={
                 "monitoring_path": monitoring_sha256,
@@ -102,7 +89,6 @@ class LocalHaAcceptanceObserver:
             },
             data_sample=sample,
             monitoring_method=method,
-            monitoring_fallback_sha256=fallback_sha256,
         )
 
     def observe(self, transaction: dict[str, Any], check: str, *, fallback: bool) -> HaAcceptanceEvidence:

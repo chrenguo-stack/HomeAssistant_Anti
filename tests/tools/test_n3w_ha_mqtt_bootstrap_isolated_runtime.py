@@ -769,8 +769,34 @@ def _probe_activity(broker_name: str) -> tuple[dict[str, tuple[int, int]], bool]
     return connections, probe_writes
 
 
-def _assert_broker_probe_noninterference(manager_name, broker_name, ha_name, replay_db):
+def _assert_broker_probe_noninterference(manager_name, broker_name, ha_name, replay_db, monkeypatch):
+    from n3w_t1_core_updater_host import MANAGER_DATA_BINDS, MANAGER_DATA_PATHS, LocalHost
+
+    evidence = _monitoring_evidence(manager_name, broker_name, ha_name, replay_db)
+    host = LocalHost()
+    monkeypatch.setattr(host, "_runtime", evidence.runtime)
+    for target in MANAGER_DATA_BINDS:
+        monkeypatch.setitem(MANAGER_DATA_BINDS, target, replay_db.parent.parent / Path(target).name)
+    snapshot = {
+        "runtime": {name: evidence.runtime(name) for name in ("manager", "broker", "homeassistant")},
+        "compose_render": {"services": {"manager": {
+            "environment": {"GH_SYSTEM_ID": SYSTEM_ID,
+                            "GH_N3W_REPLAY_DB_PATH": MANAGER_DATA_PATHS["GH_N3W_REPLAY_DB_PATH"]},
+            "volumes": [{"type": "bind", "source": str(source), "target": target}
+                        for target, source in MANAGER_DATA_BINDS.items()],
+        }}},
+    }
+    initial_connections, _ = _probe_activity(broker_name)
+    assert all(connected > 0 for connected, _ in initial_connections.values())
+    assert host.observe_broker_monitoring(snapshot) is None
+    qualified = host.observe_broker_monitoring(snapshot, self_test=True)
+    assert qualified is not None and len(qualified) == 64
+    assert _probe_activity(broker_name)[0] == initial_connections
+
+    replay_db.parent.mkdir()
     sequence = _assert_natural_monitoring(manager_name, broker_name, ha_name, replay_db)
+    natural = host.observe_broker_monitoring(snapshot)
+    assert natural is not None and len(natural) == 64 and natural != qualified
     before_history = _recorder_states(ha_name, [24.5])
     before_retained = _retained_telemetry(broker_name)
     assert json.loads(before_retained)["measurements"]["air_temperature_c"] == 24.5
@@ -798,7 +824,7 @@ def _assert_broker_probe_noninterference(manager_name, broker_name, ha_name, rep
 
 
 def test_exact_homeassistant_image_bootstrap_and_recreate(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     token = uuid.uuid4().hex[:12]
     broker_name = f"n3w-ha-bootstrap-broker-{token}"
@@ -1112,7 +1138,7 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
         if manager_image is not None:
             _assert_monitoring_self_test(manager_name, broker_name, ha_name)
             _assert_broker_probe_noninterference(
-                manager_name, broker_name, ha_name, tmp_path / "manager-replay-snapshot.sqlite3",
+                manager_name, broker_name, ha_name, tmp_path / "n3w" / "replay.sqlite3", monkeypatch,
             )
     finally:
         if manager_image is not None:

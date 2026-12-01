@@ -506,7 +506,7 @@ def evaluate_broker_acceptance(
     check(
         "application_and_peer_continuity",
         peers_match and ha_http_ok,
-        peer_drift or (isinstance(ha_http, int) and not ha_http_ok),
+        peer_drift or (isinstance(ha_http, int) and not ha_http_ok and ha_http != 503),
         peer_runtime_ok=peers_match,
         homeassistant_http_status=ha_http,
     )

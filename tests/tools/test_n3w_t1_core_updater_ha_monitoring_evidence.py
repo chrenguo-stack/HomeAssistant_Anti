@@ -313,27 +313,31 @@ def test_only_preverified_method_can_issue_target_self_test(monkeypatch, scenari
     )
     baseline = observer.capture_baseline({})
     assert baseline.monitoring_method == NATURAL_MONITORING_METHOD
-    assert baseline.monitoring_fallback_sha256 == "3" * 64
-    assert baseline.checks["monitoring_path"] != baseline.monitoring_fallback_sha256
-    assert actions == ["request"]
+    assert baseline.monitoring_fallback_sha256 is None
+    assert baseline.checks["monitoring_path"] != "3" * 64
+    assert not actions
 
     monkeypatch.setattr(ha_usb, "validate_transaction_document", lambda document: document)
     target = {"target_acceptance": {"monitoring_method": NATURAL_MONITORING_METHOD}}
-    assert _observe_target(observer, target, "monitoring_path", fallback=True).verdict == "EVIDENCE_UNAVAILABLE"
-    assert actions == ["request"]
-    target["target_acceptance"]["monitoring_fallback_sha256"] = baseline.monitoring_fallback_sha256
     assert _observe_target(observer, target, "monitoring_path", fallback=False).verdict == "PASS"
-    assert actions == ["request"]
+    assert _observe_target(observer, target, "monitoring_path", fallback=True).verdict == "EVIDENCE_UNAVAILABLE"
+    assert not actions
 
     scenario.receipt["records"] = []
     assert _observe_target(observer, target, "monitoring_path", fallback=False).verdict == "EVIDENCE_UNAVAILABLE"
-    assert actions == ["request"]
+    assert _observe_target(observer, target, "monitoring_path", fallback=True).verdict == "EVIDENCE_UNAVAILABLE"
+    assert not actions
+
+    # Preserve the qualification of transactions written before natural-first admission.
+    target["target_acceptance"]["monitoring_fallback_sha256"] = "3" * 64
     assert _observe_target(observer, target, "monitoring_path", fallback=True).verdict == "PASS"
-    assert actions == ["request", "request"]
+    assert actions == ["request"]
+
     offline_baseline = observer.capture_baseline({})
     assert offline_baseline.monitoring_method == SELF_TEST_MONITORING_METHOD
     assert offline_baseline.checks["monitoring_path"] == "3" * 64
     assert offline_baseline.monitoring_fallback_sha256 is None
+    assert actions == ["request", "request"]
 
 
 def test_natural_only_baseline_remains_fail_closed_without_fallback(scenario):
@@ -359,7 +363,7 @@ def test_natural_only_baseline_remains_fail_closed_without_fallback(scenario):
     HaAcceptanceEvidence("PASS", None),
     HaAcceptanceEvidence("PASS", "not-a-sha"),
 ])
-def test_natural_traffic_proceeds_when_fallback_self_test_unavailable(monkeypatch, scenario, unavailable):
+def test_natural_traffic_never_requests_self_test(monkeypatch, scenario, unavailable):
     import n3w_t1_core_updater_ha_usb as ha_usb
 
     actions = []
@@ -376,7 +380,7 @@ def test_natural_traffic_proceeds_when_fallback_self_test_unavailable(monkeypatc
     assert baseline.monitoring_method == NATURAL_MONITORING_METHOD
     assert baseline.monitoring_fallback_sha256 is None
     assert baseline.checks["monitoring_path"]
-    assert actions == ["request"]
+    assert not actions
 
     state = {"monitoring_method": baseline.monitoring_method}
     assert monitoring_self_test_qualified(state) is False
@@ -386,7 +390,7 @@ def test_natural_traffic_proceeds_when_fallback_self_test_unavailable(monkeypatc
     monkeypatch.setattr(ha_usb, "validate_transaction_document", lambda document: document)
     target = {"target_acceptance": state}
     assert _observe_target(observer, target, "monitoring_path", fallback=True).verdict == "EVIDENCE_UNAVAILABLE"
-    assert actions == ["request"]
+    assert not actions
 
 
 def test_no_natural_traffic_and_no_self_test_proof_still_defers_install(scenario):

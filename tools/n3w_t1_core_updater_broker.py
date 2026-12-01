@@ -63,6 +63,7 @@ from n3w_t1_core_updater_broker_state import (
 )
 from n3w_t1_core_updater_common import IMAGE_ID, UpdaterError
 from n3w_t1_core_updater_components import adapter_for
+from n3w_t1_core_updater_ha_acceptance import NATURAL_MONITORING_METHOD, SELF_TEST_MONITORING_METHOD
 from n3w_t1_core_updater_host import LocalHost
 from n3w_t1_core_updater_v2_common import (
     A1_CLASSIFICATION_SHA256,
@@ -494,12 +495,29 @@ class BrokerOtaEngine:
         if sorted(self.host.docker_volume_names()) != tx["pre_docker_volumes"]:
             raise UpdaterV2Error("broker_predecessor_volume_drift")
 
-    def _natural_monitoring_digest(self, snapshot: dict[str, Any]) -> str | None:
+    def _monitoring_digest(self, snapshot: dict[str, Any], *, self_test: bool) -> str | None:
         try:
-            digest = self.host.observe_broker_monitoring(snapshot)
+            digest = self.host.observe_broker_monitoring(snapshot, self_test=self_test)
         except (UpdaterError, UpdaterV2Error, OSError, subprocess.SubprocessError):
             return None
         return digest if isinstance(digest, str) and SHA256.fullmatch(digest) else None
+
+    def _collect_monitoring(
+        self, snapshot: dict[str, Any], *, allow_self_test: bool,
+    ) -> dict[str, str] | None:
+        digest = self._monitoring_digest(snapshot, self_test=False)
+        if digest is not None:
+            return {"method": NATURAL_MONITORING_METHOD, "sha256": digest}
+        if allow_self_test:
+            digest = self._monitoring_digest(snapshot, self_test=True)
+            if digest is not None:
+                return {"method": SELF_TEST_MONITORING_METHOD, "sha256": digest}
+        return None
+
+    def _observe_qualified_monitoring(self, tx: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, str] | None:
+        return self._collect_monitoring(
+            snapshot, allow_self_test=tx.get("monitoring_baseline", {}).get("method") == SELF_TEST_MONITORING_METHOD,
+        )
 
     def _install_locked(
         self,
@@ -519,8 +537,10 @@ class BrokerOtaEngine:
             raise UpdaterV2Error("broker_target_image_missing")
 
         self._recheck_install_admission(tx, pre, authorization_id)
-        if self._natural_monitoring_digest(pre) is None:
-            raise UpdaterV2Error("broker_predecessor_natural_monitoring_unavailable")
+        monitoring = self._collect_monitoring(pre, allow_self_test=True)
+        if monitoring is None:
+            raise UpdaterV2Error("broker_predecessor_monitoring_unavailable")
+        tx["monitoring_baseline"] = monitoring
         tx["authorization_claimed"] = True
         tx["authorization_consumed"] = True
         tx["authorization_id_sha256"] = sha256_bytes(authorization_id.encode("utf-8"))
@@ -719,14 +739,17 @@ class BrokerOtaEngine:
         except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError):
             return self._acceptance_observation(EVIDENCE_UNAVAILABLE, "broker_target_checks_unavailable")
         if report.get("verdict") == PASS:
-            digest = self._natural_monitoring_digest(snapshot)
-            verdict = PASS if digest is not None else EVIDENCE_UNAVAILABLE
-            report["checks"]["natural_monitoring_path"] = {
-                "pass": digest is not None, "verdict": verdict, "evidence_sha256": digest,
+            monitoring = self._observe_qualified_monitoring(tx, snapshot)
+            verdict = PASS if monitoring is not None else EVIDENCE_UNAVAILABLE
+            report["checks"]["monitoring_path"] = {
+                "pass": verdict == PASS,
+                "verdict": verdict,
+                "evidence_sha256": monitoring["sha256"] if monitoring else None,
+                "method": monitoring["method"] if monitoring else None,
             }
-            if digest is None:
+            if monitoring is None:
                 report["verdict"] = EVIDENCE_UNAVAILABLE
-                report["failed_checks"].append("natural_monitoring_path")
+                report["failed_checks"].append("monitoring_path")
         if report.get("verdict") not in {PASS, PROVEN_FAIL, EVIDENCE_UNAVAILABLE}:
             return self._acceptance_observation(EVIDENCE_UNAVAILABLE, "broker_target_verdict_invalid")
         return report
@@ -964,10 +987,11 @@ class BrokerOtaEngine:
             return self._predecessor_result(tx, PROVEN_FAIL, "broker_predecessor_peer_runtime_drift")
         if observed.get("health_state") != "HEALTHY":
             return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_health_unavailable")
-        digest = self._natural_monitoring_digest(post)
-        if digest is None:
-            return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_natural_monitoring_unavailable")
-        tx["predecessor_monitoring_sha256"] = digest
+        monitoring = self._observe_qualified_monitoring(tx, post)
+        if monitoring is None:
+            return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_monitoring_unavailable")
+        tx["predecessor_monitoring_sha256"] = monitoring["sha256"]
+        tx["predecessor_monitoring_method"] = monitoring["method"]
         return self._predecessor_result(tx, PASS, None)
 
     def advance_or_recover(self, *, pending_only: bool = False) -> dict[str, Any]:
@@ -1016,7 +1040,7 @@ class BrokerOtaEngine:
                         and observed.get("health_state") == "HEALTHY"
                         and observed["image_bindings"].get("broker") == tx["predecessor_image"]
                     ):
-                        if self._natural_monitoring_digest(observed["snapshot"]) is not None:
+                        if self._monitoring_digest(observed["snapshot"], self_test=False) is not None:
                             return self._finalize_unstarted_install(
                                 tx, "broker_revalidation_interrupted"
                             )
