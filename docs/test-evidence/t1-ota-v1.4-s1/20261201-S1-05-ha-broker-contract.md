@@ -97,3 +97,13 @@ S1-05 接续正式消息链路与探针非干扰的源码级验证。物理重�
 - 从锁定源码构建的隔离恢复 pyz 核对了 INSTALL、开机守卫与定时接管三个命令入口。
 
 一次中间定向回归发现测试夹具未接受已有的空故障参数。修正后定向与完整源码回归通过。精确包 CI 待校验。测试使用隔离模拟介质和宿主，物理 T1、板卡、USB 及断电流程仍待验。
+
+## HA 离线重核和旧版补验的精确包 CI
+
+验证 head `9e2dd5abb51ec8e2f15a4c833d461f2f73aca26e`，tree `4e4248337b5351b479a21d0398fd87e05d4fb91f`。此验证 head 的源码、测试和工作流与 `4e03b72598009ba2646306fea5698c19133ba6c6` 一致。
+
+- HA source 与 exact-binding 通过，冻结 HA 工件由 exact-binding 验证，独立 HA exact-artifact 作业跳过。[HA target-binding](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46677824705)
+- Manager source、exact-manager-slice、KF-144 successor package 和 pre-U1 V2 simulation 通过。[Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46677824547)
+- 正式 MQTT 隔离三服务复验、当前权威、仓库安全、快速源码和精确闭环、部署门禁和 Broker 入口检查通过。作业和工件摘要归档为 EV-20261201-040。[MQTT 隔离运行](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46677824668)
+
+后续在 S1-05 核对源码级出口条件和证据。物理介质、真实重启及断电仍待单独验证。
