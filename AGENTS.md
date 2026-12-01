@@ -11,7 +11,7 @@ The project treats the user, high-level model, Codex, and other bounded executor
 
 The primary execution principle is accuracy, safety, efficiency, and verifiability. Workflow conventions and role assignments are means, not goals. `HIGH_LEVEL_MODEL_PLUS_CODEX_LOW_ORDER_EXECUTION` may be used as a default coordination pattern, but task decomposition and role allocation should adapt when another bounded approach materially improves correctness, safety, efficiency, or auditability.
 
-The local task-splitting rules define the verified Mac development environment and require AI assistants to identify work that can be run locally, split independent work packages when safe, reuse local fast tests and cached firmware builds, and reserve Docker, GitHub required gates, board validation, and T1 production validation for their appropriate environments.
+The local task-splitting rules define the execution-environment tiers: the cloud development VM is the default environment for coding, tests, ESPHome builds, and optional Docker pre-checks; GitHub is the durable workspace and required-gate authority; the user's Mac is the physical-access terminal for spare/production T1 and boards (plus an optional local build fallback). AI assistants must run work on the cloud VM rather than handing routine tests to the user, split independent work packages when safe, and reserve GitHub required gates, board validation, and T1 production validation for their appropriate environments.
 
 System instructions, security boundaries, explicit user decisions, production authorization requirements, and repository safety rules take precedence.
 
