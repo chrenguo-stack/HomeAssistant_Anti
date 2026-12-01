@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 
+import n3w_t1_core_updater as updater_cli
 import n3w_t1_core_updater_a1_policy as policy_mod
 import n3w_t1_core_updater_host as hostmod
 import n3w_t1_core_updater_v2 as core
@@ -332,6 +333,36 @@ def test_v2_manifest_rejects_unstructured_compatibility(tmp_path: Path):
     ):
         ComponentTarget.load(path)
 
+
+
+@pytest.mark.parametrize("component", ["homeassistant", "broker"])
+def test_generic_v2_plan_and_apply_reject_specialized_components(tmp_path: Path, component: str):
+    host = FakeHost()
+    updater = core.MultiComponentCoreUpdater(host, V2StateStore(tmp_path / "state"), FakePolicy())
+    selected = target(component, "a" * 64)
+    with pytest.raises(UpdaterV2Error, match="generic_v2_manager_only"):
+        updater.plan(selected, baseline())
+    with pytest.raises(UpdaterV2Error, match="generic_v2_manager_only"):
+        updater.apply(
+            selected,
+            baseline(),
+            tmp_path / "unused.tar",
+            authorization_id="N3W_T1_CORE_UPDATER_SPECIALIZED_REJECT",
+            confirmation=APPLY_CONFIRMATION_V2,
+        )
+
+
+def test_generic_v2_cli_rejects_ha_target_before_host_inspection(tmp_path: Path, capsys):
+    target_path = tmp_path / "ha-target.json"
+    baseline_path = tmp_path / "baseline.json"
+    target_path.write_text(json.dumps(target("homeassistant", "a" * 64).public()), encoding="utf-8")
+    baseline_path.write_text(json.dumps(baseline().public()), encoding="utf-8")
+    assert updater_cli.main([
+        "plan", "--target-manifest", str(target_path), "--baseline-manifest", str(baseline_path),
+    ]) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "STOP"
+    assert result["reason"] == "generic_v2_manager_only"
 
 def test_v2_manifest_rejects_wrong_a1_authority(tmp_path: Path):
     doc = manifest("manager", "f" * 64)

@@ -110,10 +110,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     archive,
                 )
             else:
-                result = legacy.plan(
-                    Target.load(args.target_manifest),
-                    args.manager_tar,
-                )
+                raise UpdaterError("legacy_new_plan_disabled")
         elif args.command == "apply":
             if _target_schema(args.target_manifest) == TARGET_SCHEMA_V2:
                 v2_operation = True
@@ -130,14 +127,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     confirmation=args.confirmation,
                 )
             else:
-                if args.manager_tar is None:
-                    raise UpdaterError("manager_tar_required")
-                result = legacy.apply(
-                    Target.load(args.target_manifest),
-                    args.manager_tar,
-                    authorization_id=args.authorization_id,
-                    confirmation=args.confirmation,
-                )
+                raise UpdaterError("legacy_new_write_disabled")
         elif args.command == "rollback":
             v2_operation = v2_store.path.exists()
             result = (

@@ -24,9 +24,16 @@ from n3w_t1_core_updater_state import StateStore
 
 
 class CoreUpdater:
-    def __init__(self, host: Host, store: StateStore) -> None:
+    def __init__(
+        self,
+        host: Host,
+        store: StateStore,
+        *,
+        _test_only_allow_legacy_apply: bool = False,
+    ) -> None:
         self.host = host
         self.store = store
+        self._test_only_allow_legacy_apply = _test_only_allow_legacy_apply
 
     @staticmethod
     def _public_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -253,6 +260,8 @@ class CoreUpdater:
         authorization_id: str,
         confirmation: str,
     ) -> dict[str, Any]:
+        if not self._test_only_allow_legacy_apply:
+            raise UpdaterError("legacy_new_write_disabled")
         if os.geteuid() != 0:
             raise UpdaterError("root_required")
         if confirmation != APPLY_CONFIRMATION:
@@ -275,6 +284,8 @@ class CoreUpdater:
         authorization_id: str,
         confirmation: str,
     ) -> dict[str, Any]:
+        if not self._test_only_allow_legacy_apply:
+            raise UpdaterError("legacy_new_write_disabled")
         if os.geteuid() != 0:
             raise UpdaterError("root_required")
         if confirmation != APPLY_CONFIRMATION:

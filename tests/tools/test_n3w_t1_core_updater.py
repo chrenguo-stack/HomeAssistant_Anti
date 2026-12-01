@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 
+import n3w_t1_core_updater as updater_cli
 import n3w_t1_core_updater_common as common
 import n3w_t1_core_updater_core as core
 import n3w_t1_core_updater_host as hostmod
@@ -23,6 +24,14 @@ for module in (common, core, state):
     for name in dir(module):
         if not name.startswith("__"):
             setattr(m, name, getattr(module, name))
+
+
+class _LegacyWriteTestHarness(m.CoreUpdater):
+    def __init__(self, host, store):
+        super().__init__(host, store, _test_only_allow_legacy_apply=True)
+
+
+m.CoreUpdater = _LegacyWriteTestHarness
 
 OLD = "local/greenhouse-manager:fresh-24382caae4a1"
 OLD_ID = "sha256:" + "1" * 64
@@ -198,6 +207,37 @@ class FakeHost:
     def wait_services(self, timeout=120):
         pass
 
+
+
+def test_product_legacy_apply_is_disabled_by_default(tmp_path):
+    host = FakeHost()
+    updater = core.CoreUpdater(host, state.StateStore(tmp_path / "state"))
+    target_value = target(tmp_path)
+    with pytest.raises(common.UpdaterError, match="legacy_new_write_disabled"):
+        updater.apply(
+            target_value,
+            tmp_path / "manager.tar",
+            authorization_id="N3W_T1_CORE_UPDATER_LEGACY_DISABLED",
+            confirmation=common.APPLY_CONFIRMATION,
+        )
+
+
+@pytest.mark.parametrize("command", ["plan", "apply"])
+def test_legacy_cli_new_transaction_entrypoints_are_disabled(tmp_path, capsys, command):
+    target(tmp_path)
+    argv = [command, "--target-manifest", str(tmp_path / "target.json")]
+    if command == "apply":
+        argv.extend([
+            "--manager-tar", str(tmp_path / "manager.tar"),
+            "--authorization-id", "N3W_T1_CORE_UPDATER_LEGACY_DISABLED",
+            "--confirmation", common.APPLY_CONFIRMATION,
+        ])
+    assert updater_cli.main(argv) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "STOP"
+    assert result["reason"] == (
+        "legacy_new_plan_disabled" if command == "plan" else "legacy_new_write_disabled"
+    )
 
 def test_rewrite_manager_env_changes_only_unique_line():
     original = (
