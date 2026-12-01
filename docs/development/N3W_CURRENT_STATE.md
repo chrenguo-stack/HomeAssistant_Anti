@@ -2,7 +2,7 @@
 
 V1.4.1 is the sole current OTA design authority: [N3W T1 Core Stack OTA V1.4.1](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4.1_20261130.md), commit efd9865e34d16a748b079d99735e72054912a9e0, blob 88d1443ca95384d5277a8491c5c7d81af6e94e34. It supersedes V1.4 and V1.2; historical documents remain immutable.
 
-The active task-chain authority is [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.29, blob 11d8ba5d0524e6343c8b9cc5c71609ac28219cde. S1-01 baseline convergence is complete; S1-02 D1 and D2 are complete. D3 shared contract is committed and has passed local and targeted CI tests. All three product install paths passed local simulated admission checks. S1-02 source-level exit is complete. S1-03 D4, D5 and shared transaction checks passed local simulation and exact Manager and HA target-binding CI. Manager boot and timer recovery and continuous predecessor health checks passed local regression and exact package CI. The S1-04 source exit is complete. During S1-05, Broker distinguishes a rejected PREPARE from failure after INSTALL acceptance. Local regression and exact package CI passed. Broker durable three-value acceptance and offline combination revalidation passed local regression and exact Manager and HA target-binding CI. Broker predecessor health rechecks after rollback passed local regression and exact Manager and HA target-binding CI. Broker passive formal monitoring passed source tests, isolated three-service delivery and probe non-interference, and exact package CI. HA offline INSTALL revalidation and continuous predecessor verification passed local regression and exact package CI. The three S1-05 source exit findings were repaired and passed local regression, exact package CI, and isolated MQTT verification. The [Broker B4 repair and re-review](../test-evidence/t1-ota-v1.4-s1/20261202-S1-05-broker-b4-recovery.md) closed the predecessor and peer image ID verification finding. S1-01 through S1-05 have passed source-level review. S1-06 is cleared to enter. Original S1-01～S1-08 identifiers are preserved.
+The active task-chain authority is [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.30, blob e61079b5ff20d8116d6b4db3f027653e5508f81d. S1-01 baseline convergence is complete; S1-02 D1 and D2 are complete. D3 shared contract is committed and has passed local and targeted CI tests. All three product install paths passed local simulated admission checks. S1-02 source-level exit is complete. S1-03 D4, D5 and shared transaction checks passed local simulation and exact Manager and HA target-binding CI. Manager boot and timer recovery and continuous predecessor health checks passed local regression and exact package CI. The S1-04 source exit is complete. During S1-05, Broker distinguishes a rejected PREPARE from failure after INSTALL acceptance. Local regression and exact package CI passed. Broker durable three-value acceptance and offline combination revalidation passed local regression and exact Manager and HA target-binding CI. Broker predecessor health rechecks after rollback passed local regression and exact Manager and HA target-binding CI. Broker passive formal monitoring passed source tests, isolated three-service delivery and probe non-interference, and exact package CI. HA offline INSTALL revalidation and continuous predecessor verification passed local regression and exact package CI. The three S1-05 source exit findings were repaired and passed local regression, exact package CI, and isolated MQTT verification. The [Broker B4 repair and re-review](../test-evidence/t1-ota-v1.4-s1/20261202-S1-05-broker-b4-recovery.md) closed the predecessor and peer image ID verification finding. S1-01 through S1-05 have passed source-level review. S1-06 is in progress. The [entry baseline](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-entry-baseline.md) passed 63 control and 38 host recovery tests. The unified product entry and read-only projection are pending implementation. Original S1-01～S1-08 identifiers are preserved.
 
 Production authority remains unchanged: [t1-core-stack-current.json](../../infra/n3w-t1/production/t1-core-stack-current.json), blob 07ceb3b352f21d925127caa71304cc3b29827fdb. Current repository source head remains 5b32e1ae82104a42f9e4e6907fe44d9172e87615; Manager local/greenhouse-manager:fresh-5b32e1ae8210; Home Assistant local/n3w-homeassistant:2026.10.0-0c73235a; Broker local/n3w-mosquitto:2.1.2-3184566d. Recorded live deployment remains APPLIED_ACCEPTED / HEALTHY / COMMITTED. It is not aligned to V1.4.1 and was not changed by S1-01.
 
@@ -24,11 +24,11 @@ ARCHITECTURE_COMMIT=efd9865e34d16a748b079d99735e72054912a9e0
 ARCHITECTURE_BLOB=88d1443ca95384d5277a8491c5c7d81af6e94e34
 ARCHITECTURE_STATUS=APPROVED_ARCHIVED_NOT_MERGED_TO_MAIN
 MASTER_TASK_DOCUMENT=docs/development/N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md
-MASTER_TASK_DOCUMENT_VERSION=1.29
-MASTER_TASK_DOCUMENT_SHA=11d8ba5d0524e6343c8b9cc5c71609ac28219cde
+MASTER_TASK_DOCUMENT_VERSION=1.30
+MASTER_TASK_DOCUMENT_SHA=e61079b5ff20d8116d6b4db3f027653e5508f81d
 ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE
-CURRENT_TASK_ID=S1-05
-NEXT_TASK_ID=S1-06
+CURRENT_TASK_ID=S1-06
+NEXT_TASK_ID=S1-07
 TASK_CHAIN_STATUS=ALIGNED
 ACTIVE_IMPLEMENTATION_BRANCH=integrate/n3w-t1-ota-v1-4-s1-clean-successor-20261130
 ACTIVE_IMPLEMENTATION_PR=12
@@ -43,7 +43,7 @@ INTERMEDIATE_SOURCE_CANDIDATE_COMMIT=f4c8baa21a1432b7bd964ed320240edf6e55596a
 INTERMEDIATE_SOURCE_CANDIDATE_TREE=abc6848e38c34901ebd4339e4d2c7d1514b4df91
 S1_01_STATUS=COMPLETE_BASELINE_CONVERGENCE_ONLY
 S1_02_STATUS=COMPLETE_SOURCE_LOCAL_AND_CI
-CURRENT_SUBSTEP=S1_05_SOURCE_EXIT_COMPLETE
+CURRENT_SUBSTEP=S1_06_ENTRY_BASELINE_REVIEWED
 S1_02_D1_STATUS=COMPLETE_COMMITTED
 S1_02_D2_STATUS=COMPLETE_COMMITTED
 S1_02_D3_STATUS=COMPLETE_SHARED_CONTRACT_LOCAL_AND_CI_PASS
@@ -113,7 +113,8 @@ S1_05_BROKER_B4_CI_HEAD=c02ec3d469d33374ad4e3e46ccc2515a0d036c92
 S1_05_BROKER_B4_CI_EVIDENCE_ID=EV-20261202-010
 S1_05_SOURCE_EXIT_EVIDENCE_ID=EV-20261202-011
 S1_05_STOP=RELEASED_TO_S1_06
-S1_06_STATUS=NOT_STARTED
+S1_06_STATUS=IN_PROGRESS
+S1_06_ENTRY_EVIDENCE_ID=EV-20261202-012
 S1_RESUME_REVIEW_EVIDENCE_IDS=EV-20261202-004,EV-20261202-005,EV-20261202-006,EV-20261202-007,EV-20261202-008
 S1_02_D1_D2_CI_EVIDENCE_IDS=EV-20261201-002,EV-20261201-003,EV-20261201-004
 S1_02_PACKAGE_CI_GATE=PRODUCT_INSTALL_PASS_ON_BOUND_CI_HEAD
@@ -138,8 +139,8 @@ HISTORICAL_MOTA_HEAD=f553c174a43f032bed00396e113a0598dc572cc8
 MOTA_EXECUTION=STOPPED_HISTORICAL_ONLY
 PR14_STATUS=SUPERSEDED_HISTORICAL_ONLY_OPEN_DRAFT
 PR14_SUPERSEDED_BY=PR12_V1_4_1_S1
-TEST_EVIDENCE_IDS=EV-20261126-001,EV-20261130-001,EV-20261130-002,EV-20261130-003,EV-20261130-004,EV-20261130-005,EV-20261201-001,EV-20261201-002,EV-20261201-003,EV-20261201-004,EV-20261201-005,EV-20261201-006,EV-20261201-007,EV-20261201-008,EV-20261201-009,EV-20261201-010,EV-20261201-011,EV-20261201-012,EV-20261201-013,EV-20261201-014,EV-20261201-015,EV-20261201-016,EV-20261201-017,EV-20261201-018,EV-20261201-019,EV-20261201-020,EV-20261201-021,EV-20261201-022,EV-20261201-023,EV-20261201-024,EV-20261201-025,EV-20261201-026,EV-20261201-027,EV-20261201-028,EV-20261201-029,EV-20261201-030,EV-20261201-031,EV-20261201-032,EV-20261201-033,EV-20261201-034,EV-20261201-035,EV-20261201-036,EV-20261201-037,EV-20261201-038,EV-20261201-039,EV-20261201-040,EV-20261201-041,EV-20261202-001,EV-20261202-002,EV-20261202-003,EV-20261202-004,EV-20261202-005,EV-20261202-006,EV-20261202-007,EV-20261202-008,EV-20261202-009,EV-20261202-010,EV-20261202-011
-NEW_TEST_EVIDENCE_IDS=EV-20261201-010,EV-20261201-011,EV-20261201-012,EV-20261201-013,EV-20261201-014,EV-20261201-015,EV-20261201-016,EV-20261201-017,EV-20261201-018,EV-20261201-019,EV-20261201-020,EV-20261201-021,EV-20261201-022,EV-20261201-023,EV-20261201-024,EV-20261201-025,EV-20261201-026,EV-20261201-027,EV-20261201-028,EV-20261201-029,EV-20261201-030,EV-20261201-031,EV-20261201-032,EV-20261201-033,EV-20261201-034,EV-20261201-035,EV-20261201-036,EV-20261201-037,EV-20261201-038,EV-20261201-039,EV-20261201-040,EV-20261201-041,EV-20261202-001,EV-20261202-002,EV-20261202-003,EV-20261202-004,EV-20261202-005,EV-20261202-006,EV-20261202-007,EV-20261202-008,EV-20261202-009,EV-20261202-010,EV-20261202-011
+TEST_EVIDENCE_IDS=EV-20261126-001,EV-20261130-001,EV-20261130-002,EV-20261130-003,EV-20261130-004,EV-20261130-005,EV-20261201-001,EV-20261201-002,EV-20261201-003,EV-20261201-004,EV-20261201-005,EV-20261201-006,EV-20261201-007,EV-20261201-008,EV-20261201-009,EV-20261201-010,EV-20261201-011,EV-20261201-012,EV-20261201-013,EV-20261201-014,EV-20261201-015,EV-20261201-016,EV-20261201-017,EV-20261201-018,EV-20261201-019,EV-20261201-020,EV-20261201-021,EV-20261201-022,EV-20261201-023,EV-20261201-024,EV-20261201-025,EV-20261201-026,EV-20261201-027,EV-20261201-028,EV-20261201-029,EV-20261201-030,EV-20261201-031,EV-20261201-032,EV-20261201-033,EV-20261201-034,EV-20261201-035,EV-20261201-036,EV-20261201-037,EV-20261201-038,EV-20261201-039,EV-20261201-040,EV-20261201-041,EV-20261202-001,EV-20261202-002,EV-20261202-003,EV-20261202-004,EV-20261202-005,EV-20261202-006,EV-20261202-007,EV-20261202-008,EV-20261202-009,EV-20261202-010,EV-20261202-011,EV-20261202-012
+NEW_TEST_EVIDENCE_IDS=EV-20261201-010,EV-20261201-011,EV-20261201-012,EV-20261201-013,EV-20261201-014,EV-20261201-015,EV-20261201-016,EV-20261201-017,EV-20261201-018,EV-20261201-019,EV-20261201-020,EV-20261201-021,EV-20261201-022,EV-20261201-023,EV-20261201-024,EV-20261201-025,EV-20261201-026,EV-20261201-027,EV-20261201-028,EV-20261201-029,EV-20261201-030,EV-20261201-031,EV-20261201-032,EV-20261201-033,EV-20261201-034,EV-20261201-035,EV-20261201-036,EV-20261201-037,EV-20261201-038,EV-20261201-039,EV-20261201-040,EV-20261201-041,EV-20261202-001,EV-20261202-002,EV-20261202-003,EV-20261202-004,EV-20261202-005,EV-20261202-006,EV-20261202-007,EV-20261202-008,EV-20261202-009,EV-20261202-010,EV-20261202-011,EV-20261202-012
 UNARCHIVED_CRITICAL_RESULT_COUNT=0
 HISTORICAL_D3_START_HANDOFF_DOCUMENT=docs/development/N3W_T1_OTA_V1_4_1_S1_02_D3_MINI_HANDOFF_20261201.md
 HISTORICAL_D3_START_HANDOFF_BLOB_SHA=38c9703d1b7778eefec2c5405aa037c3a0e6fb1b
