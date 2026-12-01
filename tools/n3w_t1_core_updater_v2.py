@@ -361,6 +361,7 @@ class MultiComponentCoreUpdater:
             "actions": [
                 "verify_or_load_exact_target_image",
                 f"quiesce_{target.component}_production_owner",
+                "verify_quiesced_manager_data_backup_and_restore_capacity",
                 *(
                     [f"converge_{target.component}_runtime_template"]
                     if predecessor_mode == "legacy_static"
@@ -462,6 +463,8 @@ class MultiComponentCoreUpdater:
             target.target_image_ref, tar_path, target.target_archive_sha256,
         ) != target_prestate:
             raise UpdaterV2Error("signed_release_target_image_conflict")
+        self.host.require_manager_recovery_guard()
+        manager_data = self.host.manager_data_recovery(self.store.root).capture()
         self.store.prepare_new()
         tx = {
             "schema": TX_SCHEMA_V2,
@@ -489,6 +492,7 @@ class MultiComponentCoreUpdater:
             "target": target.public(),
             "started_at_unix": int(time.time()),
             "candidate_image_preexisting": target_prestate is not None,
+            "manager_data": manager_data,
         }
         self.store.write(tx)
 
@@ -513,6 +517,13 @@ class MultiComponentCoreUpdater:
             tx.update(phase="QUIESCED")
             self.store.write(tx)
 
+            self.host.assert_manager_data_quiesced()
+            tx["manager_data"]["backups"] = self.host.manager_data_recovery(self.store.root).create(
+                tx, lambda event: self._record_manager_capacity(tx, event),
+            )
+            self.host.assert_manager_data_quiesced()
+            self.store.write(tx)
+
             self.host.rewrite_component_image(
                 target.component,
                 predecessor,
@@ -530,8 +541,9 @@ class MultiComponentCoreUpdater:
             self.store.write(tx)
 
             tx.update(phase="ACTIVATING")
+            tx["manager_data"]["target_writes_possible"] = True
             self.store.write(tx)
-            adapter.activate(self.host)
+            self._activate_for_transaction(adapter, tx)
             tx.update(phase="TARGET_RUNTIME_STARTED")
             self.store.write(tx)
 
@@ -572,7 +584,7 @@ class MultiComponentCoreUpdater:
                 raise
             self._rollback_after_failure(
                 target,
-                tx,
+                durable,
                 reason=type(error).__name__,
                 error_code=safe_error_code(error),
             )
@@ -588,6 +600,50 @@ class MultiComponentCoreUpdater:
             "runtime": self._public_snapshot(post),
             "t1_mutation": True,
         }
+
+    def _record_manager_capacity(self, tx: dict[str, Any], event: dict[str, Any]) -> None:
+        capacity = tx["manager_data"]["capacity"]
+        for index, previous in enumerate(capacity):
+            if (previous["operation"], previous["role"]) == (event["operation"], event["role"]):
+                capacity[index] = dict(event)
+                break
+        else:
+            capacity.append(dict(event))
+        self.store.write(tx)
+
+    @staticmethod
+    def _manager_restore_owed(tx: dict[str, Any]) -> bool:
+        data = tx.get("manager_data")
+        if data is None:
+            return False
+        if data.get("target_writes_possible") is False:
+            return False
+        published = {role for role, step in data.get("restore", {}).items() if step.get("step") == "PUBLISHED"}
+        return published != data["roots"].keys()
+
+    def _restore_manager_data(self, tx: dict[str, Any]) -> None:
+        if self._manager_restore_owed(tx):
+            self.host.assert_manager_data_quiesced()
+            self.host.manager_data_recovery(self.store.root).restore(
+                tx, lambda event: self._record_manager_capacity(tx, event), lambda: self.store.write(tx),
+            )
+            if self._manager_restore_owed(tx):
+                raise UpdaterV2Error("manager_data_restore_incomplete")
+
+    def _activate_for_transaction(self, adapter, tx: dict[str, Any]) -> None:
+        if "manager_data" not in tx:
+            adapter.activate(self.host)
+            return
+        from n3w_t1_core_updater_manager_data import allow_manager_start
+
+        for peer, authority in tx["pre_peer_runtime"].items():
+            reference = authority["image_ref"]
+            if self.host.component_binding_v2(peer) != reference:
+                raise UpdaterV2Error(f"peer_runtime_drift:{peer}:image_ref")
+            if self.host.image_id(reference) != authority["image_id"]:
+                raise UpdaterV2Error(f"peer_runtime_drift:{peer}:image_id")
+        with allow_manager_start(self.store.root, tx):
+            adapter.activate(self.host)
 
     @staticmethod
     def _predecessor_binding_mode(tx: dict[str, Any]) -> str:
@@ -688,9 +744,14 @@ class MultiComponentCoreUpdater:
                 self.store.write(tx)
                 return
 
-            adapter.quiesce(self.host)
+            interrupted_phase = tx.get("phase")
+            tx.update(status="ROLLING_BACK", phase="ROLLBACK_AUTHORIZED")
+            self.store.write(tx)
+            if interrupted_phase not in {"QUIESCED", "TARGET_BINDING_PUBLISHED"}:
+                adapter.quiesce(self.host)
+            self._restore_manager_data(tx)
             self._restore_predecessor_binding(target, tx)
-            adapter.activate(self.host)
+            self._activate_for_transaction(adapter, tx)
             post = self.host.inspect_v2()
             if (
                 adapter.current_binding(post) != tx["predecessor_image"]
@@ -792,6 +853,8 @@ class MultiComponentCoreUpdater:
                 raise UpdaterV2Error("rollback_runtime_unresolved")
 
             if runtime_class == "PREDECESSOR_BOUND_RUNNING":
+                if self._manager_restore_owed(tx):
+                    raise UpdaterV2Error("manager_restore_owed_while_predecessor_running")
                 if health_state != "HEALTHY":
                     self.host.wait_services()
                 current = self.host.inspect_v2()
@@ -869,9 +932,10 @@ class MultiComponentCoreUpdater:
                 }:
                     pass
 
+                self._restore_manager_data(tx)
                 self._restore_predecessor_binding(target, tx)
 
-                adapter.activate(self.host)
+                self._activate_for_transaction(adapter, tx)
                 post = self.host.inspect_v2()
                 if (
                     adapter.current_binding(post) != tx["predecessor_image"]

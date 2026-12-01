@@ -1611,6 +1611,11 @@ def main(
                 return 0 if broker_engine.check_broker_start() else 1
             return 0 if broker_engine.check_cert_lifecycle_allowed() else 1
         if application_condition:
+            from n3w_t1_core_updater_manager_data import check_manager_start
+            from n3w_t1_core_updater_v2_state import V2StateStore
+
+            if not check_manager_start(store.root, V2StateStore(store.root).read(), runtime):
+                return 1
             rc = check_application_start(store, runtime)
             if rc != 0:
                 return rc
@@ -1692,6 +1697,7 @@ def cli(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--check-application-start", action="store_true")
+    action.add_argument("--manager-recovery-capability", action="store_true")
     action.add_argument("--check-broker-start", action="store_true")
     action.add_argument("--check-broker-cert-lifecycle", action="store_true")
     action.add_argument("--resume-pending", action="store_true")
@@ -1707,6 +1713,11 @@ def cli(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--release-identity")
     args = parser.parse_args(argv)
+    if args.manager_recovery_capability:
+        from n3w_t1_core_updater_manager_data import MANAGER_RECOVERY_GUARD
+
+        print(MANAGER_RECOVERY_GUARD)
+        return 0
     if args.retire_precutover_failure:
         if os.geteuid() != 0:
             parser.error("pre-cutover failure retirement requires root")

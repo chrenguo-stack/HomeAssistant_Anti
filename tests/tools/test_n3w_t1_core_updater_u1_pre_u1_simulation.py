@@ -22,6 +22,7 @@ from n3w_t1_core_updater_v2_common import (
     sha256_file,
 )
 from n3w_t1_core_updater_v2_state import V2StateStore
+from test_n3w_t1_core_updater_a2 import SimulatedManagerDataRecovery
 
 TARGET_PATH = ROOT / "infra/n3w-t1/upgrades/manager-5b32e1ae8210.json"
 BASELINE_PATH = ROOT / "infra/n3w-t1/clean-reference/u0-upgrade-baseline-a-20261104.json"
@@ -149,6 +150,15 @@ class ReferenceV2Host:
     def assert_component_upgradeable(self, component: str) -> None:
         assert component == "manager"
         assert self.modes[component] == "dynamic"
+
+    def require_manager_recovery_guard(self):
+        pass
+
+    def assert_manager_data_quiesced(self):
+        pass
+
+    def manager_data_recovery(self, state_root):
+        return SimulatedManagerDataRecovery()
 
     def release_component_guard(self) -> None:
         self.events.append("release-guard")

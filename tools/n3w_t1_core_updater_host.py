@@ -966,10 +966,20 @@ class LocalHost:
                 raise UpdaterError("manager_data_host_directory_invalid")
 
         manager_id = self._container_id("manager")
+        containers = self._manager_writer_inventory()
+        managers = [container for container in containers if container["Id"].startswith(manager_id)]
+        if len(managers) != 1:
+            raise UpdaterError("manager_data_writer_inventory_unavailable")
+        self._assert_manager_runtime_data_authority(managers[0], managers[0]["Mounts"])
+        self._assert_no_other_manager_writer(containers, manager=managers[0])
+
+    def _manager_writer_inventory(self) -> list[dict[str, Any]]:
         ids = self._run(("docker", "ps", "--quiet", "--no-trunc"), check=False)
         container_ids = ids.stdout.decode().splitlines()
-        if ids.returncode or not container_ids or any(re.fullmatch(r"[a-f0-9]{64}", item) is None for item in container_ids):
+        if ids.returncode or any(re.fullmatch(r"[a-f0-9]{64}", item) is None for item in container_ids):
             raise UpdaterError("manager_data_writer_inventory_unavailable")
+        if not container_ids:
+            return []
         result = self._run(("docker", "inspect", "--type", "container", *container_ids), check=False)
         if result.returncode:
             raise UpdaterError("manager_data_writer_inventory_unavailable")
@@ -983,18 +993,18 @@ class LocalHost:
             or sorted(container.get("Id", "") for container in containers) != sorted(container_ids)
         ):
             raise UpdaterError("manager_data_writer_inventory_unavailable")
-        managers = [container for container in containers if container["Id"].startswith(manager_id)]
-        if len(managers) != 1:
-            raise UpdaterError("manager_data_writer_inventory_unavailable")
-
         for container in containers:
             runtime_mounts = container.get("Mounts")
             if not isinstance(runtime_mounts, list) or not all(isinstance(item, dict) for item in runtime_mounts):
                 raise UpdaterError("manager_data_writer_inventory_unavailable")
-            if container is managers[0]:
-                self._assert_manager_runtime_data_authority(container, runtime_mounts)
+        return containers
+
+    @staticmethod
+    def _assert_no_other_manager_writer(containers: list[dict[str, Any]], *, manager=None) -> None:
+        for container in containers:
+            if container is manager:
                 continue
-            for mount in runtime_mounts:
+            for mount in container["Mounts"]:
                 if mount.get("RW") is False or mount.get("Type") == "tmpfs":
                     continue
                 source = mount.get("Source")
@@ -1003,6 +1013,34 @@ class LocalHost:
                 real_source = Path(source).resolve()
                 if any(_overlaps_directory(real_source, root) for root in MANAGER_DATA_BINDS.values()):
                     raise UpdaterError("manager_data_additional_container_writer")
+
+    def assert_manager_data_quiesced(self) -> None:
+        if self._systemctl("is-active", SERVICES_UNIT) not in {"inactive", "failed"}:
+            raise UpdaterError("manager_data_services_not_quiesced")
+        if self._running_count("manager") or self._running_count("homeassistant"):
+            raise UpdaterError("manager_data_services_not_quiesced")
+        self._assert_no_other_manager_writer(self._manager_writer_inventory())
+
+    def manager_data_recovery(self, state_root: Path):
+        from n3w_t1_core_updater_manager_data import ManagerDataRecovery
+
+        roots = {Path(target).name: source for target, source in MANAGER_DATA_BINDS.items()}
+        return ManagerDataRecovery(state_root, roots)
+
+    def require_manager_recovery_guard(self) -> None:
+        from n3w_t1_core_updater_manager_data import MANAGER_RECOVERY_GUARD
+
+        archive = "/opt/n3w-t1-core-updater/ha-recovery.pyz"
+        condition = f"/usr/bin/python3 -I {archive} --check-application-start"
+        loaded = self._run(("systemctl", "show", "--property=ExecCondition", "--value", SERVICES_UNIT))
+        current = self._run(("systemctl", "show", "--property=NeedDaemonReload", "--value", SERVICES_UNIT))
+        command = ("/usr/bin/python3", "-I", archive, "--manager-recovery-capability")
+        exact_condition = f"argv[]={condition} ; ignore_errors=no"
+        if exact_condition.encode() not in loaded.stdout or current.stdout.strip() != b"no":
+            raise UpdaterError("manager_recovery_guard_not_loaded")
+        result = self._run(command, check=False)
+        if result.returncode or result.stdout.strip() != MANAGER_RECOVERY_GUARD.encode():
+            raise UpdaterError("manager_recovery_guard_not_available")
 
     @staticmethod
     def _assert_manager_runtime_data_authority(container: dict[str, Any], mounts: list[dict[str, Any]]) -> None:

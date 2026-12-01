@@ -176,6 +176,10 @@ class V2StateStore:
         for owner, record in records.items():
             if record is None:
                 continue
+            if owner == "v2" and "manager_data" in record:
+                from n3w_t1_core_updater_manager_data import validate_manager_data
+
+                validate_manager_data(record)
             status = record.get("status")
             if owner in _MANAGER_PHASES:
                 phase = record.get("phase")

@@ -61,6 +61,36 @@ IDS = {
 }
 
 
+class SimulatedManagerDataRecovery:
+    def capture(self):
+        return {
+            "schema": "gh.n3w-t1-manager-recovery-data/1",
+            "roots": {"manager": [1, 2], "n3w": [1, 3]},
+            "target_writes_possible": False,
+            "capacity": [],
+        }
+
+    def create(self, tx, record_capacity):
+        from n3w_t1_core_updater_ha_backup import HaDataBackupRecord
+
+        record = HaDataBackupRecord(
+            archive_sha256="a" * 64, archive_size_bytes=16, manifest_sha256="b" * 64,
+            verified=True, fsynced=True, consistent_preupgrade_point=True,
+            complete_production_config=True, storage_integrity_verified=True,
+            ownership_metadata_present=True, confidentiality_protected=True,
+            authenticity_protected=True, unsupported_external_state=False,
+        )
+        return {role: {"archive": record.public(), "restore_stage_bytes": 16}
+                for role in tx["manager_data"]["roots"]}
+
+    def restore(self, tx, record_capacity, persist):
+        tx["manager_data"]["restore"] = {
+            role: {"step": "PUBLISHED", "identity": [inode[0], inode[1] + 100]}
+            for role, inode in tx["manager_data"]["roots"].items()
+        }
+        persist()
+
+
 def target(component: str, archive_sha: str) -> ComponentTarget:
     return ComponentTarget(
         component=component,
@@ -220,6 +250,15 @@ class FakeHost:
 
     def assert_component_upgradeable(self, component):
         assert component in OLD
+
+    def require_manager_recovery_guard(self):
+        pass
+
+    def assert_manager_data_quiesced(self):
+        pass
+
+    def manager_data_recovery(self, state_root):
+        return SimulatedManagerDataRecovery()
 
     def release_component_guard(self):
         self.events.append("release-guard")
@@ -1022,6 +1061,8 @@ def test_nonterminal_predecessor_healthy_closes_without_mutation(
     host.bindings["manager"] = OLD["manager"]
     tx["status"] = "APPLYING"
     tx["phase"] = "QUIESCING"
+    tx["manager_data"]["target_writes_possible"] = False
+    tx["manager_data"].pop("backups")
     store.write(tx)
     host.events.clear()
 
@@ -1093,6 +1134,8 @@ def test_recovery_waits_for_predecessor_convergence_without_restart(
     host.bindings["manager"] = OLD["manager"]
     tx["status"] = "FAILED_EMERGENCY"
     tx["phase"] = "FAILED_EMERGENCY"
+    # Historical Generic V2 recovery records predate the protected snapshot.
+    tx.pop("manager_data")
     store.write(tx)
     host.events.clear()
 

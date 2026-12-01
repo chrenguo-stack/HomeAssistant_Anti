@@ -107,6 +107,7 @@ MODULES = (
     "n3w_t1_core_updater_ha_usb_media",
     "n3w_t1_core_updater_ha_usb_state",
     "n3w_t1_core_updater_host",
+    "n3w_t1_core_updater_manager_data",
     "n3w_t1_core_updater_release_contract",
     "n3w_t1_core_updater_signed_release",
     "n3w_t1_core_updater_v2_common",

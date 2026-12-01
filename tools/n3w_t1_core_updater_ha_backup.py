@@ -262,7 +262,9 @@ class ProtectedHaDataBackup:
         return argv
 
     def _verify_sqlite(self, data_root: Path) -> None:
-        database = data_root / HA_DATABASE_NAME
+        self._verify_database(data_root / HA_DATABASE_NAME)
+
+    def _verify_database(self, database: Path) -> None:
         sidecars = [Path(str(database) + suffix) for suffix in ("-wal", "-journal", "-shm")]
         present = [path for path in sidecars if path.exists() or path.is_symlink()]
         if not database.exists() and not present:
@@ -438,10 +440,11 @@ class ProtectedHaDataBackup:
             raise UpdaterV2Error("ha_data_backup_file_identity_invalid")
         return stream
 
-    def measure_archive_size(self, transaction_id: str) -> int:
+    def measure_archive_size(self, transaction_id: str, *, verify_sqlite: bool = True) -> int:
         """Count the exact quiesced backup stream without writing it to removable media."""
         self._validate_source_tree()
-        self._verify_sqlite(self.ha_data_root)
+        if verify_sqlite:
+            self._verify_sqlite(self.ha_data_root)
         passphrase, _ = self._keys(transaction_id)
         read_fd, write_fd = os.pipe()
         processes: list[subprocess.Popen[bytes]] = []
