@@ -18,6 +18,8 @@ on:
       - "tools/n3w_t1_core_stack_release.py"
       - "tools/n3w_t1_core_updater_release_contract.py"
       - "tools/n3w_t1_core_updater_product_status.py"
+      - "tools/n3w_t1_core_updater_product_entry.py"
+      - "tools/n3w_t1_core_updater_product_intent.py"
       - "tools/n3w_t1_core_updater_signed_release.py"
       - "infra/n3w-t1/homeassistant/custom_components/n3w_ota_monitoring/**"
       - "infra/n3w-t1/systemd/n3w-t1-ha-recovery-*"
@@ -103,6 +105,9 @@ jobs:
             tools/n3w_t1_core_updater_ha_backup.py \
             tools/n3w_t1_core_updater_ha_recovery.py \
             tools/n3w_t1_core_updater_ha_ipc.py \
+            tools/n3w_t1_core_updater_ha_eject.py \
+            tools/n3w_t1_core_updater_product_entry.py \
+            tools/n3w_t1_core_updater_product_intent.py \
             tools/n3w_t1_core_updater_ha_recovery_startup.py \
             tools/n3w_t1_portable_image_identity.py \
             tools/execution_packages/n3w/u2/ha_p4_readonly_premutation_baseline/executor.py \

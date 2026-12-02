@@ -4,6 +4,7 @@ import copy
 import fcntl
 import json
 import os
+import re
 import stat
 import tempfile
 import time
@@ -660,6 +661,26 @@ def validate_transaction_document(document: dict[str, Any]) -> dict[str, Any]:
         and not pre_cutover_failed_without_mutation
     ):
         raise UpdaterV2Error("ha_usb_terminal_status_phase_mismatch")
+    if "usb_safe_eject_receipt" in document:
+        receipt = document["usb_safe_eject_receipt"]
+        if (
+            status not in HA_USB_TERMINAL_STATUSES or recovery_required is not False
+            or document.get("usb_filesystem_uuid") is None or not isinstance(receipt, dict)
+            or set(receipt) != {"backend", "boot_id", "usb_filesystem_uuid", "transaction_id_sha256",
+                                "device_number", "disk_sequence", "usb_sysfs_device"}
+            or receipt["backend"] != "LINUX_EXCLUSIVE_FLUSH_USB_REMOVE"
+            or receipt["transaction_id_sha256"] != transaction_id
+            or receipt["usb_filesystem_uuid"] != document["usb_filesystem_uuid"]
+            or not isinstance(receipt["boot_id"], str)
+            or re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", receipt["boot_id"]) is None
+            or not isinstance(receipt["device_number"], str)
+            or re.fullmatch(r"[0-9]{1,7}:[0-9]{1,7}", receipt["device_number"]) is None
+            or type(receipt["disk_sequence"]) is not int or not 0 < receipt["disk_sequence"] < 2**64
+            or not isinstance(receipt["usb_sysfs_device"], str) or len(receipt["usb_sysfs_device"]) > 1024
+            or re.fullmatch(r"[a-zA-Z0-9_.:-]+(?:/[a-zA-Z0-9_.:-]+)*", receipt["usb_sysfs_device"]) is None
+            or any(part in (".", "..") for part in receipt["usb_sysfs_device"].split("/"))
+        ):
+            raise UpdaterV2Error("ha_usb_safe_eject_receipt_invalid")
     if status == "FAILED_EMERGENCY" and recovery_required is not True:
         raise UpdaterV2Error("ha_usb_failed_emergency_without_recovery")
     if "ha_data_restore" in document:

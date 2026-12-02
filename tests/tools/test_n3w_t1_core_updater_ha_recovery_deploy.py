@@ -77,7 +77,7 @@ def test_bundle_product_entry_delegates_a_single_component(component, action, tm
     import n3w_t1_core_updater_product_entry as entry
 
     root = tmp_path / "private-state"
-    state = SimpleNamespace(root=root)
+    state = SimpleNamespace(root=root, read_ha_usb_guard=lambda: None)
     host = SimpleNamespace(
         running_component_images=lambda: pytest.fail("runtime must be simulated"),
         image_storage_available_bytes=lambda: 10_000,

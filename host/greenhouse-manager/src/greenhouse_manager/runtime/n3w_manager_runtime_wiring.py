@@ -576,6 +576,7 @@ def build_t1_ota_manager(settings: Settings) -> T1OtaManager | None:
         intent_sink=bridge,
         runtime_state_provider=bridge,
         product_status_provider=bridge,
+        product_intent_provider=bridge,
     )
 
 

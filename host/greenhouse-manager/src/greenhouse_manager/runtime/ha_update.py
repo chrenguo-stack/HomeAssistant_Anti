@@ -2,11 +2,20 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from .ha_discovery import _manager_version
 from .ingest import PublishMessage
-from .t1_ota_manager import ApprovedManifest, OtaStatus, ProductOtaSnapshot
+from .t1_ota_manager import (
+    PRODUCT_INTENT_ACTIONS,
+    PRODUCT_INTENT_COMPONENTS,
+    PRODUCT_INTENT_REQUEST_SCHEMA,
+    ApprovedManifest,
+    OtaStatus,
+    ProductIntentPanel,
+    ProductOtaSnapshot,
+)
 from .topics import (
     t1_homeassistant_ota_attributes_topic,
     t1_homeassistant_ota_control_topic,
@@ -133,7 +142,11 @@ class HomeAssistantUpdateSurface:
             "state_topic": topic,
             "value_template": (
                 "{% set status = value_json.product_ota_status %}"
+                "{% set panel = value_json.product_ota_intents | default({}, true) %}"
+                "{% set age = as_timestamp(now()) - as_timestamp(panel.observed_at | default(none), 0) %}"
                 "{% if not status or not status.transaction_state_available %}状态不可用"
+                "{% elif not status.active_component and panel.usb_eject_state == 'SAFE_TO_REMOVE'"
+                " and 0 <= age <= 30 %}USB 可安全拔除"
                 "{% elif not status.active_component %}空闲"
                 "{% else %}"
                 "{{ {'manager':'Manager','homeassistant':'Home Assistant',"
@@ -141,7 +154,11 @@ class HomeAssistantUpdateSurface:
                 "{% endif %}"
             ),
             "json_attributes_topic": topic,
-            "json_attributes_template": "{{ (value_json.product_ota_status or {}) | tojson }}",
+            "expire_after": 30,
+            "json_attributes_template": (
+                "{{ dict(value_json.product_ota_status or {},"
+                " product_ota_intents=(value_json.product_ota_intents | default(none))) | tojson }}"
+            ),
             "qos": 1,
         }
 
@@ -173,12 +190,39 @@ class HomeAssistantUpdateSurface:
             },
         }
 
+    def _product_actions(self, panel: ProductIntentPanel | None) -> list[PublishMessage]:
+        messages = []
+        for component in PRODUCT_INTENT_COMPONENTS:
+            offer = panel["offers"].get(component) if panel else None
+            label = {"manager": "Manager", "broker": "Broker"}[component]
+            for action in PRODUCT_INTENT_ACTIONS:
+                key = f"n3w_t1_{component}_{action.lower()}"
+                payload: dict[str, Any] | bytes = b""
+                if offer is not None and offer["next_action"] == action:
+                    verb = {"CHECK": "检查", "PREPARE": "准备", "INSTALL": "安装"}[action]
+                    payload = {
+                        "name": f"{verb} {label} {offer['target_tag']}",
+                        "unique_id": f"n3w_{self.system_id}_t1_{component}_{action.lower()}",
+                        "device": self._device_info(),
+                        "origin": self._origin(),
+                        "command_topic": t1_homeassistant_ota_control_topic(self.system_id),
+                        "payload_press": json.dumps({
+                            "schema": PRODUCT_INTENT_REQUEST_SCHEMA,
+                            "component": component, "offer_id": offer["offer_id"], "action": action,
+                        }, separators=(",", ":")),
+                        "qos": 1,
+                        "retain": False,
+                    }
+                messages.append(PublishMessage(f"{self.prefix}/button/{key}/config", payload, 1, True))
+        return messages
+
     def messages(
         self,
         *,
         manifest: ApprovedManifest | None,
         status: OtaStatus,
         product_status: ProductOtaSnapshot | None = None,
+        product_intents: ProductIntentPanel | None = None,
     ) -> tuple[PublishMessage, ...]:
         messages: list[PublishMessage] = [
             PublishMessage(
@@ -224,6 +268,12 @@ class HomeAssistantUpdateSurface:
                 )
             )
 
+        messages.extend(self._product_actions(product_intents))
+        attributes = self._attributes_payload(status, product_status)
+        if product_intents is not None:
+            attributes["product_ota_intents"] = {
+                **product_intents, "observed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            }
         messages.extend(
             (
                 PublishMessage(
@@ -234,7 +284,7 @@ class HomeAssistantUpdateSurface:
                 ),
                 PublishMessage(
                     topic=t1_homeassistant_ota_attributes_topic(self.system_id),
-                    payload=self._attributes_payload(status, product_status),
+                    payload=attributes,
                     qos=1,
                     retain=True,
                 ),

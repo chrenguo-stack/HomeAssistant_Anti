@@ -420,6 +420,34 @@ def _read_signed_metadata(directory: Path, *, protected: bool) -> SignedMetadata
     )
 
 
+def verified_local_component_offer(root: Path, target: ComponentTarget, baseline_sha256: str) -> ComponentRelease:
+    """Read the signed identity of an operator-prepared candidate without touching its archive."""
+    directory = root / "signed-releases" / target.component
+    for path in (root, directory.parent, directory):
+        _require_private_release_directory(path)
+    policy = signed_object(_read_local_file(directory.parent / "trust.json", 4096, protected=True), TRUST_SCHEMA, {
+        "base_url", "minimum_index_sequence", "public_key_der_base64",
+    })
+    prepared = signed_object(_read_local_file(directory / "prepared.json", 4096, protected=True), PREPARED_SCHEMA, {
+        "release", "target_sha256", "baseline_sha256",
+    })
+    release = verify_component_release(
+        _read_signed_metadata(directory, protected=True), key=trust_key(policy["public_key_der_base64"]),
+        minimum_sequence=policy["minimum_index_sequence"], updater_version=CHECKER_VERSION,
+        updater_capabilities=CHECKER_CAPABILITIES,
+    )
+    if (
+        release.pin != _release_pin(prepared["release"])
+        or prepared["target_sha256"] != canonical_sha256(target.public())
+        or prepared["baseline_sha256"] != baseline_sha256
+        or release.component != target.component or release.target_image != target.target_image_ref
+        or release.archive_sha256 != target.target_archive_sha256 or release.platform != target.target_platform
+    ):
+        raise UpdaterV2Error("signed_release_frontend_offer_drift")
+    require_unexpired(release.expires_at_unix)
+    return release
+
+
 def _require_private_release_directory(path: Path) -> None:
     try:
         entry = path.lstat()
@@ -440,6 +468,30 @@ def _release_pin(document: Any) -> ReleasePin:
         raise UpdaterV2Error("signed_release_prepared_pin_invalid")
     return ReleasePin(sequence, require_sha256(pin["index_sha256"]), require_sha256(pin["release_id"]),
                       require_sha256(pin["manifest_sha256"]))
+
+
+def frontend_install_authority(
+    directory: Path, pin: ReleasePin, authorization_id: str, transaction_id: str | None,
+) -> None:
+    """Check the protected install grant without opening or mutating the archive."""
+    if transaction_id is None:
+        prepared = signed_object(
+            _read_local_file(directory / "prepared.json", 4096, protected=True), PREPARED_SCHEMA,
+            {"release", "target_sha256", "baseline_sha256"},
+        )
+        if _release_pin(prepared["release"]) != pin:
+            raise UpdaterV2Error("signed_release_frontend_install_drift")
+        transaction_id = canonical_sha256(prepared)
+    grant = signed_object(
+        _read_local_file(directory / "install-authorization.json", 4096, protected=True),
+        AUTHORIZATION_SCHEMA, {"transaction_id", "release", "intent_sha256", "expires_at_unix"},
+    )
+    if (
+        grant["transaction_id"] != transaction_id or _release_pin(grant["release"]) != pin
+        or grant["intent_sha256"] != sha256_bytes(authorization_id.encode("utf-8"))
+    ):
+        raise UpdaterV2Error("signed_release_frontend_install_drift")
+    require_unexpired(grant["expires_at_unix"])
 
 
 def _installed_runtime_sha256(directory: Path, snapshot: dict[str, Any]) -> str:

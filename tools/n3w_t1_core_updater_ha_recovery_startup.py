@@ -1762,6 +1762,9 @@ def main(
             ).advance_or_recover(pending_only=pending_only)
             if broker_result.get("status") != "NO_PENDING_RECOVERY":
                 status = f"BROKER_{broker_result.get('status')}"
+        if pending_only and status == "NO_PENDING_RECOVERY":
+            from n3w_t1_core_updater_product_intent import ProductIntents
+            status = ProductIntents(manager_store).dispatch(LocalHost())
     except HaRecoveryMediaRequired:
         print(json.dumps({"status": "RECOVERY_MEDIA_REQUIRED"}))
         return 0

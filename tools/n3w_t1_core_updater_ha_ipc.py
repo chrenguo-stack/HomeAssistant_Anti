@@ -390,7 +390,11 @@ class HaUsbIpcExecutor:
     def submit(self, action: str, release_identity: str) -> dict[str, object]:
         if action not in {"PREPARE", "INSTALL"}:
             raise UpdaterV2Error("ha_ota_ipc_action_invalid")
+        from n3w_t1_core_updater_product_intent import ProductIntents
+
         with self.store.lock():
+            if ProductIntents(V2StateStore(self.store.root)).pending():
+                raise UpdaterV2Error("product_intent_pending")
             admission = self.check_release(release_identity)
             if action == "PREPARE":
                 current = self.store.read()
@@ -514,6 +518,10 @@ class HaUsbIpcDispatcher:
             if not isinstance(document, dict):
                 raise UpdaterV2Error("ha_ota_ipc_request_invalid")
             schema = document.get("schema")
+            from n3w_t1_core_updater_product_intent import REQUEST_SCHEMA as PRODUCT_INTENT_REQUEST_SCHEMA, ProductIntents
+            if schema == PRODUCT_INTENT_REQUEST_SCHEMA:
+                result = ProductIntents(V2StateStore(self.executor.store.root)).handle(document)
+                return json.dumps(result, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
             if schema in (
                 PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA,
                 PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA, PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA,

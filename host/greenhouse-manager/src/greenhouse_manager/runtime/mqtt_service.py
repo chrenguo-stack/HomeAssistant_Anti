@@ -262,6 +262,7 @@ class ManagerMqttService:
             manifest=projection.manifest,
             status=projection.status,
             product_status=projection.product_status,
+            product_intents=projection.product_intents,
         ):
             if not self._publish(outgoing):
                 _LOGGER.warning(

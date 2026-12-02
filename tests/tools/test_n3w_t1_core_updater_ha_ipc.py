@@ -900,3 +900,244 @@ def test_ipc_cli_requires_passed_listener(monkeypatch, capsys):
     monkeypatch.delenv("LISTEN_FDS", raising=False)
     assert startup.cli(["--serve-ipc"]) == 1
     assert json.loads(capsys.readouterr().out) == {"status": "IPC_STARTUP_NEEDS_REVIEW"}
+
+
+@pytest.mark.parametrize("fault", [None, "wrong_transaction", "busy", "backend", "still_present", "domain_present", "wrong_generation"])
+def test_ha_eject_requires_physical_release_and_binds_a_private_receipt(tmp_path, monkeypatch, fault):
+    import n3w_t1_core_updater_ha_eject as eject
+    from n3w_t1_core_updater_product_intent import REQUEST_SCHEMA as PANEL_REQUEST_SCHEMA
+
+    executor, _, store = _executor(tmp_path)
+    ready = _ready_ha(executor, store)
+    terminal = record_pre_cutover_failure_terminal({**ready, "failure_code": "ha_usb_install_revalidation_failed"})
+    store.write(terminal)
+    tx_id = terminal["transaction_id_sha256"]
+    filesystem = terminal["usb_filesystem_uuid"]
+    sys_block = tmp_path / "sys"
+    block = sys_block / "8:16"
+    block.mkdir(parents=True)
+    domain = tmp_path / "devices" / "usb"
+    domain.mkdir(parents=True)
+    boot = "11111111-2222-3333-4444-555555555555"
+    events = []
+    attachment = eject.Attachment("/dev/sdb", "8:16", 123, block, domain, "/dev/sdb1", "8:17")
+
+    def observed(uuid, root):
+        assert (uuid, root) == (filesystem, store.root)
+        return "OBSERVED" if block.exists() else "NOT_OBSERVED"
+
+    def exclusive_release(disk, uuid, root):
+        assert (disk, uuid, root) == (attachment, filesystem, store.root)
+        with pytest.raises(UpdaterV2Error, match="upgrade_transaction_busy"):
+            with store.lock():
+                pytest.fail("release must exclude other OTA writers")
+        events.append("remove")
+        if fault == "busy":
+            raise OSError("disk in use")
+        if fault == "wrong_generation":
+            raise UpdaterV2Error("ha_usb_eject_disk_generation_changed")
+        if fault != "still_present":
+            block.rmdir()
+        if fault != "domain_present":
+            domain.rmdir()
+        if fault == "backend":
+            raise OSError("synthetic ambiguous response after removal")
+
+    monkeypatch.setattr(eject, "_boot_id", lambda: boot)
+    monkeypatch.setattr(eject, "_SYS_BLOCK", sys_block)
+    monkeypatch.setattr(eject, "_SYS_DEVICES", domain.parent)
+    monkeypatch.setattr(eject, "_bound_attachment", lambda *_: attachment)
+    monkeypatch.setattr(eject, "_release_attachment", exclusive_release)
+    monkeypatch.setattr(eject, "observe_bound_usb_presence", observed)
+    monkeypatch.setattr(eject.time, "sleep", lambda _: None)
+
+    dispatch = HaUsbIpcDispatcher(executor)
+
+    def panel():
+        raw = canonical({"schema": PANEL_REQUEST_SCHEMA, "operation": "offers"})
+        return json.loads(dispatch.handle(raw))
+
+    v2 = V2StateStore(store.root)
+    assert panel()["usb_eject_state"] == "EJECT_NOT_VERIFIED"
+    if fault is not None:
+        with pytest.raises(UpdaterV2Error, match="ha_usb_eject_"):
+            eject.eject_bound_disk(v2, "0" * 64 if fault == "wrong_transaction" else tx_id, eject.EJECT_CONFIRMATION)
+        assert store.read() == terminal
+        assert panel()["usb_eject_state"] == "EJECT_NOT_VERIFIED"
+        assert events == ([] if fault == "wrong_transaction" else ["remove"])
+        return
+
+    assert eject.eject_bound_disk(v2, tx_id, eject.EJECT_CONFIRMATION) == "SAFE_TO_REMOVE"
+    result = store.read()
+    receipt = result.pop("usb_safe_eject_receipt")
+    assert result == terminal
+    assert receipt["disk_sequence"] == 123 and receipt["transaction_id_sha256"] == tx_id
+    before = store.path.read_bytes()
+    assert panel()["usb_eject_state"] == "SAFE_TO_REMOVE"
+    assert filesystem not in json.dumps(panel())
+    assert eject.eject_bound_disk(v2, tx_id, eject.EJECT_CONFIRMATION) == "SAFE_TO_REMOVE"
+    assert events == ["remove"] and store.path.read_bytes() == before
+    with pytest.raises(UpdaterV2Error, match="ha_usb_safe_eject_receipt_invalid"):
+        store.write({**terminal, "usb_safe_eject_receipt": {**receipt, "usb_filesystem_uuid": "unrelated"}})
+    block.mkdir()
+    assert panel()["usb_eject_state"] == "EJECT_NOT_VERIFIED"
+    block.rmdir()
+    boot = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    assert panel()["usb_eject_state"] == "EJECT_NOT_VERIFIED"
+
+
+@pytest.mark.parametrize("fault", [None, "busy", "generation", "rebound", "flush", "remove"])
+def test_whole_disk_eject_keeps_kernel_claim_across_flush_and_removal(tmp_path, monkeypatch, fault):
+    import n3w_t1_core_updater_ha_eject as eject
+
+    domain = tmp_path / "usb"
+    domain.mkdir()
+    removal = domain / "remove"
+    removal.write_bytes(b"")
+    disk_stream = (tmp_path / "synthetic-disk").open("wb")
+    disk = disk_stream.fileno()
+    events = []
+    attachment = eject.Attachment("/dev/sdb", "8:16", 123, tmp_path, domain, "/dev/sdb1", "8:17")
+    actual_open, actual_fstat, actual_close = os.open, os.fstat, os.close
+
+    def fake_open(path, flags):
+        if path != attachment.name:
+            assert flags == os.O_WRONLY | os.O_NOFOLLOW
+            return actual_open(path, flags)
+        assert flags == os.O_RDONLY | os.O_EXCL | os.O_NONBLOCK | os.O_NOFOLLOW
+        if fault == "busy":
+            raise OSError("busy")
+        events.append("claimed")
+        return disk
+
+    def fake_fstat(descriptor):
+        if descriptor != disk:
+            return actual_fstat(descriptor)
+        return SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=os.makedev(8, 16))
+
+    def fake_ioctl(descriptor, command, generation):
+        assert descriptor == disk and command == eject._BLKGETDISKSEQ
+        generation[0] = 12 if fault == "generation" else 123
+
+    def fake_fsync(descriptor):
+        assert descriptor == disk and events == ["claimed"]
+        if fault == "flush":
+            raise OSError("flush failed")
+        events.append("flushed")
+        assert removal.read_bytes() == b""
+
+    def fake_close(descriptor):
+        if descriptor != disk:
+            return actual_close(descriptor)
+        if fault is None:
+            assert removal.read_bytes() == b"1"
+        elif fault != "remove":
+            assert removal.read_bytes() == b""
+        events.append("closed")
+
+    monkeypatch.setattr(eject, "os", SimpleNamespace(
+        **{flag: getattr(os, flag) for flag in ("O_RDONLY", "O_EXCL", "O_NONBLOCK", "O_NOFOLLOW", "O_WRONLY")},
+        open=fake_open, fstat=fake_fstat, fsync=fake_fsync, close=fake_close, major=os.major, minor=os.minor,
+        fdopen=os.fdopen, path=os.path, stat=os.stat,
+    ))
+    monkeypatch.setattr(eject.fcntl, "ioctl", fake_ioctl)
+    monkeypatch.setattr(eject, "_verify_bound_filesystem", lambda *_: None)
+    monkeypatch.setattr(eject, "_bound_attachment", lambda *_: None if fault == "rebound" else attachment)
+    monkeypatch.setattr(eject, "_sequence", lambda _: 123)
+    if fault == "remove":
+        removal.unlink()
+    with disk_stream:
+        if fault is None:
+            eject._release_attachment(attachment, "synthetic-uuid", tmp_path)
+            assert events == ["claimed", "flushed", "closed"]
+        else:
+            with pytest.raises((OSError, UpdaterV2Error)):
+                eject._release_attachment(attachment, "synthetic-uuid", tmp_path)
+            assert events == ([] if fault == "busy" else ["claimed", "closed"])
+
+
+@pytest.mark.parametrize("fault", [None, "shared_interface", "shared_disk", "observed_mount", "unknown_mounts"])
+def test_eject_checks_physical_domain_and_every_partition(tmp_path, monkeypatch, fault):
+    import n3w_t1_core_updater_ha_eject as eject
+
+    sys_block = tmp_path / "block"
+    sys_block.mkdir()
+    domain = tmp_path / "usb"
+    disk = domain / "interface" / "block" / "sdb"
+    partition = disk / "sdb1"
+    partition.mkdir(parents=True)
+    (domain / "interface" / "bInterfaceClass").write_text("08\n")
+    (disk / "diskseq").write_text("123\n")
+    (sys_block / "8:16").symlink_to(disk)
+    (sys_block / "8:17").symlink_to(partition)
+    if fault == "shared_interface":
+        (domain / "second").mkdir()
+        (domain / "second" / "bInterfaceClass").write_text("03\n")
+    if fault == "shared_disk":
+        sibling = domain / "another-lun"
+        sibling.mkdir()
+        (sys_block / "8:32").symlink_to(sibling)
+
+    bound = {"name": "/dev/sdb1", "type": "part", "maj:min": "8:17"}
+    inventory = [
+        ({"name": "/dev/sdb", "type": "disk", "maj:min": "8:16"}, True, "8:16"),
+        (bound, True, "8:16"),
+    ]
+    monkeypatch.setattr(eject, "_SYS_BLOCK", sys_block)
+    monkeypatch.setattr(eject, "_usb_domain", lambda path: domain if path == disk else None)
+    monkeypatch.setattr(eject, "_cached_bound_usb_inventory", lambda *_: (bound, inventory))
+    monkeypatch.setattr(eject, "os", SimpleNamespace(
+        stat=lambda name, **_: SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=os.makedev(8, 16)),
+        major=os.major, minor=os.minor,
+    ))
+
+    def visible_mounts(devices):
+        assert devices == {b"8:16", b"8:17"}
+        return {"observed_mount": "MOUNT_SEEN", "unknown_mounts": "UNKNOWN"}.get(fault, "NO_MOUNT_SEEN")
+
+    monkeypatch.setattr(eject, "_visible_disk_mounts", visible_mounts)
+    if fault is None:
+        assert eject._bound_attachment("fixture", tmp_path) == eject.Attachment(
+            "/dev/sdb", "8:16", 123, disk, domain, "/dev/sdb1", "8:17",
+        )
+    else:
+        reason = "shared_power_domain" if fault.startswith("shared") else "mounts_not_excluded"
+        with pytest.raises(UpdaterV2Error, match=reason):
+            eject._bound_attachment("fixture", tmp_path)
+
+
+@pytest.mark.parametrize("observed_uuid", ["bound", "other"])
+def test_eject_fresh_filesystem_probe_uses_generation_checked_partition(tmp_path, monkeypatch, observed_uuid):
+    import n3w_t1_core_updater_ha_eject as eject
+
+    attachment = eject.Attachment("/dev/sdb", "8:16", 123, tmp_path, tmp_path, "/dev/sdb1", "8:17")
+    events = []
+
+    def acquire(path, flags):
+        assert path == attachment.filesystem_name
+        assert flags == os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+        events.append("open")
+        return 27
+
+    def generation(descriptor, device, sequence):
+        assert (descriptor, device, sequence) == (27, "8:17", 123)
+        events.append("generation")
+
+    def probe(command, **kwargs):
+        assert command[-1] == "/proc/self/fd/27" and kwargs["pass_fds"] == (27,)
+        assert "--probe" in command and events == ["open", "generation"]
+        events.append("probe")
+        return SimpleNamespace(stdout=f"UUID={observed_uuid}\nTYPE=ext4\n".encode())
+
+    monkeypatch.setattr(eject, "os", SimpleNamespace(
+        O_RDONLY=os.O_RDONLY, O_NONBLOCK=os.O_NONBLOCK, O_NOFOLLOW=os.O_NOFOLLOW,
+        open=acquire, close=lambda descriptor: events.append(descriptor),
+    ))
+    monkeypatch.setattr(eject, "_require_generation", generation)
+    monkeypatch.setattr(eject, "subprocess", SimpleNamespace(run=probe))
+    if observed_uuid == "bound":
+        eject._verify_bound_filesystem(attachment, 26, "bound")
+    else:
+        with pytest.raises(UpdaterV2Error, match="ha_usb_eject_filesystem_identity_changed"):
+            eject._verify_bound_filesystem(attachment, 26, "bound")
+    assert events == ["open", "generation", "probe", 27]

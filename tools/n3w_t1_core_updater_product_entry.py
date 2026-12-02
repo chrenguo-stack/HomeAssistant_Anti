@@ -33,6 +33,10 @@ def _parser() -> argparse.ArgumentParser:
     for component in COMPONENTS:
         actions = components.add_parser(component).add_subparsers(dest="action", required=True)
         actions.add_parser("status")
+        if component == "homeassistant":
+            eject = actions.add_parser("eject")
+            eject.add_argument("--transaction-id", required=True)
+            eject.add_argument("--confirmation", required=True)
         for action in ("check", "prepare", "install"):
             command = actions.add_parser(action)
             if component == "homeassistant":
@@ -75,10 +79,19 @@ def _run(args: argparse.Namespace, store: V2StateStore, host: LocalHaPredecessor
     component, action = args.component, args.action
     if action == "status":
         status = read_product_status(store, host.running_component_images, observe_bound_mounts=observe_bound_usb_mounts)
+        from n3w_t1_core_updater_ha_eject import read_eject_state
+        if component == "homeassistant":
+            eject_state = read_eject_state(store)
+            status["components"][component]["usb_eject_state"] = eject_state
+            if eject_state == "SAFE_TO_REMOVE":
+                status["components"][component]["media_state"] = eject_state
         return {"status": "OBSERVATION", "active_component": status["active_component"],
                 "transaction_state_available": status["transaction_state_available"],
                 "state": status["components"][component]}
     if component == "homeassistant":
+        if action == "eject":
+            from n3w_t1_core_updater_ha_eject import eject_bound_disk
+            return {"status": eject_bound_disk(store, args.transaction_id, args.confirmation)}
         return _ha_action(args, store, host)
 
     if component == "broker":

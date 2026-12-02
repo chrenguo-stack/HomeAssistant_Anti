@@ -97,6 +97,10 @@ class UpgradeBaseline:
             doc = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError) as error:
             raise UpdaterV2Error("baseline_manifest_invalid") from error
+        return cls.from_document(doc)
+
+    @classmethod
+    def from_document(cls, doc: Any) -> "UpgradeBaseline":
         if not isinstance(doc, dict) or doc.get("schema") != BASELINE_SCHEMA_V1:
             raise UpdaterV2Error("baseline_manifest_schema_invalid")
         if doc.get("a1_classification_sha256") != A1_CLASSIFICATION_SHA256:

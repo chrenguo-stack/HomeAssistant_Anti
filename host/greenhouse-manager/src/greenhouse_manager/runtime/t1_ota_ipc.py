@@ -8,9 +8,14 @@ from pathlib import Path
 from typing import Any, cast
 
 from .t1_ota_manager import (
+    PRODUCT_INTENT_ACTIONS,
+    PRODUCT_INTENT_COMPONENTS,
+    PRODUCT_INTENT_REQUEST_SCHEMA,
+    PRODUCT_INTENT_SCHEMA,
     OtaControlError,
     OtaControlIntent,
     OtaRuntimeSnapshot,
+    ProductIntentPanel,
     ProductOtaStatus,
 )
 
@@ -268,8 +273,48 @@ class UnixSocketOtaBridge:
             )
         except OtaControlError:
             raise
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
             raise OtaControlError("ota_ipc_response_invalid") from error
+
+    def get_product_intent_panel(self) -> ProductIntentPanel:
+        response = self._exchange({"schema": PRODUCT_INTENT_REQUEST_SCHEMA, "operation": "offers"})
+        error = "ota_product_intent_panel_invalid"
+        if (
+            not isinstance(response, dict) or set(response) != {"schema", "offers", "usb_eject_state"}
+            or response["schema"] != PRODUCT_INTENT_SCHEMA
+            or response["usb_eject_state"] not in (
+                "NOT_BOUND", "UNKNOWN", "EJECT_NOT_VERIFIED", "SAFE_TO_REMOVE",
+            )
+            or not isinstance(response["offers"], dict)
+        ):
+            raise OtaControlError(error)
+        for component, offer in response["offers"].items():
+            if (
+                component not in PRODUCT_INTENT_COMPONENTS or not isinstance(offer, dict)
+                or set(offer) != {"offer_id", "release_id", "target_tag", "next_action", "last_result"}
+                or any(not isinstance(offer[key], str) or re.fullmatch(r"[0-9a-f]{64}", offer[key]) is None
+                       for key in ("offer_id", "release_id"))
+                or not isinstance(offer["target_tag"], str)
+                or _IMAGE_TAG_RE.fullmatch(offer["target_tag"]) is None
+                or offer["next_action"] not in (*PRODUCT_INTENT_ACTIONS, None)
+                or offer["last_result"] not in (
+                    None, "QUEUED", "RUNNING", "CHECKED", "PREPARED", "COMMITTED", "ROLLED_BACK",
+                    "NEEDS_RECOVERY", "REJECTED", "OUTCOME_UNKNOWN",
+                )
+            ):
+                raise OtaControlError(error)
+        return cast(ProductIntentPanel, response)
+
+    def submit_product_intent(self, component: str, offer_id: str, action: str) -> None:
+        response = self._exchange({
+            "schema": PRODUCT_INTENT_REQUEST_SCHEMA, "operation": "submit",
+            "component": component, "offer_id": offer_id, "action": action,
+        })
+        if (
+            not isinstance(response, dict) or set(response) != {"schema", "accepted"}
+            or response["schema"] != PRODUCT_INTENT_SCHEMA or response["accepted"] is not True
+        ):
+            raise OtaControlError("ota_product_intent_rejected")
 
     def _request(self, document: dict[str, object]) -> OtaRuntimeSnapshot:
         response = self._exchange(document)

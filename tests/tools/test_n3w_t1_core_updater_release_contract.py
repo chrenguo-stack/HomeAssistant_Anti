@@ -636,3 +636,156 @@ def test_broker_product_prepare_and_install_recheck_signed_material(signer, tmp_
         assert result["phase"] == B10A
         assert host.binding == TARGET_IMAGE
         assert store.read()["authorization_consumed"] is True
+
+
+@pytest.mark.parametrize("component", ["manager", "broker"])
+def test_product_intents_use_signed_offer_and_host_owned_install_grant(
+    signer, tmp_path, monkeypatch, capsys, component,
+):
+    import n3w_t1_core_updater_ha_recovery_startup as startup
+    import n3w_t1_core_updater_product_intent as product
+    import n3w_t1_core_updater_v2 as core
+    from n3w_t1_core_updater_broker import BrokerOtaEngine
+    from n3w_t1_core_updater_ha_ipc import HaUsbIpcDispatcher, HaUsbIpcExecutor
+    from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+    from n3w_t1_core_updater_v2_state import V2StateStore
+    from test_n3w_t1_core_updater_a2 import FakeHost, FakePolicy, NEW, baseline, target
+    from test_n3w_t1_core_updater_broker_engine import (
+        TARGET_IMAGE, _dummy_creds, _FakePolicy, _pass_acceptance, _setup_fixture,
+    )
+
+    if component == "manager":
+        if core.os.geteuid() != 0:
+            monkeypatch.setattr(core, "os", type("SimulatedOs", (), {"geteuid": staticmethod(lambda: 0)}))
+        host = FakeHost()
+        baseline_doc = baseline()
+        proposal = target(component, sha256_bytes(image_archive(NEW[component])))
+        root = tmp_path / "state"
+        monkeypatch.setattr(product, "MultiComponentCoreUpdater",
+                            lambda host, store: core.MultiComponentCoreUpdater(host, store, FakePolicy()))
+    else:
+        host, state, data_dir, proposal, baseline_doc, _archive, run_dir = _setup_fixture(tmp_path)
+        host.image_storage_available_bytes = lambda: host.root_free_bytes
+        proposal = replace(proposal, target_archive_sha256=sha256_bytes(image_archive(TARGET_IMAGE)))
+        root = state.root
+        monkeypatch.setattr(product, "BrokerOtaEngine", lambda **kwargs: BrokerOtaEngine(
+            **kwargs, policy=_FakePolicy(), broker_data_dir=data_dir, expected_broker_owner=None,
+            volatile_run_dir=run_dir, acceptance_fn=_pass_acceptance, credentials_loader=_dummy_creds,
+            require_root=False,
+        ))
+
+    def write_private(path, document):
+        path.write_bytes(canonical(document))
+        path.chmod(0o600)
+
+    proposal, private, release, prepared = write_install_bundle(
+        root, proposal, host.inspect_v2(), canonical_sha256(baseline_doc.public()), signer,
+    )
+    offer_id = "7" * 64
+    offer = {
+        "schema": product.OFFER_SCHEMA, "offer_id": offer_id, "expires_at_unix": EXPIRY,
+        "release_id": release.pin.release_id, "target": proposal.public(), "baseline": baseline_doc.public(),
+    }
+    path = private / "frontend.json"
+    write_private(path, offer)
+    worker = product.ProductIntents(V2StateStore(root))
+    ha = HaUsbIpcExecutor(store=HaUsbStateStore(root), admission_resolver=object())
+    server = HaUsbIpcDispatcher(ha)
+    monkeypatch.setattr(startup, "HaUsbStateStore", lambda: ha.store)
+    monkeypatch.setattr(startup, "LocalHaPredecessorRuntime", lambda: host)
+    monkeypatch.setattr(startup, "LocalHost", lambda **_: host)
+
+    def tick(expected):
+        assert startup.main(pending_only=True) == 0
+        assert json.loads(capsys.readouterr().out) == {"status": "PRODUCT_INTENT_" + expected}
+
+    def submit(action, **extra):
+        return json.loads(server.handle(canonical({
+            "schema": product.REQUEST_SCHEMA, "operation": "submit", "component": component,
+            "offer_id": offer_id, "action": action, **extra,
+        })))
+
+    def panel():
+        return json.loads(server.handle(canonical({"schema": product.REQUEST_SCHEMA, "operation": "offers"})))
+
+    signature = private / "release.json.sig"
+    original_signature = signature.read_bytes()
+    signature.write_bytes(b"!" * 64)
+    assert panel()["offers"] == {} and not worker.path.exists()
+    signature.write_bytes(original_signature)
+    assert panel()["offers"][component]["next_action"] == "CHECK"
+    assert submit("INSTALL")["accepted"] is False
+    assert submit("CHECK", archive="/path")["accepted"] is False
+    assert submit("CHECK", offer_id="3" * 64)["accepted"] is False
+    assert not worker.path.exists()
+
+    for action, result in (("CHECK", "CHECKED"), ("PREPARE", "PREPARED")):
+        assert panel()["offers"][component]["next_action"] == action
+        assert submit(action) == {"schema": product.RESPONSE_SCHEMA, "accepted": True}
+        assert panel()["offers"][component]["last_result"] == "QUEUED"
+        assert submit(action)["accepted"] is False
+        with pytest.raises(UpdaterV2Error, match="product_intent_pending"):
+            ha.submit("PREPARE", "synthetic-ha-release")
+        tick(result)
+        assert panel()["offers"][component]["last_result"] == result
+        assert submit(action)["accepted"] is False
+    assert panel()["offers"][component]["next_action"] is None
+    transaction = prepared if component == "manager" else state.read()["transaction_id_sha256"]
+    authorization = "N3W_T1_CORE_UPDATER_FRONTEND_OFFLINE_TEST"
+    write_install_authorization(private, release, "0" * 64, authorization)
+    write_private(private / "frontend-install.json", {
+        "schema": product.GRANT_SCHEMA, "offer_sha256": sha256_bytes(canonical(offer)),
+        "authorization_id": authorization, "expires_at_unix": EXPIRY,
+    })
+    assert panel()["offers"][component]["next_action"] is None
+    assert submit("INSTALL")["accepted"] is False
+    write_install_authorization(private, release, transaction, authorization)
+    assert panel()["offers"][component]["next_action"] == "INSTALL"
+    assert authorization not in json.dumps(panel())
+    assert submit("INSTALL")["accepted"] is True
+    tick("COMMITTED")
+    assert panel()["offers"][component]["last_result"] == "COMMITTED"
+    assert submit("INSTALL")["accepted"] is False
+    assert worker.dispatch(host) == "NO_PENDING_RECOVERY"
+    reads = worker.path.read_bytes()
+    panel()
+    assert worker.path.read_bytes() == reads
+
+
+@pytest.mark.parametrize("fault", ["interrupted", "replaced"])
+def test_product_intent_never_executes_interrupted_or_replaced_offer(signer, tmp_path, monkeypatch, fault):
+    import n3w_t1_core_updater_product_intent as product
+    from n3w_t1_core_updater_v2_state import V2StateStore
+    from test_n3w_t1_core_updater_a2 import FakeHost, NEW, baseline, target
+
+    host = FakeHost()
+    baseline_doc = baseline()
+    worker = product.ProductIntents(V2StateStore(tmp_path / "state"))
+    proposal, private, release, _ = write_install_bundle(
+        worker.store.root, target("manager", sha256_bytes(image_archive(NEW["manager"]))),
+        host.inspect_v2(), canonical_sha256(baseline_doc.public()), signer,
+    )
+    raw = {
+        "schema": product.OFFER_SCHEMA, "offer_id": "7" * 64, "expires_at_unix": EXPIRY,
+        "release_id": release.pin.release_id, "target": proposal.public(), "baseline": baseline_doc.public(),
+    }
+    path = private / "frontend.json"
+    path.write_bytes(canonical(raw))
+    path.chmod(0o600)
+    worker.handle({
+        "schema": product.REQUEST_SCHEMA, "operation": "submit", "component": "manager",
+        "offer_id": raw["offer_id"], "action": "CHECK",
+    })
+    if fault == "interrupted":
+        journal = worker._journal()
+        journal["offers"][journal["active"]]["state"] = "RUNNING"
+        worker._write(journal)
+        expected = "OUTCOME_UNKNOWN"
+    else:
+        path.write_bytes(canonical({**raw, "expires_at_unix": EXPIRY - 1}))
+        expected = "REJECTED"
+    monkeypatch.setattr(worker, "_execute", lambda *_: pytest.fail("unbound action dispatched"))
+    assert worker.dispatch(host) == "PRODUCT_INTENT_" + expected
+    path.write_bytes(canonical(raw))
+    assert worker.panel()["offers"]["manager"]["last_result"] == expected
+    assert worker.panel()["offers"]["manager"]["next_action"] is None

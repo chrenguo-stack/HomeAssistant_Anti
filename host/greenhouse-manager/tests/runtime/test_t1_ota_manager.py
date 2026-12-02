@@ -340,3 +340,30 @@ def test_control_intent_rejects_duplicate_json_fields() -> None:
     with pytest.raises(OtaControlError, match="ota_intent_duplicate_field"):
         ota.handle_control(duplicate)
     assert sink.intents == []
+
+
+def test_manager_routes_bounded_product_requests_independently_of_ha_manifest() -> None:
+    from greenhouse_manager.runtime.t1_ota_manager import PRODUCT_INTENT_REQUEST_SCHEMA
+
+    calls = []
+
+    class ProductProvider:
+        def submit_product_intent(self, component, offer_id, action):
+            calls.append((component, offer_id, action))
+
+        def get_approved_homeassistant_manifest(self):
+            pytest.fail("Manager/Broker request resolved the HA release")
+
+    provider = ProductProvider()
+    manager = T1OtaManager(
+        installed_version="2026.10.0", manifest_provider=provider, product_intent_provider=provider,
+    )
+    payload = {
+        "schema": PRODUCT_INTENT_REQUEST_SCHEMA, "component": "manager", "offer_id": "a" * 64,
+        "action": "INSTALL",
+    }
+    assert manager.handle_control(json.dumps(payload)).action == "INSTALL"
+    for invalid in ({"authorization_id": "fixture"}, {"component": "homeassistant"}, {"action": "EJECT"}):
+        with pytest.raises(OtaControlError, match="ota_product_intent_fields_invalid"):
+            manager.handle_control(json.dumps({**payload, **invalid}))
+    assert calls == [("manager", "a" * 64, "INSTALL")]

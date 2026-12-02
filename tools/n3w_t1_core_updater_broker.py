@@ -292,6 +292,7 @@ class BrokerOtaEngine:
         tar_path: Path,
         *,
         max_acceptance_attempts: int = 3,
+        expected_release_id: str | None = None,
     ) -> dict[str, Any]:
         """Validate and stage a release without accepting an INSTALL."""
         try:
@@ -301,7 +302,7 @@ class BrokerOtaEngine:
             if tar_path.is_symlink() or not tar_path.is_file():
                 raise UpdaterV2Error("broker_target_tar_invalid")
             with self.store.lock():
-                return self._prepare_locked(target, baseline, tar_path, max_acceptance_attempts)
+                return self._prepare_locked(target, baseline, tar_path, max_acceptance_attempts, expected_release_id)
         except UpdaterV2Error as error:
             if str(error) in {"upgrade_transaction_busy", "root_required", "broker_component_required",
                               "broker_target_tar_invalid"}:
@@ -346,11 +347,14 @@ class BrokerOtaEngine:
 
     def _prepare_locked(
         self, target: ComponentTarget, baseline: UpgradeBaseline, tar_path: Path, max_acceptance_attempts: int,
+        expected_release_id: str | None = None,
     ) -> dict[str, Any]:
         try:
             pre, baseline_sha, signed_binding, target_prestate = self._check_prepare_inputs(
                 target, baseline, tar_path,
             )
+            if expected_release_id is not None and signed_binding["signed_release"]["release_id"] != expected_release_id:
+                raise UpdaterV2Error("broker_prepare_release_changed")
             adapter = adapter_for("broker")
             predecessor = target.expected_predecessor_image_ref
             predecessor_id = pre["runtime"]["broker"]["image_id"]

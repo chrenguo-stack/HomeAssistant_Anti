@@ -309,3 +309,41 @@ def test_manifest_file_provider_rejects_symlink(tmp_path: Path) -> None:
     link.symlink_to(real)
     with pytest.raises(OtaControlError, match="approved_manifest_path_invalid"):
         ApprovedManifestFileProvider(link).get_approved_homeassistant_manifest()
+
+
+def test_product_panel_and_submit_use_narrow_socket_messages(tmp_path: Path) -> None:
+    from greenhouse_manager.runtime.t1_ota_manager import PRODUCT_INTENT_REQUEST_SCHEMA, PRODUCT_INTENT_SCHEMA
+
+    path = tmp_path / "product.sock"
+    captured: list[dict[str, Any]] = []
+    panel = {"schema": PRODUCT_INTENT_SCHEMA, "offers": {}, "usb_eject_state": "EJECT_NOT_VERIFIED"}
+    thread = _serve_once(path, panel, captured)
+    bridge = UnixSocketOtaBridge(path)
+    assert bridge.get_product_intent_panel() == panel
+    thread.join(2)
+    path.unlink()
+    assert captured == [{"schema": PRODUCT_INTENT_REQUEST_SCHEMA, "operation": "offers"}]
+
+    thread = _serve_once(path, {"schema": PRODUCT_INTENT_SCHEMA, "accepted": True}, captured)
+    bridge.submit_product_intent("broker", "a" * 64, "INSTALL")
+    thread.join(2)
+    assert captured[-1] == {
+        "schema": PRODUCT_INTENT_REQUEST_SCHEMA, "operation": "submit",
+        "component": "broker", "offer_id": "a" * 64, "action": "INSTALL",
+    }
+
+
+def test_product_panel_rejects_private_or_invalid_public_fields(tmp_path: Path) -> None:
+    from greenhouse_manager.runtime.t1_ota_manager import PRODUCT_INTENT_SCHEMA
+
+    path = tmp_path / "product.sock"
+    thread = _serve_once(path, {
+        "schema": PRODUCT_INTENT_SCHEMA, "usb_eject_state": "SAFE_TO_REMOVE",
+        "offers": {"manager": {
+            "offer_id": "a" * 64, "release_id": "b" * 64, "target_tag": "latest",
+            "next_action": "INSTALL", "last_result": "PREPARED", "authorization_id": "fixture-secret",
+        }},
+    }, [])
+    with pytest.raises(OtaControlError, match="ota_product_intent_panel_invalid"):
+        UnixSocketOtaBridge(path).get_product_intent_panel()
+    thread.join(2)
