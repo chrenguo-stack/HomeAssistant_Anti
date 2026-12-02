@@ -26,4 +26,12 @@ Manager 通过现有本机套接字读取产品状态，校验响应 schema、�
 
 宿主版本不支持该协议、请求失败或响应无效时，Manager 发布 `product_ota_status: null`，覆盖该设备原有的保留快照。宿主能返回有效响应但账本不可用时，Manager 保留 `transaction_state_available: false` 与仍可观测的运行信息。HA Update 原有状态、准备和安装判定继续使用旧 HA 协议，现有 MQTT 命令主题不变。
 
-历史终态归档回读、介质在位与卸载状态，以及统一的组件选择和检查、准备、安装入口仍属于 S1-06 后续实现。
+## 归档终态
+
+`gh.n3w-t1-ota-status-request/2` 仍只接受 `status`。对应响应 `gh.n3w-t1-ota-status/2` 在每个组件下追加 `archive_state_available` 和 `archived_terminal`。维护人员可用 `ha-recovery.pyz --product-status-with-history` 读取同一响应。原 `--product-status` 及 /1 请求保留原字段。Manager 优先请求 /2，收到旧宿主明确拒绝该请求格式时回退 /1。
+
+`archived_terminal` 仅包含 `transaction_status` 与 `phase`。宿主从既有归档中按文件名记录的归档顺序选择最近有效结果，校验私有目录、文件元数据、归档摘要和适用的事务格式。归档中的活动准备记录跳过。同一秒内的归档结果冲突、最新候选损坏或扫描未完成时，受影响组件的 `archive_state_available` 为 `false`，结果为 `null`。已完成查找且没有终态时，标志为 `true`，结果为 `null`。查找采用有时限的只读扫描，单份归档读取上限为 1 MiB。
+
+当前账本字段、运行容器信息、恢复责任和介质状态仍由各自来源确定。归档结果独立呈现，即使其它组件处于活动状态。Broker 归档中的 `PREPARE_REJECTED` 表示准备被拒绝。
+
+介质在位与卸载状态，以及统一的组件选择和检查、准备、安装入口继续留在 S1-06。

@@ -1745,6 +1745,7 @@ def cli(argv: Sequence[str] | None = None) -> int:
     action.add_argument("--install-requested", action="store_true")
     action.add_argument("--serve-ipc", action="store_true")
     action.add_argument("--product-status", action="store_true", help="read the local product OTA status")
+    action.add_argument("--product-status-with-history", action="store_true", help="include archived OTA outcomes")
     action.add_argument("--issue-prepare-authority", type=Path, metavar="PRIVATE_REQUEST")
     action.add_argument("--issue-install-authority", type=Path, metavar="PRIVATE_REQUEST")
     action.add_argument("--retire-precutover-failure", action="store_true")
@@ -1803,13 +1804,17 @@ def cli(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.release_identity is not None:
         parser.error("--release-identity requires --maintenance-submit-approved-release")
-    if args.product_status:
+    if args.product_status or args.product_status_with_history:
         from n3w_t1_core_updater_product_status import read_product_status
         from n3w_t1_core_updater_v2_state import V2StateStore
 
         if os.geteuid() != 0:
             parser.error("local product status requires root")
-        print(json.dumps(read_product_status(V2StateStore(), LocalHost().running_component_images), sort_keys=True))
+        status = read_product_status(
+            V2StateStore(), LocalHost().running_component_images,
+            include_history=args.product_status_with_history,
+        )
+        print(json.dumps(status, sort_keys=True))
         return 0
 
     request_path = args.issue_prepare_authority or args.issue_install_authority

@@ -20,6 +20,8 @@ VERSIONED_STATUS_SCHEMA = "gh.n3w-t1-ha-ota-ipc-response/2"
 VERSIONED_STATUS_OPERATION = "status_with_version"
 PRODUCT_STATUS_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/1"
 PRODUCT_STATUS_SCHEMA = "gh.n3w-t1-ota-status/1"
+PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/2"
+PRODUCT_STATUS_HISTORY_SCHEMA = "gh.n3w-t1-ota-status/2"
 MAX_FRAME_BYTES = 8192
 MAX_MANIFEST_BYTES = 65536
 DEFAULT_TIMEOUT_S = 2.0
@@ -37,12 +39,31 @@ _HA_MEDIA_STATES = {
 }
 
 
-def _validate_product_status(response: object) -> ProductOtaStatus:
+def _validate_archived_terminal(component: dict[str, Any], name: str) -> None:
+    available, terminal = component["archive_state_available"], component["archived_terminal"]
+    if type(available) is not bool:
+        raise OtaControlError("ota_product_status_invalid")
+    if terminal is None:
+        return
+    if not available or not isinstance(terminal, dict) or set(terminal) != {"transaction_status", "phase"}:
+        raise OtaControlError("ota_product_status_invalid")
+    status, phase = terminal["transaction_status"], terminal["phase"]
+    if (
+        not isinstance(status, str)
+        or status not in _INACTIVE_STATUSES - {"IDLE"}
+        or (status == "PREPARE_REJECTED" and name != "broker")
+        or not isinstance(phase, str)
+        or not _PHASE_RE.fullmatch(phase)
+    ):
+        raise OtaControlError("ota_product_status_invalid")
+
+
+def _validate_product_status(response: object, schema: str) -> ProductOtaStatus:
     error = "ota_product_status_invalid"
     if (
         not isinstance(response, dict)
         or set(response) != {"schema", "transaction_state_available", "active_component", "components"}
-        or response["schema"] != PRODUCT_STATUS_SCHEMA
+        or response["schema"] != schema
         or type(response["transaction_state_available"]) is not bool
     ):
         raise OtaControlError(error)
@@ -51,12 +72,18 @@ def _validate_product_status(response: object) -> ProductOtaStatus:
         raise OtaControlError(error)
     available = response["transaction_state_available"]
     statuses = _ACTIVE_STATUSES | _INACTIVE_STATUSES if available else {"UNKNOWN"}
+    fields = {
+        "transaction_status", "phase", "recovery_required", "media_state", "running", "running_image_tag",
+    }
+    with_history = schema == PRODUCT_STATUS_HISTORY_SCHEMA
+    if with_history:
+        fields.update({"archive_state_available", "archived_terminal"})
     active = []
     for name, component in components.items():
-        if not isinstance(component, dict) or set(component) != {
-            "transaction_status", "phase", "recovery_required", "media_state", "running", "running_image_tag",
-        }:
+        if not isinstance(component, dict) or set(component) != fields:
             raise OtaControlError(error)
+        if with_history:
+            _validate_archived_terminal(component, name)
         status, phase = component["transaction_status"], component["phase"]
         recovery, media = component["recovery_required"], component["media_state"]
         running, tag = component["running"], component["running_image_tag"]
@@ -268,5 +295,13 @@ class UnixSocketOtaBridge:
         return self._request({"schema": REQUEST_SCHEMA, "operation": "status"})
 
     def get_product_ota_status(self) -> ProductOtaStatus:
-        response = self._exchange({"schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status"})
-        return _validate_product_status(response)
+        response = self._exchange({"schema": PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, "operation": "status"})
+        if (
+            isinstance(response, dict)
+            and response.get("schema") == RESPONSE_SCHEMA
+            and response.get("accepted") is False
+            and response.get("code") == "ha_ota_ipc_request_invalid"
+        ):
+            response = self._exchange({"schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status"})
+            return _validate_product_status(response, PRODUCT_STATUS_SCHEMA)
+        return _validate_product_status(response, PRODUCT_STATUS_HISTORY_SCHEMA)

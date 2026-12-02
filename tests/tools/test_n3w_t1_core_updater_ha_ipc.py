@@ -43,9 +43,15 @@ from n3w_t1_core_updater_ha_usb_state import (
     HaUsbStateStore,
 )
 from n3w_t1_core_updater_host import LocalHost
-from n3w_t1_core_updater_product_status import PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_SCHEMA, read_product_status
+from n3w_t1_core_updater_product_status import (
+    PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA,
+    PRODUCT_STATUS_HISTORY_SCHEMA,
+    PRODUCT_STATUS_REQUEST_SCHEMA,
+    PRODUCT_STATUS_SCHEMA,
+    read_product_status,
+)
 from n3w_t1_core_updater_state import StateStore
-from n3w_t1_core_updater_v2_common import TX_SCHEMA_V2, UpdaterV2Error, sha256_bytes
+from n3w_t1_core_updater_v2_common import TX_SCHEMA_V2, UpdaterV2Error, canonical, sha256_bytes
 from n3w_t1_core_updater_v2_state import V2StateStore
 
 RELEASE = "homeassistant-2026.10.4"
@@ -271,6 +277,103 @@ def test_product_status_keeps_historical_generic_v2_component_identity(tmp_path)
     assert status["components"]["homeassistant"]["media_state"] == "UNKNOWN"
 
 
+def test_product_status_reads_archived_outcomes_without_promoting_them(tmp_path, monkeypatch):
+    executor, resolver, ha = _executor(tmp_path)
+    old = StateStore(ha.root)
+    manager = V2StateStore(ha.root)
+    broker = BrokerStateStore(ha.root)
+    monkeypatch.setattr("time.time", lambda: 1_800_000_001)
+    old.write({"schema": TX_SCHEMA, "phase": "ROLLBACK_COMPLETE", "status": "ROLLED_BACK"})
+    old.prepare_new()
+
+    ready = _ready_ha(executor, ha)
+    ha.write(record_pre_cutover_failure_terminal({**ready, "failure_code": "ha_usb_install_revalidation_failed"}))
+    ha.prepare_new()
+    blocked = {**start_target_preparation(_bound_ha(executor, ha)),
+               "failure_code": "ha_usb_target_space_insufficient"}
+    ha.path.unlink()
+
+    monkeypatch.setattr("time.time", lambda: 1_800_000_002)
+    old.write({"schema": TX_SCHEMA, "phase": "RECOVERY_ROLLBACK_COMPLETE", "status": "ROLLED_BACK"})
+    manager.prepare_new()
+    manager.write({
+        "schema": TX_SCHEMA_V2, "component": "manager", "phase": "COMMITTED", "status": "COMMITTED",
+        "target": {"archive_path": "/private/test-only"},
+    })
+    monkeypatch.setattr("time.time", lambda: 1_800_000_003)
+    manager.prepare_new()
+    rejected = {**_broker_record(), "phase": B2R, "status": PREPARE_REJECTED,
+                "failure_code": "broker_prepare_unavailable", "prepare_rejected_at_unix": 1}
+    broker.write(rejected)
+    broker.prepare_new()
+    broker.write(rejected)
+    broker.prepare_new()  # Same-second collision uses the Broker suffix.
+    broker.write({**_broker_record(), "phase": B3})
+
+    # HA can archive an ACTIVE capacity-blocked preparation during replacement.
+    name = "1800000004-homeassistant-usb-" + sha256_bytes(canonical(blocked))[:16] + ".json"
+    archive = manager.history / name
+    archive.write_bytes(canonical(blocked))
+    archive.chmod(0o600)
+
+    monkeypatch.setattr(LocalHost, "running_component_images", lambda self: {"manager": []})
+    before = {path.relative_to(ha.root): path.read_bytes() for path in ha.root.rglob("*.json")}
+    resolver.calls.clear()
+    with manager.lock():
+        payload = HaUsbIpcDispatcher(executor).handle(json.dumps({
+            "schema": PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, "operation": "status",
+        }).encode("utf-8"))
+    status = json.loads(payload)
+    assert status["schema"] == PRODUCT_STATUS_HISTORY_SCHEMA and status["active_component"] == "broker"
+    manager_state, ha_state, broker_state = (status["components"][key]
+                                           for key in ("manager", "homeassistant", "broker"))
+    assert manager_state["transaction_status"] == ha_state["transaction_status"] == "IDLE"
+    assert manager_state["running"] is False and ha_state["media_state"] == "NOT_REQUESTED"
+    assert broker_state["transaction_status"] == "ACTIVE"
+    assert manager_state["archived_terminal"] == {"transaction_status": "COMMITTED", "phase": "COMMITTED"}
+    assert ha_state["archived_terminal"] == {"transaction_status": "ROLLED_BACK", "phase": "U4_READY_TO_INSTALL"}
+    assert broker_state["archived_terminal"] == {"transaction_status": PREPARE_REJECTED, "phase": B2R}
+    assert all(state["archive_state_available"] for state in status["components"].values())
+    assert b"/private/" not in payload and b"12345678-1234" not in payload
+    assert {path.relative_to(ha.root): path.read_bytes() for path in ha.root.rglob("*.json")} == before
+    assert resolver.calls == []
+
+
+@pytest.mark.parametrize("fault", ["corrupt", "ambiguous", "symlink", "changed"])
+def test_product_status_marks_uncertain_history_without_hiding_active_state(tmp_path, monkeypatch, fault):
+    store = V2StateStore(tmp_path / "state")
+    legacy = StateStore(store.root)
+    committed = {"schema": TX_SCHEMA, "phase": "COMMITTED", "status": "COMMITTED"}
+    legacy.write(committed)
+    monkeypatch.setattr("time.time", lambda: 1_800_000_001)
+    legacy.prepare_new()
+    previous = next(store.history.iterdir())
+    other = {"schema": TX_SCHEMA, "phase": "ROLLBACK_COMPLETE", "status": "ROLLED_BACK"}
+    legacy.write(other)
+    legacy.prepare_new()
+    if fault == "symlink":
+        previous.unlink()
+        previous.symlink_to(legacy.path)
+    elif fault == "corrupt":
+        previous.write_text("{}", encoding="utf-8")
+    elif fault == "changed":
+        read = store._terminal_history
+
+        def read_then_change(directory):
+            result = read(directory)
+            previous.rename(previous.with_suffix(".tmp"))
+            return result
+
+        monkeypatch.setattr(store, "_terminal_history", read_then_change)
+    legacy.write({"schema": TX_SCHEMA, "phase": "ROLLBACK_AUTHORIZED", "status": "ROLLING_BACK"})
+    status = read_product_status(store, lambda: {}, include_history=True)
+    manager = status["components"]["manager"]
+    assert status["transaction_state_available"] is True and status["active_component"] == "manager"
+    assert manager["transaction_status"] == "ROLLING_BACK"
+    assert manager["archive_state_available"] is False and manager["archived_terminal"] is None
+    assert status["components"]["broker"]["archive_state_available"] == (fault != "changed")
+
+
 @pytest.mark.parametrize("fault", ["corrupt", "concurrent_change"])
 def test_product_status_does_not_infer_terminals_from_unstable_ledgers(tmp_path, fault):
     store = V2StateStore(tmp_path / "state")
@@ -292,10 +395,11 @@ def test_product_status_does_not_infer_terminals_from_unstable_ledgers(tmp_path,
     assert status["components"]["broker"]["running_image_tag"] is None
 
 
-def test_product_status_ipc_cannot_submit_actions(tmp_path):
+@pytest.mark.parametrize("request_schema", [PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA])
+def test_product_status_ipc_cannot_submit_actions(tmp_path, request_schema):
     executor, resolver, store = _executor(tmp_path)
     reply = json.loads(HaUsbIpcDispatcher(executor).handle(json.dumps({
-        "schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "submit", "action": "INSTALL",
+        "schema": request_schema, "operation": "submit", "action": "INSTALL",
     }).encode()))
     assert reply["accepted"] is False
     assert resolver.calls == []
@@ -320,6 +424,11 @@ def test_product_status_cli_reads_without_creating_ledger(tmp_path, monkeypatch,
     assert status["transaction_state_available"] is True
     assert status["active_component"] is None
     assert status["components"]["manager"]["running"] is None
+    assert startup.cli(["--product-status-with-history"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert status["schema"] == PRODUCT_STATUS_HISTORY_SCHEMA
+    assert status["components"]["manager"]["archive_state_available"] is True
+    assert status["components"]["manager"]["archived_terminal"] is None
     assert not store.root.exists()
 
 
@@ -528,7 +637,7 @@ raise SystemExit(startup.cli(["--serve-ipc"]))
                 assert status.installed_version == "2026.10.0"
                 queued = store.read()
                 product = client.get_product_ota_status()
-                assert product["schema"] == PRODUCT_STATUS_SCHEMA
+                assert product["schema"] == PRODUCT_STATUS_HISTORY_SCHEMA
                 assert product["active_component"] == "homeassistant"
                 assert product["components"]["homeassistant"]["media_state"] == "AWAITING_BINDING"
                 assert store.read() == queued

@@ -5,7 +5,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Protocol, TypedDict
+from typing import Any, NotRequired, Protocol, TypedDict
 
 APPROVED_MANIFEST_SCHEMA = "gh.n3w-t1-ota-approved-manifest/1"
 TARGET_MANIFEST_SCHEMA = "gh.n3w-t1-core-updater-target/2"
@@ -65,6 +65,11 @@ class OtaRuntimeStateProvider(Protocol):
         """Return the current public OTA transaction projection."""
 
 
+class ProductArchivedTerminal(TypedDict):
+    transaction_status: str
+    phase: str
+
+
 class ProductComponentStatus(TypedDict):
     transaction_status: str
     phase: str | None
@@ -72,6 +77,8 @@ class ProductComponentStatus(TypedDict):
     media_state: str
     running: bool | None
     running_image_tag: str | None
+    archive_state_available: NotRequired[bool]
+    archived_terminal: NotRequired[ProductArchivedTerminal | None]
 
 
 class ProductOtaStatus(TypedDict):

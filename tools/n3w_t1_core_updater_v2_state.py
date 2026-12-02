@@ -3,15 +3,18 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import stat
 import tempfile
 import time
 from contextlib import contextmanager
+from itertools import groupby
 from pathlib import Path
 from typing import Any, Iterator
 
 from n3w_t1_core_updater_common import TX_SCHEMA as LEGACY_TX_SCHEMA
 from n3w_t1_core_updater_v2_common import (
+    COMPONENTS,
     TERMINAL_TX_V2,
     TX_SCHEMA_V2,
     UpdaterV2Error,
@@ -56,6 +59,17 @@ _ACTIVE_REASONS = {
     "ha": "ha_usb_transaction_active",
     "broker": "broker_transaction_active",
 }
+_ARCHIVE_NAME = re.compile(
+    r"([0-9]{1,12})-(?:(v2|legacy-v1|homeassistant-usb|broker)-)?([0-9a-f]{16})(?:-([0-9a-f]{6}))?\.json"
+)
+_ARCHIVE_FAMILIES = {
+    "v2": ("v2", TX_SCHEMA_V2, COMPONENTS),
+    "legacy-v1": ("legacy", LEGACY_TX_SCHEMA, ("manager",)),
+    "homeassistant-usb": ("ha", HA_USB_TX_SCHEMA_GUARD, ("homeassistant",)),
+    "broker": ("broker", BROKER_TX_SCHEMA_GUARD, ("broker",)),
+}
+_ARCHIVE_RECORD_LIMIT = 1024 * 1024
+_ARCHIVE_SCAN_SECONDS = 0.5
 
 
 def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -65,6 +79,61 @@ def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ValueError("duplicate transaction field")
         document[key] = value
     return document
+
+
+def _record_is_active(owner: str, record: dict[str, Any]) -> bool:
+    if owner == "v2" and "manager_data" in record:
+        from n3w_t1_core_updater_manager_data import validate_manager_data
+
+        validate_manager_data(record)
+    status = record.get("status")
+    if owner in _MANAGER_PHASES:
+        phase = record.get("phase")
+        if (
+            not isinstance(status, str) or not isinstance(phase, str)
+            or phase not in _MANAGER_PHASES[owner].get(status, ())
+        ):
+            raise UpdaterV2Error("transaction_status_phase_invalid")
+    terminal_statuses = TERMINAL_TX_V2
+    if owner == "broker":
+        from n3w_t1_core_updater_broker_state import BROKER_TERMINAL_STATUSES
+
+        terminal_statuses = BROKER_TERMINAL_STATUSES
+    if status not in terminal_statuses:
+        return True
+    if record.get("recovery_required", False) is not False:
+        raise UpdaterV2Error("terminal_transaction_recovery_required")
+    return False
+
+
+def _read_archive(directory: int, name: str, schema: str, digest: str) -> dict[str, Any]:
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(descriptor, "rb") as stream:
+        metadata = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or stat.S_IMODE(metadata.st_mode) != 0o600
+            or metadata.st_uid != os.getuid()
+        ):
+            raise UpdaterV2Error("transaction_history_metadata_invalid")
+        data = stream.read(_ARCHIVE_RECORD_LIMIT + 1)
+    if len(data) > _ARCHIVE_RECORD_LIMIT:
+        raise UpdaterV2Error("transaction_history_record_too_large")
+    record = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+    if (
+        not isinstance(record, dict) or record.get("schema") != schema
+        or sha256_bytes(canonical(record))[:16] != digest
+    ):
+        raise UpdaterV2Error("transaction_history_record_invalid")
+    if schema == HA_USB_TX_SCHEMA_GUARD:
+        from n3w_t1_core_updater_ha_usb_state import validate_transaction_document
+
+        return validate_transaction_document(record)
+    if schema == BROKER_TX_SCHEMA_GUARD:
+        from n3w_t1_core_updater_broker_state import validate_broker_transaction
+
+        return validate_broker_transaction(record)
+    return record
 
 
 class V2StateStore:
@@ -174,29 +243,7 @@ class V2StateStore:
         }
         active = []
         for owner, record in records.items():
-            if record is None:
-                continue
-            if owner == "v2" and "manager_data" in record:
-                from n3w_t1_core_updater_manager_data import validate_manager_data
-
-                validate_manager_data(record)
-            status = record.get("status")
-            if owner in _MANAGER_PHASES:
-                phase = record.get("phase")
-                if (
-                    not isinstance(status, str) or not isinstance(phase, str)
-                    or phase not in _MANAGER_PHASES[owner].get(status, ())
-                ):
-                    raise UpdaterV2Error("transaction_status_phase_invalid")
-            terminal_statuses = TERMINAL_TX_V2
-            if owner == "broker":
-                from n3w_t1_core_updater_broker_state import BROKER_TERMINAL_STATUSES
-
-                terminal_statuses = BROKER_TERMINAL_STATUSES
-            if status in terminal_statuses:
-                if record.get("recovery_required", False) is not False:
-                    raise UpdaterV2Error("terminal_transaction_recovery_required")
-            else:
+            if record is not None and _record_is_active(owner, record):
                 active.append(owner)
         if len(active) > 1:
             raise UpdaterV2Error("multiple_active_transactions")
@@ -214,6 +261,76 @@ class V2StateStore:
     def read_transaction_snapshot(self) -> tuple[dict[str, dict[str, Any] | None], str | None]:
         """Read validated ledgers while an installer or recovery worker holds the writer lock."""
         return self._ledger_snapshot()
+
+    @staticmethod
+    def _terminal_history(directory: int) -> dict[str, tuple[str, str] | None]:
+        deadline = time.monotonic() + _ARCHIVE_SCAN_SECONDS
+        candidates = []
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if time.monotonic() >= deadline:
+                    raise UpdaterV2Error("transaction_history_scan_timeout")
+                match = _ARCHIVE_NAME.fullmatch(entry.name)
+                if match is not None:
+                    stamp, family, digest, collision_suffix = match.groups()
+                    if collision_suffix is None or family == "broker":
+                        candidates.append((int(stamp), entry.name, family or "legacy-v1", digest))
+        pending = set(COMPONENTS)
+        results = {}
+        for _, archives in groupby(sorted(candidates, reverse=True), key=lambda entry: entry[0]):
+            unavailable = set()
+            matches: dict[str, set[tuple[str, str]]] = {}
+            for _, name, family, digest in archives:
+                owner, schema, components = _ARCHIVE_FAMILIES[family]
+                possible = pending.intersection(components)
+                if not possible:
+                    continue
+                if time.monotonic() >= deadline:
+                    unavailable.update(pending)
+                    break
+                try:
+                    record = _read_archive(directory, name, schema, digest)
+                    component = record.get("component") if owner == "v2" else components[0]
+                    if component not in components:
+                        raise UpdaterV2Error("transaction_history_component_invalid")
+                    if component in pending and not _record_is_active(owner, record):
+                        matches.setdefault(component, set()).add((record["status"], record["phase"]))
+                except (UpdaterV2Error, OSError, ValueError, TypeError, RecursionError):
+                    unavailable.update(possible)
+            for component, terminals in matches.items():
+                if component not in unavailable and len(terminals) == 1:
+                    results[component] = terminals.pop()
+            pending.difference_update(unavailable, matches)
+            if not pending:
+                break
+        # Missing keys mean that the latest result for that component is unknown.
+        results.update(dict.fromkeys(pending))
+        return results
+
+    def read_terminal_history(self) -> dict[str, tuple[str, str] | None]:
+        """Read the most recent archived outcomes without affecting transaction state."""
+        if not self._existing_root():
+            return dict.fromkeys(COMPONENTS)
+        try:
+            directory = os.open(
+                self.history, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            )
+        except FileNotFoundError:
+            return dict.fromkeys(COMPONENTS)
+        try:
+            before = os.fstat(directory)
+            if before.st_uid != os.getuid() or stat.S_IMODE(before.st_mode) & 0o077:
+                raise UpdaterV2Error("transaction_history_metadata_invalid")
+            results = self._terminal_history(directory)
+            after = self.history.lstat()
+            if (
+                not os.path.samestat(before, after)
+                or (before.st_mtime_ns, before.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns)
+            ):
+                raise UpdaterV2Error("transaction_history_changed")
+            return results
+        finally:
+            os.close(directory)
 
     def was_authorization_consumed(self, authorization_sha256: str) -> bool:
         paths = [self.path]

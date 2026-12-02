@@ -12,6 +12,8 @@ from n3w_t1_core_updater_v2_state import V2StateStore
 
 PRODUCT_STATUS_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/1"
 PRODUCT_STATUS_SCHEMA = "gh.n3w-t1-ota-status/1"
+PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/2"
+PRODUCT_STATUS_HISTORY_SCHEMA = "gh.n3w-t1-ota-status/2"
 _COMPONENT_BY_LEDGER = {"legacy": "manager", "ha": "homeassistant", "broker": "broker"}
 _IMAGE_TAG = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}")
 
@@ -73,6 +75,7 @@ def _runtime_projection(component: str, images: list[str] | None) -> dict[str, A
 
 def read_product_status(
     store: V2StateStore, read_running_images: Callable[[], dict[str, list[str]]],
+    *, include_history: bool = False,
 ) -> dict[str, Any]:
     """Project public state without a writer lock, service actions or acceptance probes."""
     try:
@@ -84,6 +87,13 @@ def read_product_status(
         images = read_running_images()
     except (UpdaterError, OSError, ValueError, subprocess.SubprocessError):
         images = {}
+
+    history = {}
+    if include_history:
+        try:
+            history = store.read_terminal_history()
+        except (UpdaterV2Error, OSError):
+            pass
 
     try:
         if before is None or before != store.read_transaction_snapshot():
@@ -105,8 +115,14 @@ def read_product_status(
 
     for component, status in components.items():
         status.update(_runtime_projection(component, images.get(component)))
+        if include_history:
+            terminal = history.get(component)
+            status["archive_state_available"] = component in history
+            status["archived_terminal"] = (
+                {"transaction_status": terminal[0], "phase": terminal[1]} if terminal else None
+            )
     return {
-        "schema": PRODUCT_STATUS_SCHEMA,
+        "schema": PRODUCT_STATUS_HISTORY_SCHEMA if include_history else PRODUCT_STATUS_SCHEMA,
         "transaction_state_available": available,
         "active_component": active,
         "components": components,

@@ -9,6 +9,8 @@ from typing import Any
 import pytest
 
 from greenhouse_manager.runtime.t1_ota_ipc import (
+    PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA,
+    PRODUCT_STATUS_HISTORY_SCHEMA,
     PRODUCT_STATUS_REQUEST_SCHEMA,
     PRODUCT_STATUS_SCHEMA,
     REQUEST_SCHEMA,
@@ -90,13 +92,15 @@ def test_bridge_status_uses_exact_narrow_schema(tmp_path: Path) -> None:
     assert captured == [{"schema": REQUEST_SCHEMA, "operation": VERSIONED_STATUS_OPERATION}]
 
 
-def _product_status() -> dict[str, Any]:
+def _product_status(*, history: bool = True) -> dict[str, Any]:
     component = {
         "transaction_status": "IDLE", "phase": None, "recovery_required": False,
         "media_state": "NOT_APPLICABLE", "running": None, "running_image_tag": None,
     }
+    if history:
+        component.update(archive_state_available=True, archived_terminal=None)
     return {
-        "schema": PRODUCT_STATUS_SCHEMA,
+        "schema": PRODUCT_STATUS_HISTORY_SCHEMA if history else PRODUCT_STATUS_SCHEMA,
         "transaction_state_available": True,
         "active_component": "broker",
         "components": {
@@ -114,28 +118,61 @@ def test_bridge_reads_product_status_through_separate_schema(tmp_path):
     path = tmp_path / "ota.sock"
     captured = []
     response = _product_status()
+    response["components"]["broker"]["archived_terminal"] = {
+        "transaction_status": "PREPARE_REJECTED", "phase": "B2R_PREPARE_REJECTED",
+    }
     thread = _serve_once(path, response, captured)
     assert UnixSocketOtaBridge(path).get_product_ota_status() == response
     thread.join(2)
-    assert captured == [{"schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status"}]
+    assert captured == [{"schema": PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, "operation": "status"}]
+
+
+def test_bridge_falls_back_to_product_status_v1_for_older_host(tmp_path, monkeypatch):
+    bridge = UnixSocketOtaBridge(tmp_path / "ota.sock")
+    captured = []
+    legacy = _product_status(history=False)
+
+    def exchange(request):
+        captured.append(request)
+        if request["schema"] == PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA:
+            return _response(phase="ERROR", accepted=False, code="ha_ota_ipc_request_invalid")
+        return legacy
+
+    monkeypatch.setattr(bridge, "_exchange", exchange)
+    assert bridge.get_product_ota_status() == legacy
+    assert captured == [
+        {"schema": PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, "operation": "status"},
+        {"schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status"},
+    ]
 
 
 @pytest.mark.parametrize(
-    "fault", ["legacy", "private_field", "bad_tag", "active_mismatch", "unavailable_terminal"],
+    "fault", ["legacy", "private_field", "bad_tag", "active_mismatch", "unavailable_terminal",
+              "archive_unavailable", "archive_active", "archive_private_field"],
 )
 def test_bridge_does_not_publish_malformed_or_legacy_product_status(tmp_path, fault):
     path = tmp_path / "ota.sock"
     response = _product_status()
+    broker = response["components"]["broker"]
     if fault == "legacy":
-        response = _response(phase="ERROR", accepted=False, code="ha_ota_ipc_request_invalid")
+        response = _response(phase="ERROR", accepted=False, code="ha_ota_ipc_peer_uid_rejected")
     elif fault == "private_field":
         response["components"]["manager"]["private_path"] = "/var/test-only"
     elif fault == "bad_tag":
         response["components"]["homeassistant"]["running_image_tag"] = "registry/test:tag"
     elif fault == "active_mismatch":
         response["active_component"] = "homeassistant"
-    else:
+    elif fault == "unavailable_terminal":
         response["transaction_state_available"] = False
+    elif fault == "archive_unavailable":
+        broker.update(archive_state_available=False,
+                      archived_terminal={"transaction_status": "COMMITTED", "phase": "B10A_COMMITTED"})
+    elif fault == "archive_active":
+        broker["archived_terminal"] = {"transaction_status": "ACTIVE", "phase": "B9_ROLLING_BACK"}
+    else:
+        broker["archived_terminal"] = {
+            "transaction_status": "COMMITTED", "phase": "B10A_COMMITTED", "private_field": "/var/test-only",
+        }
     thread = _serve_once(path, response, [])
     with pytest.raises(OtaControlError, match="ota_product_status_invalid"):
         UnixSocketOtaBridge(path).get_product_ota_status()

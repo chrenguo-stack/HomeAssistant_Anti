@@ -116,23 +116,30 @@ def test_product_status_updates_ha_attributes_and_clears_unavailable_snapshot(cl
     runtime.phase = "READY_TO_INSTALL"
     sink = Sink()
     snapshot = {
-        "schema": "gh.n3w-t1-ota-status/1",
+        "schema": "gh.n3w-t1-ota-status/2",
         "transaction_state_available": True,
         "active_component": "broker",
         "components": {
             "manager": {
                 "transaction_status": "COMMITTED", "phase": "COMMITTED", "running": False,
                 "recovery_required": False, "media_state": "NOT_APPLICABLE", "running_image_tag": None,
+                "archive_state_available": True,
+                "archived_terminal": {"transaction_status": "ROLLED_BACK", "phase": "ROLLBACK_COMPLETE"},
             },
             "homeassistant": {
                 "transaction_status": "ROLLED_BACK", "phase": "U13B_ROLLED_BACK", "running": True,
                 "recovery_required": False, "media_state": "EJECT_NOT_VERIFIED",
                 "running_image_tag": "2026.10.0-0c73235a",
+                "archive_state_available": False, "archived_terminal": None,
             },
             "broker": {
                 "transaction_status": "RECOVERING", "phase": "B9_ROLLING_BACK", "running": True,
                 "recovery_required": True, "media_state": "NOT_APPLICABLE",
                 "running_image_tag": "2.1.2-3184566d",
+                "archive_state_available": True,
+                "archived_terminal": {
+                    "transaction_status": "PREPARE_REJECTED", "phase": "B2R_PREPARE_REJECTED",
+                },
             },
         },
     }
