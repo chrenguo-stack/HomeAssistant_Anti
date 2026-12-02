@@ -10,3 +10,18 @@
 - 云端 Debian 13、Python 3.12.14、pytest 8.4.2，干净 checkout。Manager 和 HA workflows 的源码测试清单加 Broker 兼容与 HA 精确工件 CI 合同，共 30 个文件，669 项通过、1 个冻结 HA 归档用例本地跳过。Compose config 读取测试仅在进程内将缺失的系统绝对路径映射到已安装的 Compose 客户端。
 - Ruff 语法和未定义名称检查、CI 策略校验、仓库安全扫描及 Git 差异检查通过。从精确源码生成的恢复包支持 `--product-status`，在隔离 Python 进程以合成运行和账本输入执行成功。包 manifest SHA-256 `b7fb47889b72f7bc4458cb4b8c417c86d93049bb5e6796acebb8e943ff331aba`，PYZ SHA-256 `b6cd07cf73f1049f718c940d396d88244edba0dab66d28890898e678e481cf9d`。
 - EV-20261202-015 绑定本地验证。范围为宿主只读入口，Manager 和前端消费、归档终态回读、USB 在位/卸载事实和统一写入口继续留在 S1-06。
+
+## GitHub Actions
+
+验证 head `0c438ec50e1ea19b0879385ef9a7f08d2185884b` / tree `c94f64285ce92b50d0cee35998d13dc843e137fd`。相对源码提交的差异仅为本记录和证据台账。
+
+| 验证 | 作业结论与工件 |
+| --- | --- |
+| [HA target-binding](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46776759892) | source `143104138412` 与 exact-binding `143104679899` 通过，包含源码回归、恢复包构建及冻结 HA 归档验签。恢复包工件 `15553848073` / SHA-256 `6344a3ab4884da935ceb698185e30dc8b92510f775d4a82aa133750de79c07cc`。 |
+| [Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46776759711) | source `143104138385`、KF-144 `143104873498`、exact-manager-slice `143104873504`、pre-U1 simulation `143106912329` 通过。KF-144 工件 `15554592423` / SHA-256 `632391fdf821452bb2554e61f55941b943e5eccead779ab8812e4309b42e8ed9`。旧目标 slice `15555950031` / SHA-256 `ada01c7fdfa7bd5e7dc5182f4275c2b6a2388b65595043545197f3e67a6b85af`。 |
+| [隔离 MQTT](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46776759817) | isolated-runtime `143104138595` 通过，继续覆盖正式收数及探针非干扰。 |
+| [独立 HA exact-artifact](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46776759905) | source 通过。独立 exact-artifact `143104323140` 按冻结目标条件跳过。 |
+
+H0/H1、公共仓库安全、当前权威及快速源码与精确闭环通过。复核时 25 个工作流通过、2 个按条件跳过、M2 隔离 CI 仍运行、未观察到失败。结构化结论为 EV-20261202-016。
+
+宿主只读接口的源码与适用精确 CI 已通过。S1-06 仍在进行。Manager/前端读取、最近归档终态、介质在位与可拔盘证据、统一产品写入口仍待实现。未访问物理 T1、板卡、USB 或生产环境，未合并或发布。
