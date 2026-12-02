@@ -21,7 +21,7 @@ from n3w_t1_core_updater_ha_usb_state import (
     HaUsbStateStore,
     validate_transaction_document,
 )
-from n3w_t1_core_updater_v2_common import canonical, sha256_bytes
+from n3w_t1_core_updater_v2_common import UpdaterV2Error, canonical, sha256_bytes
 
 
 def document(*, retry_after: int | None) -> dict[str, object]:
@@ -34,6 +34,7 @@ def document(*, retry_after: int | None) -> dict[str, object]:
         "status": "ACTIVE",
         "phase": U11,
         "recovery_required": False,
+        "transaction_id_sha256": "8" * 64,
         "target_activation": TARGET_WRITES_POSSIBLE,
         "target_acceptance": state,
     }
@@ -237,8 +238,9 @@ def test_u11_retry_timer_reenters_acceptance_without_install_replay(
             assert observed_runtime is runtime
             assert health is runtime
 
-        def resume_target_acceptance(self, media: object) -> dict[str, str]:
-            calls.append(media)
+        def resume_target_acceptance(self, transaction_id, media_for) -> dict[str, str]:
+            assert transaction_id == store.value["transaction_id_sha256"]
+            calls.append(media_for(store.value))
             return {"status": terminal_status}
 
     monkeypatch.setattr(startup, "HaPredecessorRecovery", Recovery)
@@ -253,6 +255,38 @@ def test_u11_retry_timer_reenters_acceptance_without_install_replay(
     assert len(runtime.media_calls) == 1
     assert runtime.media_calls[0][2] is True
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("case", ["successor", "new_delay", "due"])
+def test_u11_media_lookup_requires_locked_identity_and_deadline(tmp_path, monkeypatch, case):
+    store = HaUsbStateStore(tmp_path / "state")
+    now = 2_000_000_000
+    selected = valid_u11_document(retry_after=now + 20 if case == "new_delay" else now - 1)
+    store.write(selected)
+    transaction_id = selected["transaction_id_sha256"] if case != "successor" else "f" * 64
+    runtime = Runtime()
+    recovery = startup.HaPredecessorRecovery(store, runtime, runtime)
+    monkeypatch.setattr(startup.time, "time", lambda: now)
+    media_reads = []
+
+    def media_for(current):
+        assert current == selected
+        with pytest.raises(UpdaterV2Error, match="upgrade_transaction_busy"):
+            with store.lock():
+                pytest.fail("acceptance media lookup must hold the transaction lock")
+        media_reads.append(current["transaction_id_sha256"])
+        raise RuntimeError("simulated media unavailability")
+
+    if case == "successor":
+        with pytest.raises(UpdaterV2Error, match="ha_usb_target_acceptance_resume_not_admitted"):
+            recovery.resume_target_acceptance(transaction_id, media_for)
+    elif case == "new_delay":
+        assert recovery.resume_target_acceptance(transaction_id, media_for) == selected
+    else:
+        with pytest.raises(RuntimeError, match="simulated media unavailability"):
+            recovery.resume_target_acceptance(transaction_id, media_for)
+    assert len(media_reads) == (1 if case == "due" else 0)
+    assert store.read() == selected
 
 
 def test_u11_main_pending_only_reenters_acceptance_instead_of_rollback(
@@ -296,8 +330,9 @@ def test_u11_main_pending_only_reenters_acceptance_instead_of_rollback(
             assert observed_runtime is runtime
             assert health is runtime
 
-        def resume_target_acceptance(self, media: object) -> dict[str, str]:
-            calls.append(media)
+        def resume_target_acceptance(self, transaction_id, media_for) -> dict[str, str]:
+            assert transaction_id == initial["transaction_id_sha256"]
+            calls.append(media_for(store.read()))
             return {"status": "COMMITTED"}
 
     monkeypatch.setattr(startup, "HaPredecessorRecovery", Recovery)

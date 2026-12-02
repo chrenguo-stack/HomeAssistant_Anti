@@ -238,16 +238,32 @@ class HaPredecessorRecovery:
         self._acceptance_observer: HaAcceptanceObserver | None = None
 
     def install_requested(
-        self, materials: HaInstallMaterialVerifier, media: HaInstallMedia,
-        authorize: Callable[[dict[str, Any]], str],
+        self, configure: Callable[[dict[str, Any]], tuple[
+            HaInstallMaterialVerifier, HaInstallMedia, Callable[[dict[str, Any]], str],
+        ]],
     ) -> dict[str, Any]:
-        """Execute one pre-admitted request with the original recovery provider."""
-        with self.install_recovery_point(materials, media, authorize=authorize) as current:
-            authorization_id = authorize(current)
-            self.release_predecessor_image(materials, media, authorization_id, authorize=authorize)
-            self.load_target_after_release(media)
-            self.activate_target_after_import(media)
-            return self.accept_and_commit_target(media)
+        """Admit the request before resolving its original media under the same lock."""
+        with self.store.lock():
+            current = self._admitted_install_request()
+            materials, media, authorize = configure(current)
+            with self._install_recovery_point(current, materials, media, authorize=authorize) as ready:
+                authorization_id = authorize(ready)
+                self.release_predecessor_image(materials, media, authorization_id, authorize=authorize)
+                self.load_target_after_release(media)
+                self.activate_target_after_import(media)
+                return self.accept_and_commit_target(media)
+
+    def _admitted_install_request(self) -> dict[str, Any]:
+        current = self.store.read()
+        if (
+            current is None
+            or current["status"] != "ACTIVE"
+            or current["phase"] not in {U5, U6}
+            or "predecessor_start" in current
+            or current["recovery_required"]
+        ):
+            raise UpdaterV2Error("ha_usb_install_worker_not_admitted")
+        return current
 
     @contextmanager
     def install_recovery_point(
@@ -260,92 +276,98 @@ class HaPredecessorRecovery:
     ) -> Iterator[dict[str, Any]]:
         """Consume a persisted install request and hold ownership through handoff."""
         with self.store.lock():
-            current = self.store.read()
-            if (
-                current is None
-                or current["status"] != "ACTIVE"
-                or current["phase"] not in {U5, U6}
-                or "predecessor_start" in current
-                or current["recovery_required"]
-            ):
-                raise UpdaterV2Error("ha_usb_install_worker_not_admitted")
+            current = self._admitted_install_request()
+            with self._install_recovery_point(
+                current, materials, backups, acceptance=acceptance, authorize=authorize,
+            ) as ready:
+                yield ready
 
-            if authorize is not None:
-                authorize(current)
+    @contextmanager
+    def _install_recovery_point(
+        self,
+        current: dict[str, Any],
+        materials: HaInstallMaterialVerifier,
+        backups: HaDataBackupProvider,
+        *,
+        acceptance: HaAcceptanceObserver | None = None,
+        authorize: Callable[[dict[str, Any]], str] | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        if authorize is not None:
+            authorize(current)
+        try:
+            before = materials.verify_install_materials(current)
+            _validate_install_materials(current, before)
+            if current["phase"] == U5:
+                current = start_predecessor_recovery(current)
             try:
-                before = materials.verify_install_materials(current)
-                _validate_install_materials(current, before)
-                if current["phase"] == U5:
-                    current = start_predecessor_recovery(current)
-                try:
-                    if acceptance is None:
-                        acceptance = self.runtime.acceptance_observer()
-                    baseline = acceptance.capture_baseline(validate_transaction_document(current))
-                except Exception as error:
-                    raise UpdaterV2Error("ha_usb_predecessor_acceptance_baseline_unavailable") from error
-                checks = baseline.checks if isinstance(baseline, HaAcceptanceBaseline) else baseline
-                if not valid_evidence_set(checks):
-                    raise UpdaterV2Error("ha_usb_predecessor_acceptance_baseline_unavailable")
-                acceptance_state = {"rule": HA_ACCEPTANCE_RULE, "baseline": checks, "attempts": 0}
-                if isinstance(baseline, HaAcceptanceBaseline):
-                    acceptance_state["data_sample"] = baseline.data_sample
-                    if baseline.monitoring_method is not None:
-                        acceptance_state["monitoring_method"] = baseline.monitoring_method
-                    if baseline.monitoring_fallback_sha256 is not None:
-                        acceptance_state["monitoring_fallback_sha256"] = baseline.monitoring_fallback_sha256
-                current = {
-                    **current, "target_acceptance": acceptance_state,
-                }
-                self.store.write(current)
-            except UpdaterV2Error as error:
-                code = "ha_usb_predecessor_acceptance_baseline_unavailable"
-                self.store.write(transition(
-                    current, U4, updates={
-                        "failure_code": code if str(error) == code else "ha_usb_install_revalidation_failed",
-                    },
-                ))
-                raise
+                if acceptance is None:
+                    acceptance = self.runtime.acceptance_observer()
+                baseline = acceptance.capture_baseline(validate_transaction_document(current))
+            except Exception as error:
+                raise UpdaterV2Error("ha_usb_predecessor_acceptance_baseline_unavailable") from error
+            checks = baseline.checks if isinstance(baseline, HaAcceptanceBaseline) else baseline
+            if not valid_evidence_set(checks):
+                raise UpdaterV2Error("ha_usb_predecessor_acceptance_baseline_unavailable")
+            acceptance_state = {"rule": HA_ACCEPTANCE_RULE, "baseline": checks, "attempts": 0}
+            if isinstance(baseline, HaAcceptanceBaseline):
+                acceptance_state["data_sample"] = baseline.data_sample
+                if baseline.monitoring_method is not None:
+                    acceptance_state["monitoring_method"] = baseline.monitoring_method
+                if baseline.monitoring_fallback_sha256 is not None:
+                    acceptance_state["monitoring_fallback_sha256"] = baseline.monitoring_fallback_sha256
+            current = {
+                **current, "target_acceptance": acceptance_state,
+            }
+            self.store.write(current)
+        except UpdaterV2Error as error:
+            code = "ha_usb_predecessor_acceptance_baseline_unavailable"
+            self.store.write(transition(
+                current, U4, updates={
+                    "failure_code": code if str(error) == code else "ha_usb_install_revalidation_failed",
+                },
+            ))
+            raise
 
-            with self._quiesced_for_backup(before.predecessor, authorize=authorize) as stopped:
-                backup = backups.create_consistent_backup(
-                    transaction_id_sha256=stopped["transaction_id_sha256"],
-                )
-                verified_backup = backups.verify_backup(backup)
-                if verified_backup != backup:
-                    raise UpdaterV2Error("ha_usb_install_backup_identity_drift")
-                backed_up = self.store.read()
-                if (
-                    backed_up is None
-                    or backed_up["transaction_id_sha256"] != stopped["transaction_id_sha256"]
-                    or backed_up["status"] != "ACTIVE"
-                    or backed_up["phase"] != U7
-                    or backed_up["recovery_required"]
-                ):
-                    raise UpdaterV2Error("ha_usb_install_backup_transaction_changed")
-                after = materials.verify_install_materials(backed_up)
-                _validate_install_materials(backed_up, after)
-                if (after.target, after.predecessor) != (before.target, before.predecessor):
-                    raise UpdaterV2Error("ha_usb_install_recovery_material_identity_drift")
-                ready = record_recovery_admission(
-                    backed_up,
-                    target=after.target,
-                    predecessor=after.predecessor,
-                    backup=verified_backup,
-                    observed_usb_filesystem_uuid=after.filesystem_uuid,
-                    capacity_report=after.capacity,
-                    production_prestate_exact=after.production_prestate_exact,
-                )
-                self.store.write(ready)
-                self._install_transaction_id = ready["transaction_id_sha256"]
-                self._acceptance_observer = acceptance
-                try:
-                    yield ready
-                finally:
-                    self._install_transaction_id = None
-                    self._acceptance_observer = None
-                latest = self.store.read()
-                if latest is None or _can_resume_pre_cutover(latest):
-                    raise UpdaterV2Error("ha_usb_install_cutover_not_consumed")
+        with self._quiesced_for_backup(before.predecessor, authorize=authorize) as stopped:
+            backup = backups.create_consistent_backup(
+                transaction_id_sha256=stopped["transaction_id_sha256"],
+            )
+            verified_backup = backups.verify_backup(backup)
+            if verified_backup != backup:
+                raise UpdaterV2Error("ha_usb_install_backup_identity_drift")
+            backed_up = self.store.read()
+            if (
+                backed_up is None
+                or backed_up["transaction_id_sha256"] != stopped["transaction_id_sha256"]
+                or backed_up["status"] != "ACTIVE"
+                or backed_up["phase"] != U7
+                or backed_up["recovery_required"]
+            ):
+                raise UpdaterV2Error("ha_usb_install_backup_transaction_changed")
+            after = materials.verify_install_materials(backed_up)
+            _validate_install_materials(backed_up, after)
+            if (after.target, after.predecessor) != (before.target, before.predecessor):
+                raise UpdaterV2Error("ha_usb_install_recovery_material_identity_drift")
+            ready = record_recovery_admission(
+                backed_up,
+                target=after.target,
+                predecessor=after.predecessor,
+                backup=verified_backup,
+                observed_usb_filesystem_uuid=after.filesystem_uuid,
+                capacity_report=after.capacity,
+                production_prestate_exact=after.production_prestate_exact,
+            )
+            self.store.write(ready)
+            self._install_transaction_id = ready["transaction_id_sha256"]
+            self._acceptance_observer = acceptance
+            try:
+                yield ready
+            finally:
+                self._install_transaction_id = None
+                self._acceptance_observer = None
+            latest = self.store.read()
+            if latest is None or _can_resume_pre_cutover(latest):
+                raise UpdaterV2Error("ha_usb_install_cutover_not_consumed")
 
     def admit_predecessor_release(
         self, materials: HaInstallMaterialVerifier, backups: HaDataBackupProvider, authorization_id: str,
@@ -574,15 +596,22 @@ class HaPredecessorRecovery:
         _resume_ha_data_rollback(self.store, self.runtime, original_media, original_media)
         return self.store.read()
 
-    def resume_target_acceptance(self, media: HaDataRestoreProvider) -> dict[str, Any]:
+    def resume_target_acceptance(
+        self, transaction_id: str, media_for: Callable[[dict[str, Any]], HaDataRestoreProvider],
+    ) -> dict[str, Any]:
         with self.store.lock():
             current = self.store.read()
             if (
                 current is None or current["status"] != "ACTIVE" or current["phase"] != U11
+                or current["transaction_id_sha256"] != transaction_id
                 or current["recovery_required"] or current.get("target_activation") != TARGET_WRITES_POSSIBLE
                 or "target_acceptance" not in current
             ):
                 raise UpdaterV2Error("ha_usb_target_acceptance_resume_not_admitted")
+            retry_after = current["target_acceptance"].get("retry_after_unix")
+            if type(retry_after) is int and time.time() < retry_after:
+                return current
+            media = media_for(current)
             self._install_transaction_id = current["transaction_id_sha256"]
             try:
                 try:

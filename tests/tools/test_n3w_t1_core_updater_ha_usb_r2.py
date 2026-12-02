@@ -1289,7 +1289,14 @@ def _exercise_target_import(tmp_path, monkeypatch, capsys, fault, *, single_imag
     })
     monkeypatch.setattr(recovery_startup, "HaUsbStateStore", lambda: HaUsbStateStore(store.root))
     monkeypatch.setattr(recovery_startup, "LocalHaPredecessorRuntime", lambda: runtime)
-    monkeypatch.setattr(runtime, "mounted_recovery_provider", lambda *_args, **_kwargs: provider)
+
+    def mounted_under_lock(*_args, **_kwargs):
+        with pytest.raises(UpdaterV2Error, match="upgrade_transaction_busy"):
+            with store.lock():
+                pytest.fail("media lookup must run under the transaction lock")
+        return provider
+
+    monkeypatch.setattr(runtime, "mounted_recovery_provider", mounted_under_lock)
 
     if production_worker:
         from dataclasses import replace
@@ -3600,3 +3607,18 @@ def test_private_recovery_mount_waits_for_isolated_executor(tmp_path, monkeypatc
     with pytest.raises(recovery_startup.HaRecoveryMediaRequired, match="ha_usb_rollback_isolated_mount_required"):
         with runtime.mount_original_for_recovery(store, {"usb_filesystem_uuid": USB_UUID}):
             pytest.fail("the host mount namespace must remain untouched")
+
+
+@pytest.mark.parametrize("change", [{"status": "ROLLED_BACK"}, {"transaction_id_sha256": "b" * 64}])
+def test_install_lookup_rejects_request_replaced_before_lock(monkeypatch, change):
+    runtime = recovery_startup.LocalHaPredecessorRuntime()
+    selected = {
+        "status": "ACTIVE", "phase": U5, "recovery_required": False,
+        "transaction_id_sha256": "a" * 64, "usb_binding_mode": "existing_filesystem",
+    }
+    reads = iter((selected, {**selected, **change}))
+    store = SimpleNamespace(read=lambda: next(reads), lock=nullcontext)
+    monkeypatch.setattr(runtime, "_install_worker_inputs", lambda *_: pytest.fail("stale media lookup"))
+
+    with pytest.raises(UpdaterV2Error, match="ha_usb_install_worker_not_admitted"):
+        runtime.install_requested(store)

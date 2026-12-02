@@ -372,6 +372,8 @@ def test_prepare_capacity_block_waits_without_repeating_write_until_space_recove
     class Store:
         root = tmp_path
         document = tx
+        locked = False
+        replace_on_lock = None
 
         @classmethod
         def read(cls):
@@ -381,16 +383,26 @@ def test_prepare_capacity_block_waits_without_repeating_write_until_space_recove
         def write(cls, document):
             cls.document = document
 
-        @staticmethod
+        @classmethod
         @contextmanager
-        def lock():
-            yield
+        def lock(cls):
+            assert not cls.locked
+            cls.locked = True
+            if cls.replace_on_lock is not None:
+                cls.document = cls.replace_on_lock
+            try:
+                yield
+            finally:
+                cls.locked = False
 
     class Runtime:
         prepare_calls = 0
+        mount_calls = 0
 
-        @staticmethod
-        def _original_mountpoint(_uuid):
+        @classmethod
+        def _original_mountpoint(cls, _uuid):
+            assert Store.locked
+            cls.mount_calls += 1
             return tmp_path
 
         @classmethod
@@ -411,7 +423,15 @@ def test_prepare_capacity_block_waits_without_repeating_write_until_space_recove
         ),
     )
 
+    Store.replace_on_lock = {**tx, "transaction_id_sha256": "9" * 64}
+    with pytest.raises(UpdaterV2Error, match="ha_usb_capacity_block_transaction_drift"):
+        startup._dispatch_pending_candidate(Store(), Runtime())
+    assert Runtime.mount_calls == 0 and Store.document == Store.replace_on_lock
+    Store.replace_on_lock = None
+    Store.document = tx
+
     assert startup._dispatch_pending_candidate(Store(), Runtime()) == "PREPARE_WAITING_FOR_USB_SPACE"
+    assert Runtime.mount_calls == 1
     assert Runtime.prepare_calls == 0
     assert Store.document["failure_code"] == "ha_usb_target_space_insufficient"
 

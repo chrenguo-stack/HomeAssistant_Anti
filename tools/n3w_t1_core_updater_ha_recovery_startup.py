@@ -614,6 +614,21 @@ class LocalHaPredecessorRuntime(LocalHost):
             or document["recovery_required"] or document.get("usb_binding_mode") != "existing_filesystem"
         ):
             return "NO_ADMITTED_INSTALL_REQUEST"
+
+        def configure(current: dict[str, Any]):
+            if (
+                current["transaction_id_sha256"] != document["transaction_id_sha256"]
+                or current.get("usb_binding_mode") != "existing_filesystem"
+            ):
+                raise UpdaterV2Error("ha_usb_install_worker_not_admitted")
+            return self._install_worker_inputs(store, current)
+
+        result = HaPredecessorRecovery(store, self, self).install_requested(configure)
+        return result["status"]
+
+    def _install_worker_inputs(
+        self, store: HaUsbStateStore, document: dict[str, Any],
+    ) -> tuple[HaMountedInstallMaterialVerifier, HaMountedBackupProvider, Callable[[dict[str, Any]], str]]:
         grant = _read_install_authority(store, document)
         authorization_sha256 = sha256_bytes(grant["authorization_id"].encode("utf-8"))
         media = self.mounted_recovery_provider(store, document, require_original=True)
@@ -677,8 +692,7 @@ class LocalHaPredecessorRuntime(LocalHost):
             verify_prestate=lambda current: self._verify_install_prestate(current, grant["launch_sha256"]),
             verify_pre_stop_release=verify_pre_stop_release,
         )
-        result = HaPredecessorRecovery(store, self, self).install_requested(materials, media, authorize)
-        return result["status"]
+        return materials, media, authorize
 
     def _verify_install_prestate(self, document: dict[str, Any], expected_launch: str) -> bool:
         binding, origins = self._restart_binding()
@@ -1528,25 +1542,21 @@ def _dispatch_pending_candidate(store: HaUsbStateStore, runtime: LocalHaPredeces
         if not matching:
             raise UpdaterV2Error("ha_usb_capacity_block_evidence_missing")
         blocked = matching[-1]
-        mountpoint = runtime._original_mountpoint(document["usb_filesystem_uuid"])
-        report = measure_preparation_capacity(
-            mountpoint, store.root, document["usb_filesystem_uuid"], blocked["required_bytes"],
-        )
-        if report.capacity_pass is not True:
-            return "PREPARE_WAITING_FOR_USB_SPACE"
         with store.lock():
-            latest = store.read()
-            if (
-                latest is None or latest["status"] != "ACTIVE" or latest["phase"] != U3
-                or latest.get("failure_code") != failure
-            ):
+            if store.read() != document:
                 raise UpdaterV2Error("ha_usb_capacity_block_transaction_drift")
-            store.write({
-                **latest,
+            mountpoint = runtime._original_mountpoint(document["usb_filesystem_uuid"])
+            report = measure_preparation_capacity(
+                mountpoint, store.root, document["usb_filesystem_uuid"], blocked["required_bytes"],
+            )
+            if report.capacity_pass is not True:
+                return "PREPARE_WAITING_FOR_USB_SPACE"
+            document = {
+                **document,
                 "failure_code": None,
-                "updated_at_unix": max(latest["updated_at_unix"], int(time.time())),
-            })
-        document = store.read()
+                "updated_at_unix": max(document["updated_at_unix"], int(time.time())),
+            }
+            store.write(document)
     prepare_authority = store.root / PREPARE_AUTHORITY_FILE
     if document["phase"] in {U1, U2, U3} and prepare_authority.exists():
         raw_authority = _read_authority_file(
@@ -1569,8 +1579,10 @@ def _dispatch_pending_candidate(store: HaUsbStateStore, runtime: LocalHaPredeces
         retry_after = state.get("retry_after_unix")
         if type(retry_after) is int and time.time() < retry_after:
             return "TARGET_ACCEPTANCE_WAITING"
-        media = runtime.mounted_recovery_provider(store, document, require_original=True)
-        result = HaPredecessorRecovery(store, runtime, runtime).resume_target_acceptance(media)
+        result = HaPredecessorRecovery(store, runtime, runtime).resume_target_acceptance(
+            document["transaction_id_sha256"],
+            lambda current: runtime.mounted_recovery_provider(store, current, require_original=True),
+        )
         if result["status"] == "COMMITTED":
             return "COMMITTED"
         if result["status"] == "ROLLED_BACK":
