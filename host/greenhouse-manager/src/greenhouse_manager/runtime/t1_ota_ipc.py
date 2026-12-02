@@ -5,24 +5,86 @@ import re
 import socket
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .t1_ota_manager import (
     OtaControlError,
     OtaControlIntent,
     OtaRuntimeSnapshot,
+    ProductOtaStatus,
 )
 
 REQUEST_SCHEMA = "gh.n3w-t1-ha-ota-ipc-request/1"
 RESPONSE_SCHEMA = "gh.n3w-t1-ha-ota-ipc-response/1"
 VERSIONED_STATUS_SCHEMA = "gh.n3w-t1-ha-ota-ipc-response/2"
 VERSIONED_STATUS_OPERATION = "status_with_version"
+PRODUCT_STATUS_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/1"
+PRODUCT_STATUS_SCHEMA = "gh.n3w-t1-ota-status/1"
 MAX_FRAME_BYTES = 8192
 MAX_MANIFEST_BYTES = 65536
 DEFAULT_TIMEOUT_S = 2.0
 
 _CODE_RE = re.compile(r"^[a-z0-9_]{3,96}$")
 _RELEASE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$")
+_IMAGE_TAG_RE = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}")
+_PHASE_RE = re.compile(r"[A-Z][A-Z0-9_]{0,95}")
+_COMPONENTS = {"manager", "homeassistant", "broker"}
+_ACTIVE_STATUSES = {"ACTIVE", "APPLYING", "RECOVERING", "ROLLING_BACK", "FAILED_EMERGENCY"}
+_INACTIVE_STATUSES = {"IDLE", "COMMITTED", "ROLLED_BACK", "PREPARE_REJECTED"}
+_HA_MEDIA_STATES = {
+    "NOT_REQUESTED", "AWAITING_BINDING", "BINDING_RECORDED",
+    "CAPACITY_BLOCKED", "EJECT_NOT_VERIFIED", "UNKNOWN",
+}
+
+
+def _validate_product_status(response: object) -> ProductOtaStatus:
+    error = "ota_product_status_invalid"
+    if (
+        not isinstance(response, dict)
+        or set(response) != {"schema", "transaction_state_available", "active_component", "components"}
+        or response["schema"] != PRODUCT_STATUS_SCHEMA
+        or type(response["transaction_state_available"]) is not bool
+    ):
+        raise OtaControlError(error)
+    components = response["components"]
+    if not isinstance(components, dict) or set(components) != _COMPONENTS:
+        raise OtaControlError(error)
+    available = response["transaction_state_available"]
+    statuses = _ACTIVE_STATUSES | _INACTIVE_STATUSES if available else {"UNKNOWN"}
+    active = []
+    for name, component in components.items():
+        if not isinstance(component, dict) or set(component) != {
+            "transaction_status", "phase", "recovery_required", "media_state", "running", "running_image_tag",
+        }:
+            raise OtaControlError(error)
+        status, phase = component["transaction_status"], component["phase"]
+        recovery, media = component["recovery_required"], component["media_state"]
+        running, tag = component["running"], component["running_image_tag"]
+        if not isinstance(status, str) or status not in statuses:
+            raise OtaControlError(error)
+        media_states = _HA_MEDIA_STATES if name == "homeassistant" and available else {"UNKNOWN"}
+        if name != "homeassistant":
+            media_states = {"NOT_APPLICABLE"}
+        phase_valid = isinstance(phase, str) and _PHASE_RE.fullmatch(phase) is not None
+        if status in {"IDLE", "UNKNOWN"}:
+            phase_valid = phase is None
+        if (
+            (status == "PREPARE_REJECTED" and name != "broker")
+            or (type(recovery) is not bool if available else recovery is not None)
+            or (status in _INACTIVE_STATUSES and recovery is not False)
+            or not phase_valid
+            or not isinstance(media, str) or media not in media_states
+            or (running is not None and type(running) is not bool)
+            or (tag is not None and (
+                running is not True or not isinstance(tag, str) or _IMAGE_TAG_RE.fullmatch(tag) is None
+            ))
+        ):
+            raise OtaControlError(error)
+        if status in _ACTIVE_STATUSES:
+            active.append(name)
+    if len(active) > 1 or response["active_component"] != next(iter(active), None):
+        raise OtaControlError(error)
+    return cast(ProductOtaStatus, response)
 
 
 def _no_duplicate_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -118,7 +180,7 @@ class UnixSocketOtaBridge:
         if timeout_s <= 0 or timeout_s > 10:
             raise OtaControlError("ota_ipc_timeout_invalid")
 
-    def _request(self, document: dict[str, object]) -> OtaRuntimeSnapshot:
+    def _exchange(self, document: dict[str, object]) -> object:
         request = (
             json.dumps(
                 document,
@@ -143,7 +205,7 @@ class UnixSocketOtaBridge:
             except (OSError, TimeoutError) as error:
                 raise OtaControlError("ota_ipc_unavailable") from error
         try:
-            response = json.loads(
+            return json.loads(
                 payload.decode("utf-8"),
                 object_pairs_hook=_no_duplicate_object,
             )
@@ -151,6 +213,9 @@ class UnixSocketOtaBridge:
             raise
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise OtaControlError("ota_ipc_response_invalid") from error
+
+    def _request(self, document: dict[str, object]) -> OtaRuntimeSnapshot:
+        response = self._exchange(document)
         expected = {
             "schema",
             "accepted",
@@ -201,3 +266,7 @@ class UnixSocketOtaBridge:
             if error.code != "ha_ota_ipc_operation_invalid":
                 raise
         return self._request({"schema": REQUEST_SCHEMA, "operation": "status"})
+
+    def get_product_ota_status(self) -> ProductOtaStatus:
+        response = self._exchange({"schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status"})
+        return _validate_product_status(response)

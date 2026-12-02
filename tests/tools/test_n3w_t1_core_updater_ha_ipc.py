@@ -527,14 +527,7 @@ raise SystemExit(startup.cli(["--serve-ipc"]))
                 assert status.phase == "PREPARE_REQUESTED"
                 assert status.installed_version == "2026.10.0"
                 queued = store.read()
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as reader:
-                    reader.settimeout(2)
-                    reader.connect(str(path))
-                    reader.sendall(json.dumps({
-                        "schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status",
-                    }).encode() + b"\n")
-                    reader.shutdown(socket.SHUT_WR)
-                    product = json.load(reader.makefile("rb"))
+                product = client.get_product_ota_status()
                 assert product["schema"] == PRODUCT_STATUS_SCHEMA
                 assert product["active_component"] == "homeassistant"
                 assert product["components"]["homeassistant"]["media_state"] == "AWAITING_BINDING"

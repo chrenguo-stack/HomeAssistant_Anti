@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from greenhouse_manager.runtime.config import Settings
 from greenhouse_manager.runtime.mqtt_service import ManagerMqttService
 from greenhouse_manager.runtime.t1_ota_manager import (
+    OtaControlError,
     OtaRuntimeSnapshot,
     T1OtaManager,
 )
@@ -104,6 +106,67 @@ def test_ota_control_plane_reuses_existing_manager_mqtt_client(client_class) -> 
     assert "homeassistant/update/n3w_t1_homeassistant/config" in published_topics
     assert "homeassistant/button/n3w_t1_homeassistant_prepare/config" in published_topics
     assert "gh/v1/system-001/state/t1/homeassistant/ota" in published_topics
+
+
+@patch("greenhouse_manager.runtime.mqtt_service.mqtt.Client")
+def test_product_status_updates_ha_attributes_and_clears_unavailable_snapshot(client_class):
+    client = client_class.return_value
+    client.publish.return_value = Mock(rc=0)
+    runtime = Runtime()
+    runtime.phase = "READY_TO_INSTALL"
+    sink = Sink()
+    snapshot = {
+        "schema": "gh.n3w-t1-ota-status/1",
+        "transaction_state_available": True,
+        "active_component": "broker",
+        "components": {
+            "manager": {
+                "transaction_status": "COMMITTED", "phase": "COMMITTED", "running": False,
+                "recovery_required": False, "media_state": "NOT_APPLICABLE", "running_image_tag": None,
+            },
+            "homeassistant": {
+                "transaction_status": "ROLLED_BACK", "phase": "U13B_ROLLED_BACK", "running": True,
+                "recovery_required": False, "media_state": "EJECT_NOT_VERIFIED",
+                "running_image_tag": "2026.10.0-0c73235a",
+            },
+            "broker": {
+                "transaction_status": "RECOVERING", "phase": "B9_ROLLING_BACK", "running": True,
+                "recovery_required": True, "media_state": "NOT_APPLICABLE",
+                "running_image_tag": "2.1.2-3184566d",
+            },
+        },
+    }
+    provider = Mock()
+    provider.get_product_ota_status.side_effect = [snapshot, OtaControlError("ota_ipc_unavailable")]
+    ota = T1OtaManager(
+        installed_version="2026.10.0", manifest_provider=Provider(), intent_sink=sink,
+        runtime_state_provider=runtime, product_status_provider=provider,
+    )
+    service = ManagerMqttService(Settings(system_id="system-001"), ota_manager=ota)
+
+    def published_ota():
+        client.publish.reset_mock()
+        service._publish_ota_surface()
+        return {
+            call.args[0]: json.loads(call.kwargs["payload"])
+            for call in client.publish.call_args_list if call.kwargs["payload"]
+        }
+
+    attributes = "gh/v1/system-001/state/t1/homeassistant/ota/attributes"
+    state = "gh/v1/system-001/state/t1/homeassistant/ota"
+    discovery = "homeassistant/update/n3w_t1_homeassistant/config"
+    first = published_ota()
+    projected = first[attributes].pop("product_ota_status")
+    assert datetime.fromisoformat(projected.pop("observed_at")).tzinfo == UTC
+    assert projected == snapshot
+    assert first[attributes]["ota_phase"] == "READY_TO_INSTALL"
+
+    second = published_ota()
+    assert second[attributes].pop("product_ota_status") is None
+    assert second[attributes] == first[attributes]
+    assert second[state] == first[state]
+    assert second[discovery] == first[discovery]
+    assert sink.intents == []
 
 
 @patch("greenhouse_manager.runtime.mqtt_service.mqtt.Client")

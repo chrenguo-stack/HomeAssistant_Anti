@@ -261,6 +261,7 @@ class ManagerMqttService:
         for outgoing in self.ha_update.messages(
             manifest=projection.manifest,
             status=projection.status,
+            product_status=projection.product_status,
         ):
             if not self._publish(outgoing):
                 _LOGGER.warning(

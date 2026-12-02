@@ -4,7 +4,8 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from datetime import UTC, datetime
+from typing import Any, Protocol, TypedDict
 
 APPROVED_MANIFEST_SCHEMA = "gh.n3w-t1-ota-approved-manifest/1"
 TARGET_MANIFEST_SCHEMA = "gh.n3w-t1-core-updater-target/2"
@@ -64,6 +65,27 @@ class OtaRuntimeStateProvider(Protocol):
         """Return the current public OTA transaction projection."""
 
 
+class ProductComponentStatus(TypedDict):
+    transaction_status: str
+    phase: str | None
+    recovery_required: bool | None
+    media_state: str
+    running: bool | None
+    running_image_tag: str | None
+
+
+class ProductOtaStatus(TypedDict):
+    schema: str
+    transaction_state_available: bool
+    active_component: str | None
+    components: dict[str, ProductComponentStatus]
+
+
+class ProductOtaStatusProvider(Protocol):
+    def get_product_ota_status(self) -> ProductOtaStatus:
+        """Read the public status of all three components from the host."""
+
+
 class OtaControlError(ValueError):
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -119,9 +141,16 @@ class OtaStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class ProductOtaSnapshot:
+    status: ProductOtaStatus
+    observed_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class OtaProjection:
     manifest: ApprovedManifest | None
     status: OtaStatus
+    product_status: ProductOtaSnapshot | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -391,6 +420,7 @@ class T1OtaManager:
         manifest_provider: ApprovedManifestProvider,
         intent_sink: OtaIntentSink | None = None,
         runtime_state_provider: OtaRuntimeStateProvider | None = None,
+        product_status_provider: ProductOtaStatusProvider | None = None,
     ) -> None:
         self.installed_version = _stable_version(
             installed_version,
@@ -399,6 +429,7 @@ class T1OtaManager:
         self.manifest_provider = manifest_provider
         self.intent_sink = intent_sink
         self.runtime_state_provider = runtime_state_provider
+        self.product_status_provider = product_status_provider
 
     def _manifest(self) -> ApprovedManifest:
         try:
@@ -447,6 +478,14 @@ class T1OtaManager:
         )
 
     def project(self) -> OtaProjection:
+        product_status = None
+        if self.product_status_provider is not None:
+            try:
+                status = self.product_status_provider.get_product_ota_status()
+                product_status = ProductOtaSnapshot(status, datetime.now(UTC))
+            except Exception:
+                # The optional projection can fail independently of the HA controls.
+                pass
         try:
             runtime = self._runtime()
         except OtaControlError as error:
@@ -456,6 +495,7 @@ class T1OtaManager:
                     manifest=None,
                     runtime=OtaRuntimeSnapshot(phase="ERROR", error_code=error.code),
                 ),
+                product_status=product_status,
             )
         try:
             manifest = self._manifest()
@@ -465,7 +505,11 @@ class T1OtaManager:
                 runtime = OtaRuntimeSnapshot(
                     phase="ERROR", error_code=error.code, installed_version=runtime.installed_version,
                 )
-        return OtaProjection(manifest=manifest, status=self._status(manifest=manifest, runtime=runtime))
+        return OtaProjection(
+            manifest=manifest,
+            status=self._status(manifest=manifest, runtime=runtime),
+            product_status=product_status,
+        )
 
     def handle_control(
         self,

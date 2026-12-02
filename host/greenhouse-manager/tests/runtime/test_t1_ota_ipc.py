@@ -9,6 +9,8 @@ from typing import Any
 import pytest
 
 from greenhouse_manager.runtime.t1_ota_ipc import (
+    PRODUCT_STATUS_REQUEST_SCHEMA,
+    PRODUCT_STATUS_SCHEMA,
     REQUEST_SCHEMA,
     RESPONSE_SCHEMA,
     VERSIONED_STATUS_OPERATION,
@@ -86,6 +88,71 @@ def test_bridge_status_uses_exact_narrow_schema(tmp_path: Path) -> None:
     assert snapshot.phase == "COMMITTED"
     assert snapshot.installed_version == "2026.10.4"
     assert captured == [{"schema": REQUEST_SCHEMA, "operation": VERSIONED_STATUS_OPERATION}]
+
+
+def _product_status() -> dict[str, Any]:
+    component = {
+        "transaction_status": "IDLE", "phase": None, "recovery_required": False,
+        "media_state": "NOT_APPLICABLE", "running": None, "running_image_tag": None,
+    }
+    return {
+        "schema": PRODUCT_STATUS_SCHEMA,
+        "transaction_state_available": True,
+        "active_component": "broker",
+        "components": {
+            "manager": dict(component),
+            "homeassistant": {**component, "transaction_status": "ROLLED_BACK", "phase": "U13B_ROLLED_BACK",
+                              "media_state": "EJECT_NOT_VERIFIED", "running": True,
+                              "running_image_tag": "2026.10.0-0c73235a"},
+            "broker": {**component, "transaction_status": "RECOVERING", "phase": "B9_ROLLING_BACK",
+                       "recovery_required": True, "running": False},
+        },
+    }
+
+
+def test_bridge_reads_product_status_through_separate_schema(tmp_path):
+    path = tmp_path / "ota.sock"
+    captured = []
+    response = _product_status()
+    thread = _serve_once(path, response, captured)
+    assert UnixSocketOtaBridge(path).get_product_ota_status() == response
+    thread.join(2)
+    assert captured == [{"schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status"}]
+
+
+@pytest.mark.parametrize(
+    "fault", ["legacy", "private_field", "bad_tag", "active_mismatch", "unavailable_terminal"],
+)
+def test_bridge_does_not_publish_malformed_or_legacy_product_status(tmp_path, fault):
+    path = tmp_path / "ota.sock"
+    response = _product_status()
+    if fault == "legacy":
+        response = _response(phase="ERROR", accepted=False, code="ha_ota_ipc_request_invalid")
+    elif fault == "private_field":
+        response["components"]["manager"]["private_path"] = "/var/test-only"
+    elif fault == "bad_tag":
+        response["components"]["homeassistant"]["running_image_tag"] = "registry/test:tag"
+    elif fault == "active_mismatch":
+        response["active_component"] = "homeassistant"
+    else:
+        response["transaction_state_available"] = False
+    thread = _serve_once(path, response, [])
+    with pytest.raises(OtaControlError, match="ota_product_status_invalid"):
+        UnixSocketOtaBridge(path).get_product_ota_status()
+    thread.join(2)
+
+
+def test_bridge_keeps_runtime_observation_when_ledger_status_is_unknown(tmp_path):
+    path = tmp_path / "ota.sock"
+    response = _product_status()
+    response.update(transaction_state_available=False, active_component=None)
+    for name, record in response["components"].items():
+        record.update(transaction_status="UNKNOWN", phase=None, recovery_required=None)
+        if name == "homeassistant":
+            record["media_state"] = "UNKNOWN"
+    thread = _serve_once(path, response, [])
+    assert UnixSocketOtaBridge(path).get_product_ota_status() == response
+    thread.join(2)
 
 
 @pytest.mark.parametrize("code", ["ha_ota_ipc_operation_invalid", "ota_ipc_unavailable"])

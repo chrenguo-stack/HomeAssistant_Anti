@@ -144,6 +144,7 @@ def test_state_and_attributes_expose_only_public_projection() -> None:
         "in_progress": True,
         "error_code_or_null": None,
         "status_message_or_null": None,
+        "product_ota_status": None,
     }
     encoded = repr((state, attributes))
     for forbidden in (

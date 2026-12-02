@@ -6,7 +6,7 @@ from typing import Any
 
 from .ha_discovery import _manager_version
 from .ingest import PublishMessage
-from .t1_ota_manager import ApprovedManifest, OtaStatus
+from .t1_ota_manager import ApprovedManifest, OtaStatus, ProductOtaSnapshot
 from .topics import (
     t1_homeassistant_ota_attributes_topic,
     t1_homeassistant_ota_control_topic,
@@ -130,7 +130,7 @@ class HomeAssistantUpdateSurface:
         }
 
     @staticmethod
-    def _attributes_payload(status: OtaStatus) -> dict[str, Any]:
+    def _attributes_payload(status: OtaStatus, product_status: ProductOtaSnapshot | None) -> dict[str, Any]:
         return {
             "installed_version": status.installed_version,
             "latest_approved_version": status.latest_approved_version,
@@ -141,6 +141,10 @@ class HomeAssistantUpdateSurface:
             "in_progress": status.in_progress,
             "error_code_or_null": status.error_code_or_null,
             "status_message_or_null": _status_message(status.error_code_or_null),
+            "product_ota_status": None if product_status is None else {
+                **product_status.status,
+                "observed_at": product_status.observed_at.isoformat(timespec="seconds"),
+            },
         }
 
     def messages(
@@ -148,6 +152,7 @@ class HomeAssistantUpdateSurface:
         *,
         manifest: ApprovedManifest | None,
         status: OtaStatus,
+        product_status: ProductOtaSnapshot | None = None,
     ) -> tuple[PublishMessage, ...]:
         messages: list[PublishMessage] = [
             PublishMessage(
@@ -197,7 +202,7 @@ class HomeAssistantUpdateSurface:
                 ),
                 PublishMessage(
                     topic=t1_homeassistant_ota_attributes_topic(self.system_id),
-                    payload=self._attributes_payload(status),
+                    payload=self._attributes_payload(status, product_status),
                     qos=1,
                     retain=True,
                 ),
