@@ -19,3 +19,18 @@
 | 介质安全结束 | OTA 自有挂载卸载、可见挂载、旧任务介质访问加锁均有模拟证据。 | 整盘可拔仍缺外部挂载归属、卸载与后续读写停止的可信证据。既有 `EJECT_NOT_VERIFIED` 继续适用。 |
 
 这两项软件缺口使 S1-06 尚未达到出口。保留 EV-20261202-024 的安全卸载停止证据。不开始 S1-07 或任何实机执行。本轮未访问 T1、板卡、USB 或生产环境，未合并或发布。
+
+## GitHub Actions · EV-20261202-032
+
+验证 head `a224592196081de22041bba88ebabb43fc1b409d`，tree `c983539889121bd7c26face271128c54ecc0118e`。与源码提交之间的差异为本记录和证据台账。第三次复核时 26 个工作流通过、2 个跳过、1 个运行中，无失败。远端结果记录为 `PARTIAL`。
+
+| 验证 | 作业结论与工件 |
+| --- | --- |
+| [greenhouse-manager CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46836863540) | scope `143307346612` 与 test `143307444566` 通过。固件跨语言作业按改动范围跳过。 |
+| [HA target-binding](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46836863500) | source `143307346645` 和 exact-binding `143310232333` 通过。恢复包工件 `15583501050`，SHA-256 `54c5dac8b435b60fa061f7cd45c32a60c3389bff148aa34091e312c7fe6473c9`。 |
+| [Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46836863615) | source `143307348565`、exact-manager-slice `143307931512` 和 pre-U1 simulation `143308525720` 通过。旧目标 slice 工件 `15583216669`，SHA-256 `a57969333d347710488c416070820afdd37830d066a9aa28d94387ce10200349`。KF-144 `143307931336` 仍在运行。 |
+| [隔离 MQTT](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46836863464) | isolated-runtime `143307345913` 通过。 |
+| [独立 HA exact-artifact](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46836863445) | source `143307349592` 通过。exact-artifact `143307595753` 按冻结目标条件跳过。 |
+| [H0/H1](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46836863551) | focused-contract `143307347579` 通过。 |
+
+[公共仓库安全](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46836863489)、[当前权威](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46836863552)和[快速源码与精确闭环](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46836863335)通过。
