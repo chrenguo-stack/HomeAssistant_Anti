@@ -1835,9 +1835,18 @@ def test_boot_restores_a_released_predecessor_from_bound_media(tmp_path, monkeyp
 
     monkeypatch.setattr(Path, "lstat", device_lstat)
     monkeypatch.setattr(recovery_startup.tempfile, "mkdtemp", make_mountpoint)
+    monkeypatch.setattr(runtime, "_isolated_recovery_mount_namespace", lambda: True)
 
     def mounted_runtime(argv, **kwargs):
         nonlocal attached
+        if argv[:2] == ("findmnt", "--kernel"):
+            rows = [{"id": 5, "target": "/"}]
+            if attached:
+                rows.append({
+                    "id": 8, "target": str(mountpoint), "maj:min": device,
+                    "fstype": "ext4", "fsroot": "/", "options": "ro,nosuid,nodev,noexec,noload",
+                })
+            return SimpleNamespace(stdout=json.dumps({"filesystems": rows}).encode())
         if argv[0] == "findmnt":
             assert f"UUID={USB_UUID}" in argv
             return SimpleNamespace(returncode=0 if attached else 1, stdout=json.dumps({"filesystems": mounts}).encode())
@@ -1851,6 +1860,9 @@ def test_boot_restores_a_released_predecessor_from_bound_media(tmp_path, monkeyp
         if argv[0] == "umount":
             assert argv == ("umount", "--", str(mountpoint))
             assert attached
+            with pytest.raises(UpdaterV2Error, match="upgrade_transaction_busy"):
+                with store.lock():
+                    pytest.fail("the recovery worker must hold the lock during cleanup")
             attached = False
             commands.append("umount")
             return SimpleNamespace(stdout=b"")
@@ -3511,3 +3523,80 @@ def test_u11_pending_acceptance_main_reentry_and_boot_takeover(
     assert original_file.read_bytes() == b"original data"
     assert loads == [TARGET, CURRENT]
 
+@pytest.mark.parametrize(
+    ("fault", "error", "unmount_attempted"),
+    [
+        ("wrong_device", "ha_usb_recovery_mount_unverified", False),
+        ("target_replaced", "ha_usb_recovery_mount_changed", False),
+        ("unmount_failed", "ha_usb_recovery_unmount_failed", True),
+        ("moved_mount", "ha_usb_recovery_unmount_unverified", True),
+        ("post_check_failed", "ha_usb_recovery_mount_observation_unavailable", True),
+    ],
+)
+def test_private_recovery_cleanup_requires_the_same_mount_and_observed_removal(
+    tmp_path, monkeypatch, fault, error, unmount_attempted,
+):
+    runtime = recovery_startup.LocalHaPredecessorRuntime()
+    mountpoint = tmp_path / "private"
+    device = "/dev/n3w-media-fixture"
+    store = HaUsbStateStore(tmp_path / "ledgers")
+    commands = []
+    restore_finished = False
+
+    def make_mountpoint(**_kwargs):
+        mountpoint.mkdir()
+        return str(mountpoint)
+
+    def run(argv, *, timeout):
+        commands.append(argv[0])
+        if argv[0] == "mount":
+            assert argv[-2:] == (device, str(mountpoint))
+        elif argv[0] == "umount":
+            assert argv == ("umount", "--", str(mountpoint))
+            if fault == "unmount_failed":
+                raise OSError("busy")
+        else:
+            assert argv[:2] == ("findmnt", "--kernel") and timeout == 2
+            if fault == "post_check_failed" and "umount" in commands:
+                return SimpleNamespace(stdout=b"invalid")
+            rows = [{"id": 1, "target": "/"}]
+            if "umount" not in commands or fault == "moved_mount":
+                rows.append({
+                    "id": 3 if restore_finished and fault == "target_replaced" else 2,
+                    "target": str(tmp_path / "moved") if "umount" in commands else str(mountpoint),
+                    "maj:min": "8:2" if fault == "wrong_device" else "8:1",
+                    "fstype": "ext4", "fsroot": "/", "options": "ro,nodev,nosuid,noexec",
+                })
+            return SimpleNamespace(stdout=json.dumps({"filesystems": rows}).encode())
+        return SimpleNamespace(stdout=b"")
+
+    lstat = Path.lstat
+
+    def fake_device_metadata(path):
+        if path == Path(device):
+            return SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=os.makedev(8, 1))
+        return lstat(path)
+
+    monkeypatch.setattr(Path, "lstat", fake_device_metadata)
+    monkeypatch.setattr(recovery_startup, "bound_usb_device", lambda *_: {
+        "name": device, "fstype": "ext4", "maj:min": "8:1",
+    })
+    monkeypatch.setattr(recovery_startup.tempfile, "mkdtemp", make_mountpoint)
+    monkeypatch.setattr(runtime, "_isolated_recovery_mount_namespace", lambda: True)
+    monkeypatch.setattr(runtime, "_run", run)
+    with pytest.raises(recovery_startup.UpdaterError, match=error):
+        with runtime.mount_original_for_recovery(store, {"usb_filesystem_uuid": USB_UUID}):
+            restore_finished = True
+    assert restore_finished == (fault != "wrong_device")
+    assert ("umount" in commands) == unmount_attempted
+    assert mountpoint.is_dir()
+
+
+def test_private_recovery_mount_waits_for_isolated_executor(tmp_path, monkeypatch):
+    runtime = recovery_startup.LocalHaPredecessorRuntime()
+    store = HaUsbStateStore(tmp_path / "ledgers")
+    monkeypatch.setattr(runtime, "_isolated_recovery_mount_namespace", lambda: False)
+    monkeypatch.setattr(recovery_startup, "bound_usb_device", lambda *_: pytest.fail("no device lookup"))
+    with pytest.raises(recovery_startup.HaRecoveryMediaRequired, match="ha_usb_rollback_isolated_mount_required"):
+        with runtime.mount_original_for_recovery(store, {"usb_filesystem_uuid": USB_UUID}):
+            pytest.fail("the host mount namespace must remain untouched")

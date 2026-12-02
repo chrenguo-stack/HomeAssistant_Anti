@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -1396,10 +1396,33 @@ class LocalHaPredecessorRuntime(LocalHost):
             verify_quiesced=self.rollback_writers_quiesced,
         )
 
+    def _recovery_mount_table(self) -> list[dict[str, Any]]:
+        try:
+            result = self._run((
+                "findmnt", "--kernel", "--list", "--json", "--output", "ID,TARGET,MAJ:MIN,FSTYPE,FSROOT,OPTIONS",
+            ), timeout=2)
+            document = json.loads(result.stdout)
+        except (OSError, UpdaterError, ValueError, subprocess.SubprocessError) as error:
+            raise UpdaterError("ha_usb_recovery_mount_observation_unavailable") from error
+        rows = document.get("filesystems") if isinstance(document, dict) else None
+        if not isinstance(rows, list) or not rows or any(
+            not isinstance(row, dict) or not isinstance(row.get("target"), str)
+            or not re.fullmatch(r"[1-9][0-9]*", str(row.get("id")))
+            for row in rows
+        ):
+            raise UpdaterError("ha_usb_recovery_mount_observation_unavailable")
+        return rows
+
+    @staticmethod
+    def _isolated_recovery_mount_namespace() -> bool:
+        return not os.path.samestat(os.stat("/proc/self/ns/mnt"), os.stat("/proc/1/ns/mnt"))
+
     @contextmanager
     def mount_original_for_recovery(
         self, store: HaUsbStateStore, document: dict[str, Any],
     ) -> Iterator[None]:
+        if not self._isolated_recovery_mount_namespace():
+            raise HaRecoveryMediaRequired("ha_usb_rollback_isolated_mount_required")
         device = bound_usb_device(document["usb_filesystem_uuid"].lower(), store.root)
         if device is None:
             raise HaRecoveryMediaRequired("ha_usb_rollback_original_mount_required")
@@ -1423,11 +1446,39 @@ class LocalHaPredecessorRuntime(LocalHost):
                 "mount", "--internal-only", "-t", USB_FILESYSTEM,
                 "-o", "ro,noload,nodev,nosuid,noexec", "--", str(path), str(mountpoint),
             ), timeout=10)
-            try:
-                yield
-            finally:
-                self._run(("umount", "--", str(mountpoint)), timeout=10)
+        except (OSError, UpdaterError, subprocess.SubprocessError):
+            # A timed-out mount can still be present. Preserve the command failure.
+            with suppress(OSError):
+                mountpoint.rmdir()
+            raise
+
+        target = str(mountpoint)
+        matching = [row for row in self._recovery_mount_table() if row["target"] == target]
+        if len(matching) != 1:
+            raise UpdaterError("ha_usb_recovery_mount_unverified")
+        mounted = matching[0]
+        options = mounted.get("options")
+        if (
+            mounted.get("maj:min") != device["maj:min"] or mounted.get("fstype") != USB_FILESYSTEM
+            or mounted.get("fsroot") != "/" or not isinstance(options, str)
+            or not {"ro", "nodev", "nosuid", "noexec"}.issubset(options.split(","))
+        ):
+            raise UpdaterError("ha_usb_recovery_mount_unverified")
+        try:
+            yield
         finally:
+            current = [row for row in self._recovery_mount_table() if row["target"] == target]
+            if current != [mounted]:
+                raise UpdaterError("ha_usb_recovery_mount_changed")
+            try:
+                self._run(("umount", "--", str(mountpoint)), timeout=10)
+            except (OSError, UpdaterError, subprocess.SubprocessError) as error:
+                raise UpdaterError("ha_usb_recovery_unmount_failed") from error
+            if any(
+                row["target"] == target or str(row["id"]) == str(mounted["id"])
+                for row in self._recovery_mount_table()
+            ):
+                raise UpdaterError("ha_usb_recovery_unmount_unverified")
             mountpoint.rmdir()
 
 
@@ -1667,21 +1718,22 @@ def main(
                     "recovery_required": recovery["recovery_required"],
                 }))
                 return 0
-        with ExitStack() as mounts:
-            def provider(document: dict[str, Any], *, require_original: bool = False) -> HaDataRestoreProvider:
-                kwargs = {"require_original": True} if require_original else {}
-                try:
-                    return runtime.mounted_recovery_provider(store, document, **kwargs)
-                except HaRecoveryMediaRequired:
-                    if not pending_only:
-                        raise
-                mounts.enter_context(runtime.mount_original_for_recovery(store, document))
-                return runtime.mounted_recovery_provider(store, document, **kwargs)
+        mounts = ExitStack()
 
-            status = resume_host_recovery(
-                store, runtime, provider, lambda document: provider(document, require_original=True),
-                pending_only=pending_only, health=runtime,
-            )
+        def provider(document: dict[str, Any], *, require_original: bool = False) -> HaDataRestoreProvider:
+            kwargs = {"require_original": True} if require_original else {}
+            try:
+                return runtime.mounted_recovery_provider(store, document, **kwargs)
+            except HaRecoveryMediaRequired:
+                if not pending_only:
+                    raise
+            mounts.enter_context(runtime.mount_original_for_recovery(store, document))
+            return runtime.mounted_recovery_provider(store, document, **kwargs)
+
+        status = resume_host_recovery(
+            store, runtime, provider, lambda document: provider(document, require_original=True),
+            pending_only=pending_only, health=runtime, media_mounts=mounts,
+        )
         if pending_only and status == "NO_PENDING_RECOVERY":
             status = _dispatch_pending_candidate(store, runtime)
         startup_broker_idle = False

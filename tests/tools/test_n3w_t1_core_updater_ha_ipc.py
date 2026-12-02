@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -494,6 +495,59 @@ def test_product_discards_media_observation_if_binding_snapshot_changes(tmp_path
     report = read_product_status(V2StateStore(store.root), lambda: {}, observe_bound_media=observe)
     assert report["transaction_state_available"] is False
     assert report["components"]["homeassistant"]["bound_media_presence"] == "UNKNOWN"
+
+
+def test_recovery_cleanup_failure_preserves_persisted_terminal(tmp_path, monkeypatch, capsys):
+    import n3w_t1_core_updater_ha_recovery_startup as startup
+    import n3w_t1_core_updater_ha_usb as recovery
+
+    executor, _, store = _executor(tmp_path)
+    ready = _ready_ha(executor, store)
+    store.write(ready)
+    terminal = record_pre_cutover_failure_terminal({**ready, "failure_code": "ha_usb_install_revalidation_failed"})
+    attached = False
+    cleanups = []
+    runtime = startup.LocalHaPredecessorRuntime()
+
+    def mounted(*_args, **_kwargs):
+        if not attached:
+            raise startup.HaRecoveryMediaRequired("synthetic media requires temporary attachment")
+        return object()
+
+    @contextmanager
+    def temporary_mount(*_args):
+        nonlocal attached
+        attached = True
+        try:
+            yield
+        finally:
+            with pytest.raises(UpdaterV2Error, match="upgrade_transaction_busy"):
+                with store.lock():
+                    pytest.fail("cleanup must be inside the transaction lock")
+            cleanups.append(store.read()["status"])
+            raise startup.UpdaterError("ha_usb_recovery_unmount_failed")
+
+    def rollback(active_store, _runtime, provider, _image_provider):
+        provider(active_store.read())
+        active_store.write(terminal)
+        return True
+
+    monkeypatch.setattr(startup, "HaUsbStateStore", lambda: store)
+    monkeypatch.setattr(startup, "LocalHaPredecessorRuntime", lambda: runtime)
+    monkeypatch.setattr(runtime, "mounted_recovery_provider", mounted)
+    monkeypatch.setattr(runtime, "mount_original_for_recovery", temporary_mount)
+    monkeypatch.setattr(runtime, "require_rollback_boot_guard", lambda: None)
+    monkeypatch.setattr(recovery, "_resume_ha_data_rollback", rollback)
+    monkeypatch.setattr(recovery, "ha_data_rollback_required", lambda tx: tx["status"] == "ACTIVE")
+
+    assert startup.main(pending_only=True) == 1
+    warning = capsys.readouterr()
+    assert json.loads(warning.out) == {"status": "RECOVERY_STARTUP_NEEDS_REVIEW"}
+    assert json.loads(warning.err) == {"failure_reason": "ha_usb_recovery_unmount_failed"}
+    assert store.read() == terminal and cleanups == ["ROLLED_BACK"]
+    assert startup.main(pending_only=True) == 0
+    assert capsys.readouterr().out == ""
+    assert store.read() == terminal and cleanups == ["ROLLED_BACK"]
 
 
 @pytest.mark.parametrize(

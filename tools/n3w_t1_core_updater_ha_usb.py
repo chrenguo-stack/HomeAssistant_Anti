@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any, BinaryIO, Protocol
 
@@ -870,9 +870,10 @@ def resume_host_recovery(
     restore_provider: Callable[[dict[str, Any]], HaDataRestoreProvider],
     image_provider: Callable[[dict[str, Any]], HaDataRestoreProvider],
     *, pending_only: bool = False, health: HaPredecessorHealth | None = None,
+    media_mounts: ExitStack | None = None,
 ) -> str:
-    """Select the recovery route under the same lock used for its actions."""
-    with store.lock():
+    """Keep recovery and any temporary mount cleanup under the transaction lock."""
+    with store.lock(), (media_mounts if media_mounts is not None else nullcontext()):
         current = store.read()
         if pending_only and (
             current is None
