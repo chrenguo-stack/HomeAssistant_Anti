@@ -11,3 +11,20 @@ Manager 沿用现有 Unix 套接字读取并验证三组件状态，再通过现
 - Manager Ruff、仓库安全扫描、证据台账验证、CI 策略校验与 Git 差异检查通过。
 
 验证使用本地隔离进程、临时账本与模拟 MQTT，范围到 HA Update 属性发布。真实 HA 界面呈现、历史终态归档回读、USB 在位与卸载，以及统一检查、准备和安装仍待验证或实现。未访问物理 T1、板卡、USB 或生产环境，未合并或发布。
+
+## GitHub Actions · EV-20261202-018
+
+PR 验证 head `6cb7cd97e1db0884f2a83ec4f1017979bf6f6ba6`，tree `0b460b7e41c64fc09dae70e0ef2f8b1ff2a327ac`。与源码提交之间的差异仅为验证说明和证据台账。该 head 共 27 个工作流通过、2 个按条件跳过，全部结束。
+
+| 验证 | 作业结论与工件 |
+| --- | --- |
+| [greenhouse-manager CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46783281976) | scope `143126697403`、test `143126769113` 通过。跨语言固件作业按改动范围跳过。 |
+| [HA target-binding](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46783281865) | source `143126697214`、exact-binding `143127187303` 通过。恢复包工件 `15558606099`，SHA-256 `cb5071b893aa2592b2c85b4ac72707594d74851dd70ec4b68a5b21381a7051f9`。 |
+| [Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46783282006) | source `143126697538`、KF-144 `143127179839`、exact-manager-slice `143127179827` 与 pre-U1 simulation `143129003408` 通过。KF-144 工件 `15558900581`，SHA-256 `60b371b6a38cd5a707030cb4fb0dca22650ba90eb9ce374958d6fb34714a1a81`。旧目标 slice `15558851260`，SHA-256 `e18ec067df2202026c08c8929bca488c2b40a0b9fe7b9227ce2f48ae9b90d7ea`。 |
+| [隔离 MQTT](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46783282062) | isolated-runtime `143126697580` 通过，继续覆盖正式收数及探针非干扰。 |
+| [独立 HA exact-artifact](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46783281789) | source `143126696567` 通过，exact-artifact `143126876328` 按冻结目标条件跳过。 |
+| [H0/H1](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46783281884) | focused-contract `143126697646` 通过。 |
+
+[公共仓库安全](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46783281774)、[当前权威](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46783281995)及[快速源码与精确闭环](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46783282059)也通过。本轮本地仅对仓库清单执行当前权威校验，15 项源码回归通过。
+
+本次关闭 Manager 与 HA Update 只读状态的小步。S1-06 继续，S1-07 待开始。
