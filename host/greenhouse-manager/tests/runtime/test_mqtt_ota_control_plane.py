@@ -172,6 +172,7 @@ def test_product_status_updates_ha_attributes_and_clears_unavailable_snapshot(cl
     projected = first[attributes].pop("product_ota_status")
     assert datetime.fromisoformat(projected.pop("observed_at")).tzinfo == UTC
     assert projected == snapshot
+    assert first[attributes].pop("product_ota_message") == "Broker 正在恢复"
     assert first[attributes]["ota_phase"] == "READY_TO_INSTALL"
 
     second = published_ota()

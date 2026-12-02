@@ -144,13 +144,13 @@ class HomeAssistantUpdateSurface:
                 "{% set status = value_json.product_ota_status %}"
                 "{% set panel = value_json.product_ota_intents | default({}, true) %}"
                 "{% set age = as_timestamp(now()) - as_timestamp(panel.observed_at | default(none), 0) %}"
+                "{% set message = value_json.product_ota_message | default(none) %}"
+                "{% set eject = status and not status.active_component"
+                " and panel.usb_eject_state == 'SAFE_TO_REMOVE' and 0 <= age <= 30 %}"
                 "{% if not status or not status.transaction_state_available %}状态不可用"
-                "{% elif not status.active_component and panel.usb_eject_state == 'SAFE_TO_REMOVE'"
-                " and 0 <= age <= 30 %}USB 可安全拔除"
-                "{% elif not status.active_component %}空闲"
+                "{% elif eject %}{{ (message ~ ' · ' if message else '') ~ 'USB 可安全拔除' }}"
                 "{% else %}"
-                "{{ {'manager':'Manager','homeassistant':'Home Assistant',"
-                "'broker':'Broker'}[status.active_component] }}"
+                "{{ message or '空闲' }}"
                 "{% endif %}"
             ),
             "json_attributes_topic": topic,
@@ -215,6 +215,33 @@ class HomeAssistantUpdateSurface:
                 messages.append(PublishMessage(f"{self.prefix}/button/{key}/config", payload, 1, True))
         return messages
 
+    @staticmethod
+    def _product_message(
+        snapshot: ProductOtaSnapshot | None, panel: ProductIntentPanel | None,
+    ) -> str | None:
+        if snapshot is None or not snapshot.status["transaction_state_available"]:
+            return None
+        names = {"manager": "Manager", "homeassistant": "Home Assistant", "broker": "Broker"}
+        components = snapshot.status["components"]
+        active = snapshot.status["active_component"]
+        if active is not None:
+            status = components[active]["transaction_status"]
+            recovering = status in {"ROLLING_BACK", "RECOVERING", "FAILED_EMERGENCY"}
+            return f"{names[active]} {'正在恢复' if recovering else '升级进行中'}"
+
+        messages = {
+            "QUEUED": "已排队", "RUNNING": "正在处理", "COMMITTED": "升级成功",
+            "ROLLED_BACK": "升级失败，已恢复升级前的版本", "REJECTED": "升级未开始",
+            "PREPARE_REJECTED": "升级未开始", "NEEDS_RECOVERY": "正在恢复", "OUTCOME_UNKNOWN": "结果待核对",
+        }
+        results = []
+        for component in PRODUCT_INTENT_COMPONENTS:
+            offer = panel["offers"].get(component) if panel else None
+            status = (offer["last_result"] if offer else None) or components[component]["transaction_status"]
+            if status in messages:
+                results.append(f"{names[component]} {messages[status]}")
+        return " · ".join(results) or None
+
     def messages(
         self,
         *,
@@ -269,6 +296,9 @@ class HomeAssistantUpdateSurface:
 
         messages.extend(self._product_actions(product_intents))
         attributes = self._attributes_payload(status, product_status)
+        product_message = self._product_message(product_status, product_intents)
+        if product_message is not None:
+            attributes["product_ota_message"] = product_message
         if product_intents is not None:
             attributes["product_ota_intents"] = {
                 **product_intents, "observed_at": datetime.now(UTC).isoformat(timespec="seconds"),

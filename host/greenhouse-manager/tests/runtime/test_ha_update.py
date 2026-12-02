@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
+
+import pytest
 
 from greenhouse_manager.runtime.ha_update import HomeAssistantUpdateSurface
 from greenhouse_manager.runtime.t1_ota_manager import (
     OtaRuntimeSnapshot,
+    ProductOtaSnapshot,
     T1OtaManager,
 )
 
@@ -245,3 +249,47 @@ def test_system_entry_exposes_one_upgrade_button_per_approved_component() -> Non
     fresh = by_topic(surface.messages(manifest=projected.manifest, status=projected.status))
     assert fresh["homeassistant/button/n3w_t1_manager_upgrade/config"].payload == b""
     assert fresh["homeassistant/button/n3w_t1_broker_upgrade/config"].payload == b""
+
+
+@pytest.mark.parametrize(("active", "status", "intent", "message"), [
+    (None, "IDLE", "QUEUED", "Manager 已排队"),
+    (None, "IDLE", "RUNNING", "Manager 正在处理"),
+    ("manager", "APPLYING", "RUNNING", "Manager 升级进行中"),
+    ("manager", "ROLLING_BACK", "RUNNING", "Manager 正在恢复"),
+    (None, "COMMITTED", None, "Manager 升级成功"),
+    (None, "ROLLED_BACK", None, "Manager 升级失败，已恢复升级前的版本"),
+    (None, "IDLE", "REJECTED", "Manager 升级未开始"),
+    (None, "IDLE", "OUTCOME_UNKNOWN", "Manager 结果待核对"),
+])
+def test_system_entry_displays_observed_upgrade_status(active, status, intent, message) -> None:
+    surface = HomeAssistantUpdateSurface(system_id="system-001")
+    projected = projection("DISCOVERED")
+    snapshot = ProductOtaSnapshot({
+        "schema": "gh.n3w-t1-ota-product-status/4",
+        "active_component": active,
+        "transaction_state_available": True,
+        "components": {
+            component: {
+                "transaction_status": status if component == "manager" else "IDLE", "phase": None,
+                "recovery_required": None, "media_state": "NOT_APPLICABLE", "running": True,
+                "running_image_tag": None,
+            }
+            for component in ("manager", "homeassistant", "broker")
+        },
+    }, datetime.now(UTC))
+    panel = {
+        "schema": "gh.n3w-t1-ota-product-intent/1",
+        "offers": {"manager": {
+            "offer_id": "a" * 64, "release_id": "b" * 64, "target_tag": "candidate",
+            "next_action": None, "last_result": intent,
+        }},
+        "usb_eject_state": "NOT_BOUND",
+    }
+    messages = by_topic(surface.messages(
+        manifest=projected.manifest, status=projected.status, product_status=snapshot, product_intents=panel,
+    ))
+    system = messages["homeassistant/sensor/n3w_t1_system_ota/config"]
+    assert "product_ota_message" in system.payload["value_template"]
+    assert "command_topic" not in system.payload
+    attributes = messages["gh/v1/system-001/state/t1/homeassistant/ota/attributes"].payload
+    assert attributes["product_ota_message"] == message
