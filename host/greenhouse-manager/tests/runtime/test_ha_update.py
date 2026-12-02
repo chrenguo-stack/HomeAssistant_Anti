@@ -195,7 +195,7 @@ def test_usb_capacity_failure_exposes_prepare_again_and_plain_language_guidance(
     assert "重新点击“准备 Home Assistant 升级”" in attributes["status_message_or_null"]
 
 
-def test_system_entry_exposes_only_the_current_action_for_each_approved_component() -> None:
+def test_system_entry_exposes_one_upgrade_button_per_approved_component() -> None:
     from greenhouse_manager.runtime.t1_ota_manager import (
         PRODUCT_INTENT_REQUEST_SCHEMA,
         PRODUCT_INTENT_SCHEMA,
@@ -209,11 +209,11 @@ def test_system_entry_exposes_only_the_current_action_for_each_approved_componen
         "offers": {
             "manager": {
                 "offer_id": "a" * 64, "release_id": "b" * 64, "target_tag": "fresh-fixture",
-                "next_action": "INSTALL", "last_result": "PREPARED",
+                "next_action": "UPGRADE", "last_result": None,
             },
             "broker": {
                 "offer_id": "c" * 64, "release_id": "d" * 64, "target_tag": "broker-fixture",
-                "next_action": "CHECK", "last_result": None,
+                "next_action": "UPGRADE", "last_result": None,
             },
         },
         "usb_eject_state": "SAFE_TO_REMOVE",
@@ -221,11 +221,12 @@ def test_system_entry_exposes_only_the_current_action_for_each_approved_componen
     messages = by_topic(surface.messages(
         manifest=projected.manifest, status=projected.status, product_intents=panel,
     ))
-    for component, approved in (("manager", "install"), ("broker", "check")):
-        for action in ("check", "prepare", "install"):
+    for component in ("manager", "broker"):
+        for action in ("check", "prepare", "install", "upgrade"):
             button = messages[f"homeassistant/button/n3w_t1_{component}_{action}/config"]
             assert button.qos == 1 and button.retain is True
-            if action == approved:
+            if action == "upgrade":
+                assert button.payload["name"].startswith("升级 ")
                 assert "entity_category" not in button.payload
                 assert button.payload["command_topic"] == "gh/v1/system-001/control/t1/homeassistant/ota"
                 assert button.payload["retain"] is False
@@ -242,5 +243,5 @@ def test_system_entry_exposes_only_the_current_action_for_each_approved_componen
     assert attributes["product_ota_intents"]["usb_eject_state"] == "SAFE_TO_REMOVE"
     assert attributes["product_ota_intents"]["observed_at"]
     fresh = by_topic(surface.messages(manifest=projected.manifest, status=projected.status))
-    assert fresh["homeassistant/button/n3w_t1_manager_install/config"].payload == b""
-    assert fresh["homeassistant/button/n3w_t1_broker_check/config"].payload == b""
+    assert fresh["homeassistant/button/n3w_t1_manager_upgrade/config"].payload == b""
+    assert fresh["homeassistant/button/n3w_t1_broker_upgrade/config"].payload == b""

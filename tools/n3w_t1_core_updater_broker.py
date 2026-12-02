@@ -293,6 +293,7 @@ class BrokerOtaEngine:
         *,
         max_acceptance_attempts: int = 3,
         expected_release_id: str | None = None,
+        product_transaction_id: str | None = None,
     ) -> dict[str, Any]:
         """Validate and stage a release without accepting an INSTALL."""
         try:
@@ -301,8 +302,12 @@ class BrokerOtaEngine:
                 raise UpdaterV2Error("broker_component_required")
             if tar_path.is_symlink() or not tar_path.is_file():
                 raise UpdaterV2Error("broker_target_tar_invalid")
+            if product_transaction_id is not None and SHA256.fullmatch(product_transaction_id) is None:
+                raise UpdaterV2Error("broker_product_transaction_id_invalid")
             with self.store.lock():
-                return self._prepare_locked(target, baseline, tar_path, max_acceptance_attempts, expected_release_id)
+                return self._prepare_locked(
+                    target, baseline, tar_path, max_acceptance_attempts, expected_release_id, product_transaction_id,
+                )
         except UpdaterV2Error as error:
             if str(error) in {"upgrade_transaction_busy", "root_required", "broker_component_required",
                               "broker_target_tar_invalid"}:
@@ -348,6 +353,7 @@ class BrokerOtaEngine:
     def _prepare_locked(
         self, target: ComponentTarget, baseline: UpgradeBaseline, tar_path: Path, max_acceptance_attempts: int,
         expected_release_id: str | None = None,
+        product_transaction_id: str | None = None,
     ) -> dict[str, Any]:
         try:
             pre, baseline_sha, signed_binding, target_prestate = self._check_prepare_inputs(
@@ -373,6 +379,8 @@ class BrokerOtaEngine:
                 baseline_sha256=baseline_sha,
                 max_acceptance_attempts=max_acceptance_attempts,
             )
+            if product_transaction_id is not None:
+                tx["transaction_id_sha256"] = product_transaction_id
             tx.update(signed_binding)
             self.store.prepare_new()
         except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError) as error:
@@ -430,6 +438,14 @@ class BrokerOtaEngine:
         tx.update(phase=B2R, status=PREPARE_REJECTED, failure_code=failure_code,
                   prepare_rejected_at_unix=int(time.time()))
         return self._public_result("prepare", self.store.write(tx))
+
+    def reject_product_prepare(self, transaction_id: str) -> None:
+        """Retire the exact product preparation if installation was never accepted."""
+        with self.store.lock():
+            tx = self.store.read()
+            if (tx is not None and tx["transaction_id_sha256"] == transaction_id
+                    and tx["phase"] == B3 and not tx["authorization_claimed"]):
+                self._finalize_rejected_prepare(tx, "broker_product_install_not_admitted")
 
     def install(
         self,

@@ -360,10 +360,10 @@ def test_manager_routes_bounded_product_requests_independently_of_ha_manifest() 
     )
     payload = {
         "schema": PRODUCT_INTENT_REQUEST_SCHEMA, "component": "manager", "offer_id": "a" * 64,
-        "action": "INSTALL",
+        "action": "UPGRADE",
     }
-    assert manager.handle_control(json.dumps(payload)).action == "INSTALL"
+    assert manager.handle_control(json.dumps(payload)).action == "UPGRADE"
     for invalid in ({"authorization_id": "fixture"}, {"component": "homeassistant"}, {"action": "EJECT"}):
         with pytest.raises(OtaControlError, match="ota_product_intent_fields_invalid"):
             manager.handle_control(json.dumps({**payload, **invalid}))
-    assert calls == [("manager", "a" * 64, "INSTALL")]
+    assert calls == [("manager", "a" * 64, "UPGRADE")]

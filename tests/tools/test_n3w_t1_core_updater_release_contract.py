@@ -789,3 +789,221 @@ def test_product_intent_never_executes_interrupted_or_replaced_offer(signer, tmp
     path.write_bytes(canonical(raw))
     assert worker.panel()["offers"]["manager"]["last_result"] == expected
     assert worker.panel()["offers"]["manager"]["next_action"] is None
+
+
+@pytest.mark.parametrize(("component", "scenario"), [
+    ("manager", "commit"), ("manager", "rollback"), ("manager", "interrupted_before_install"),
+    ("manager", "interrupted_after_install"), ("manager", "interrupted_during_install"),
+    ("manager", "bad_signature"), ("manager", "bad_archive"),
+    ("manager", "predecessor_drift"), ("manager", "approval_revoked"), ("manager", "active_transaction"),
+    ("broker", "commit"), ("broker", "rollback"), ("broker", "interrupted_after_prepare"),
+    ("broker", "revoked_after_prepare"),
+])
+def test_product_one_click_from_signed_distribution(component, scenario, tmp_path, monkeypatch, signer, capsys):
+    from contextlib import contextmanager
+
+    import n3w_t1_core_updater_ha_recovery_startup as startup
+    import n3w_t1_core_updater_product_intent as product
+    import n3w_t1_core_updater_signed_release as distribution
+    import n3w_t1_core_updater_v2 as core
+    from n3w_t1_core_updater_broker import BrokerOtaEngine
+    from n3w_t1_core_updater_ha_ipc import HaUsbIpcDispatcher, HaUsbIpcExecutor
+    from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+    from n3w_t1_core_updater_v2_state import V2StateStore
+    from test_n3w_t1_core_updater_a2 import FakeHost, FakePolicy, NEW, baseline, target
+    from test_n3w_t1_core_updater_broker_engine import (
+        TARGET_IMAGE, _dummy_creds, _fail_acceptance, _FakePolicy, _pass_acceptance, _setup_fixture,
+    )
+
+    if component == "manager":
+        if core.os.geteuid() != 0:
+            monkeypatch.setattr(core, "os", type("SimulatedOs", (), {"geteuid": staticmethod(lambda: 0)}))
+        host = FakeHost()
+        host.image_storage_available_bytes = lambda: 512 * 1024 * 1024
+        baseline_doc = baseline()
+        proposal = target(component, sha256_bytes(image_archive(NEW[component])))
+        root = tmp_path / "state"
+        if scenario == "rollback":
+            host.fail_activate_count = 1
+        monkeypatch.setattr(core, "LocalA1Policy", FakePolicy)
+        monkeypatch.setattr(product, "MultiComponentCoreUpdater",
+                            lambda host, store: core.MultiComponentCoreUpdater(host, store, FakePolicy()))
+    else:
+        host, state, data_dir, proposal, baseline_doc, _archive, run_dir = _setup_fixture(tmp_path)
+        host.image_storage_available_bytes = lambda: host.root_free_bytes
+        proposal = replace(proposal, target_archive_sha256=sha256_bytes(image_archive(TARGET_IMAGE)))
+        root = state.root
+        monkeypatch.setattr(product, "BrokerOtaEngine", lambda **kwargs: BrokerOtaEngine(
+            **kwargs, policy=_FakePolicy(), broker_data_dir=data_dir, expected_broker_owner=None,
+            volatile_run_dir=run_dir, acceptance_fn=_fail_acceptance if scenario == "rollback" else _pass_acceptance,
+            credentials_loader=_dummy_creds, require_root=False,
+        ))
+
+    proposal, published, release, _ = write_install_bundle(
+        tmp_path / "publisher", proposal, host.inspect_v2(), canonical_sha256(baseline_doc.public()), signer,
+    )
+    wire = {
+        "/ota/index.json": (published / "index.json").read_bytes(),
+        "/ota/index.json.sig": (published / "index.json.sig").read_bytes(),
+        "/ota/fixture/release.json": (published / "release.json").read_bytes(),
+        "/ota/fixture/release.json.sig": (published / "release.json.sig").read_bytes(),
+        "/ota/fixture/release.json.compatibility.json": (published / "compatibility.json").read_bytes(),
+        "/ota/fixture/image.tar": (published / "archive.tar").read_bytes(),
+    }
+
+    root.mkdir(mode=0o700, exist_ok=True)
+    signed = root / "signed-releases"
+    signed.mkdir(mode=0o700)
+
+    def write_private(path, raw):
+        path.write_bytes(raw)
+        path.chmod(0o600)
+
+    for name in ("trust.json", "accepted-release.json"):
+        write_private(signed / name, (published.parent / name).read_bytes())
+    approval_path = signed / f"{component}-product-approval.json"
+    approval = canonical({
+        "schema": product.APPROVAL_SCHEMA, "manifest_sha256": release.pin.manifest_sha256,
+        "expires_at_unix": EXPIRY, "target": proposal.public(), "baseline": baseline_doc.public(),
+    })
+    write_private(approval_path, approval)
+    requests = []
+
+    class Response(io.BytesIO):
+        def getheader(self, _name):
+            return None
+
+    @contextmanager
+    def transport(origin, path):
+        assert origin == "releases.example.test"
+        requests.append(path)
+        with Response(wire[path]) as response:
+            yield response
+
+    monkeypatch.setattr(distribution, "_https_response", transport)
+    if scenario == "bad_signature":
+        wire["/ota/fixture/release.json.sig"] = b"!" * 64
+    elif scenario == "bad_archive":
+        wire["/ota/fixture/image.tar"] = b"!" + wire["/ota/fixture/image.tar"][1:]
+    elif scenario == "predecessor_drift":
+        host.image_ids[host.bindings["broker"]] = "sha256:" + "f" * 64
+
+    worker = product.ProductIntents(V2StateStore(root))
+    ha = HaUsbIpcExecutor(store=HaUsbStateStore(root), admission_resolver=object())
+    server = HaUsbIpcDispatcher(ha)
+    monkeypatch.setattr(startup, "HaUsbStateStore", lambda: ha.store)
+    monkeypatch.setattr(startup, "LocalHaPredecessorRuntime", lambda: host)
+    monkeypatch.setattr(startup, "LocalHost", lambda **_: host)
+
+    def tick(expected):
+        assert startup.main(pending_only=True) == 0
+        assert json.loads(capsys.readouterr().out) == {"status": "PRODUCT_INTENT_" + expected}
+
+    def panel():
+        return json.loads(server.handle(canonical({"schema": product.REQUEST_SCHEMA, "operation": "offers"})))
+
+    def quiesce_count():
+        return host.events.count("quiesce:manager") if component == "manager" else host.quiesce_calls
+
+    original = host.inspect_v2()
+    accepted_path = signed / "accepted-release.json"
+    accepted_before = accepted_path.read_bytes()
+    assert panel()["offers"] == {} and requests == []
+    assert not (signed / component).exists()
+    if scenario in {"bad_signature", "bad_archive", "predecessor_drift"}:
+        assert worker.dispatch(host) == "NO_PENDING_RECOVERY"
+        assert requests and not (signed / component).exists()
+        assert not worker.path.exists() and quiesce_count() == 0
+        return
+
+    tick("CANDIDATE_READY")
+    assert requests[-1] == "/ota/fixture/image.tar"
+    assert not (signed / component / "install-authorization.json").exists()
+    available = panel()["offers"][component]
+    assert available["next_action"] == "UPGRADE"
+    assert not worker.path.exists() and quiesce_count() == 0
+    assert available["offer_id"] == sha256_bytes(approval)
+    payload = canonical({
+        "schema": product.REQUEST_SCHEMA, "operation": "submit", "component": component,
+        "offer_id": available["offer_id"], "action": "UPGRADE",
+    })
+
+    # Once cached, neither host execution nor read-only status uses the network.
+    monkeypatch.setattr(distribution, "_https_response", lambda *_: pytest.fail("unexpected network access"))
+    if scenario == "active_transaction":
+        monkeypatch.setattr(V2StateStore, "read_transaction_snapshot", lambda _: ({}, "ha"))
+        assert json.loads(server.handle(payload))["accepted"] is False
+        assert not worker.path.exists() and quiesce_count() == 0
+        return
+
+    assert json.loads(server.handle(payload))["accepted"] is True
+    assert json.loads(server.handle(payload))["accepted"] is True
+    assert panel()["offers"][component]["next_action"] is None
+    if scenario == "approval_revoked":
+        approval_path.unlink()
+
+    def interrupt(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    if scenario == "interrupted_before_install":
+        with monkeypatch.context() as patch:
+            patch.setattr(product.ProductIntents, "_product_authorization", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                startup.main(pending_only=True)
+        assert quiesce_count() == 0
+    if scenario == "interrupted_during_install":
+        with monkeypatch.context() as patch:
+            patch.setattr(host, "quiesce_component", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                startup.main(pending_only=True)
+        assert worker.store.read()["authorization_consumed"]
+        assert startup.main(pending_only=True) == 0
+        assert json.loads(capsys.readouterr().out)["status"] == "MANAGER_ROLLED_BACK"
+    if scenario == "interrupted_after_install":
+        with monkeypatch.context() as patch:
+            patch.setattr(product.ProductIntents, "_project_commit", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                startup.main(pending_only=True)
+        assert worker.store.read()["status"] == "COMMITTED"
+        assert accepted_path.read_bytes() == accepted_before
+    if scenario in {"interrupted_after_prepare", "revoked_after_prepare"}:
+        with monkeypatch.context() as patch:
+            patch.setattr(product.ProductIntents, "_product_authorization", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                startup.main(pending_only=True)
+        prepared = worker.store.read_broker_guard()
+        assert prepared["phase"] == product.B3 and not prepared["authorization_consumed"]
+        if scenario == "revoked_after_prepare":
+            approval_path.unlink()
+
+    expected = (
+        "REJECTED" if scenario in {"approval_revoked", "revoked_after_prepare"}
+        else "ROLLED_BACK" if scenario in {"rollback", "interrupted_during_install"} else "COMMITTED"
+    )
+    tick(expected)
+    before_status = worker.path.read_bytes()
+    final = panel()["offers"][component]
+    assert final["next_action"] is None and final["last_result"] == expected
+    assert worker.path.read_bytes() == before_status
+    journal = worker._journal()
+    assert journal["active"] is None and len(journal["offers"]) == 1
+
+    observed = host.inspect_v2()
+    peers = set(original["runtime"]) - {component}
+    for peer in peers:
+        assert observed["runtime"][peer]["image_id"] == original["runtime"][peer]["image_id"]
+    if expected == "COMMITTED":
+        assert observed["image_bindings"][component] == proposal.target_image_ref
+        assert json.loads(accepted_path.read_bytes())["release_id"] == release.pin.release_id
+    else:
+        assert observed["image_bindings"][component] == original["image_bindings"][component]
+        assert accepted_path.read_bytes() == accepted_before
+    record = worker.store.read() if component == "manager" else worker.store.read_broker_guard()
+    if expected == "REJECTED":
+        assert record is None or not record["authorization_consumed"]
+        assert quiesce_count() == 0
+    else:
+        assert record["authorization_consumed"]
+        assert record["transaction_id_sha256"] == next(iter(journal["offers"].values()))["transaction"]
+    assert json.loads(server.handle(payload))["accepted"] is True
+    assert worker.dispatch(host) == "NO_PENDING_RECOVERY"

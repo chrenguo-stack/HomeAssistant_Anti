@@ -4,11 +4,14 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -17,8 +20,11 @@ from n3w_t1_core_updater_broker_state import B3, BrokerStateStore
 from n3w_t1_core_updater_common import UpdaterError
 from n3w_t1_core_updater_ha_ipc import read_local_release_input, reject_duplicate_fields
 from n3w_t1_core_updater_release_contract import (
-    LocalComponentInstall, ReleasePin, frontend_install_authority, verified_local_component_offer,
+    AUTHORIZATION_SCHEMA, PREPARED_SCHEMA, LocalComponentInstall, ReleasePin, require_private_release_directory,
+    committed_component_release, frontend_install_authority, installed_runtime_sha256,
+    local_compatibility_sha256, read_accepted_release, verified_local_component_offer,
 )
+from n3w_t1_core_updater_signed_release import fetch_component_release, open_release_archive
 from n3w_t1_core_updater_v2 import MultiComponentCoreUpdater
 from n3w_t1_core_updater_v2_common import (
     APPLY_CONFIRMATION_V2, AUTHORIZATION_ID, IMAGE_PREFIXES, SHA256, ComponentTarget,
@@ -30,14 +36,17 @@ REQUEST_SCHEMA = "gh.n3w-t1-ota-product-intent-request/1"
 RESPONSE_SCHEMA = "gh.n3w-t1-ota-product-intent/1"
 OFFER_SCHEMA = "gh.n3w-t1-ota-frontend-offer/1"
 GRANT_SCHEMA = "gh.n3w-t1-ota-frontend-install/1"
+APPROVAL_SCHEMA = "gh.n3w-t1-ota-product-release-approval/1"
 JOURNAL_SCHEMA = "gh.n3w-t1-ota-product-intent-journal/1"
 JOURNAL_FILE = "product-user-intent.json"
 COMPONENTS = ("manager", "broker")
-ACTIONS = ("CHECK", "PREPARE", "INSTALL")
+ACTIONS = ("CHECK", "PREPARE", "INSTALL", "UPGRADE")
 STATES = ("QUEUED", "RUNNING", "CHECKED", "PREPARED", "COMMITTED", "ROLLED_BACK", "NEEDS_RECOVERY",
           "REJECTED", "OUTCOME_UNKNOWN")
 MAX_OFFERS = 128
-_INPUT_ERRORS = (UpdaterV2Error, UpdaterError, OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError)
+_INPUT_ERRORS = (
+    UpdaterV2Error, UpdaterError, OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError,
+)
 
 
 def _read(path: Path, limit: int) -> tuple[dict[str, Any], str]:
@@ -56,6 +65,36 @@ def _current_expiry(value: object) -> bool:
     return type(value) is int and value > time.time()
 
 
+def _sync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _private_open(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
+
+
+def _product_authorization_id(offer_sha256: str) -> str:
+    return "N3W_T1_CORE_UPDATER_PRODUCT_" + offer_sha256
+
+
+@contextmanager
+def _candidate_stage(root: Path) -> Iterator[Path]:
+    # Only the worker holding .product-intent-worker can enter here.
+    stage = root / ".product-candidate"
+    if stage.exists() or stage.is_symlink():
+        require_private_release_directory(stage)
+        shutil.rmtree(stage)
+    stage.mkdir(mode=0o700)
+    try:
+        yield stage
+    finally:
+        shutil.rmtree(stage)
+
+
 @dataclass(frozen=True)
 class Offer:
     offer_id: str
@@ -64,6 +103,9 @@ class Offer:
     target: ComponentTarget
     baseline: UpgradeBaseline
     pin: ReleasePin
+    predecessor_id: str
+    expires_at_unix: int
+    approval: str | None = None
 
     @property
     def key(self) -> str:
@@ -75,11 +117,25 @@ class ProductIntents:
         self.store = store
         self.path = store.root / JOURNAL_FILE
 
+    def _approval(self, component: str) -> tuple[dict[str, Any], str]:
+        root = self.store.root / "signed-releases"
+        for path in (self.store.root, root):
+            require_private_release_directory(path)
+        document, digest = _read(root / f"{component}-product-approval.json", 16384)
+        if (
+            set(document) != {"schema", "manifest_sha256", "expires_at_unix", "target", "baseline"}
+            or document["schema"] != APPROVAL_SCHEMA or not _sha(document["manifest_sha256"])
+            or not _current_expiry(document["expires_at_unix"])
+        ):
+            raise UpdaterV2Error("product_intent_approval_invalid")
+        return document, digest
+
     def _offer(self, component: str) -> Offer:
         directory = self.store.root / "signed-releases" / component
         document, digest = _read(directory / "frontend.json", 16384)
         if (
-            set(document) != {"schema", "offer_id", "expires_at_unix", "release_id", "target", "baseline"}
+            set(document) - {"approval_sha256"}
+            != {"schema", "offer_id", "expires_at_unix", "release_id", "target", "baseline"}
             or document["schema"] != OFFER_SCHEMA or not _sha(document["offer_id"])
             or not _sha(document["release_id"]) or not _current_expiry(document["expires_at_unix"])
         ):
@@ -91,7 +147,111 @@ class ProductIntents:
         release = verified_local_component_offer(self.store.root, target, sha256_bytes(canonical(baseline.public())))
         if release.pin.release_id != document["release_id"]:
             raise UpdaterV2Error("product_intent_offer_unavailable")
-        return Offer(document["offer_id"], digest, directory, target, baseline, release.pin)
+        approval = document.get("approval_sha256")
+        if "approval_sha256" in document:
+            if not _sha(approval) or approval != document["offer_id"]:
+                raise UpdaterV2Error("product_intent_approval_invalid")
+        return Offer(
+            document["offer_id"], digest, directory, target, baseline, release.pin, release.predecessor_id,
+            min(document["expires_at_unix"], release.expires_at_unix), approval,
+        )
+
+    def _approved_expiry(self, offer: Offer) -> int:
+        approval, digest = self._approval(offer.target.component)
+        if (
+            digest != offer.approval or approval["manifest_sha256"] != offer.pin.manifest_sha256
+            or approval["target"] != offer.target.public() or approval["baseline"] != offer.baseline.public()
+            or read_accepted_release(offer.directory.parent)["release_id"] != offer.predecessor_id
+        ):
+            raise UpdaterV2Error("product_intent_approval_changed")
+        return approval["expires_at_unix"]
+
+    def _refresh(self, component: str, host: Any) -> bool:
+        root = self.store.root / "signed-releases"
+        approval, digest = self._approval(component)
+        if f"{component}:{digest}" in self._journal()["offers"]:
+            return False
+        try:
+            if self._offer(component).approval == digest:
+                return False
+        except _INPUT_ERRORS:
+            pass
+        target = ComponentTarget.from_document(approval["target"])
+        baseline = UpgradeBaseline.from_document(approval["baseline"])
+        release, origin, archive_path, metadata, compatibility = fetch_component_release(
+            root / "trust.json", component, approval["manifest_sha256"],
+        )
+        if (
+            target.component != component or target.target_image_ref != release.target_image
+            or target.target_archive_sha256 != release.archive_sha256 or target.target_platform != release.platform
+            or target.compatibility_evidence["review_evidence_sha256"] != release.compatibility_sha256
+            or baseline.stack_images[component] != target.expected_predecessor_image_ref
+            or baseline.image_binding_modes[component] != "dynamic"
+            or installed_runtime_sha256(root, host.inspect_v2()) != release.predecessor_runtime_sha256
+        ):
+            raise UpdaterV2Error("product_intent_candidate_mismatch")
+        files = {
+            "index.json": metadata.index, "index.json.sig": metadata.index_signature,
+            "release.json": metadata.manifest, "release.json.sig": metadata.manifest_signature,
+            "compatibility.json": compatibility,
+            "prepared.json": canonical({
+                "schema": PREPARED_SCHEMA, "release": asdict(release.pin),
+                "target_sha256": sha256_bytes(canonical(target.public())),
+                "baseline_sha256": sha256_bytes(canonical(baseline.public())),
+            }),
+            "frontend.json": canonical({
+                "schema": OFFER_SCHEMA, "offer_id": digest, "approval_sha256": digest,
+                "expires_at_unix": min(approval["expires_at_unix"], release.expires_at_unix),
+                "release_id": release.pin.release_id, "target": target.public(), "baseline": baseline.public(),
+            }),
+        }
+        with _candidate_stage(root) as stage:
+            # Includes the bounded signed metadata and the two local JSON documents.
+            overhead = sum(len(raw) for raw in files.values()) + 64 * 1024
+            if shutil.disk_usage(stage).free < release.archive_size + overhead:
+                raise UpdaterV2Error("product_intent_cache_capacity_insufficient")
+            with open_release_archive(origin, archive_path, release.archive_size) as response:
+                with open(stage / "archive.tar", "xb+", opener=_private_open) as archive:
+                    remaining = release.archive_size
+                    while remaining:
+                        block = response.read(min(remaining, 1024 * 1024))
+                        if not block:
+                            raise UpdaterV2Error("signed_release_archive_length_mismatch")
+                        archive.write(block)
+                        remaining -= len(block)
+                    if response.read(1):
+                        raise UpdaterV2Error("signed_release_archive_length_mismatch")
+                    archive.flush()
+                    required = release.verify_archive(archive)
+                    if host.image_id(target.target_image_ref) is None and host.image_storage_available_bytes() < required:
+                        raise UpdaterV2Error("signed_release_capacity_insufficient")
+                    os.fsync(archive.fileno())
+            for filename, raw in files.items():
+                with open(stage / filename, "xb", opener=_private_open) as stream:
+                    stream.write(raw)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            if local_compatibility_sha256(stage, target) != release.compatibility_sha256:
+                raise UpdaterV2Error("signed_release_compatibility_unverified")
+            with self.store.lock():
+                if self.pending() or self.store.read_transaction_snapshot()[1] is not None:
+                    return False
+                if self._approval(component)[1] != digest:
+                    return False
+                if installed_runtime_sha256(root, host.inspect_v2()) != release.predecessor_runtime_sha256:
+                    return False
+                destination = root / component
+                destination.mkdir(mode=0o700, exist_ok=True)
+                require_private_release_directory(destination)
+                (destination / "frontend.json").unlink(missing_ok=True)
+                _sync_directory(destination)
+                for filename in ("archive.tar", *(filename for filename in files if filename != "frontend.json")):
+                    (stage / filename).replace(destination / filename)
+                _sync_directory(destination)
+                _sync_directory(root)
+                (stage / "frontend.json").replace(destination / "frontend.json")
+                _sync_directory(destination)
+        return True
 
     def _journal(self) -> dict[str, Any]:
         if not self.path.exists() and not self.path.is_symlink():
@@ -120,22 +280,21 @@ class ProductIntents:
     def pending(self) -> bool:
         return self._journal()["active"] is not None
 
-    def _write(self, journal: dict[str, Any]) -> None:
-        descriptor, name = tempfile.mkstemp(prefix=".product-intent-", dir=self.store.root)
+    def _write_document(self, path: Path, document: dict[str, Any]) -> None:
+        descriptor, name = tempfile.mkstemp(prefix=".product-intent-", dir=path.parent)
         temp = Path(name)
         try:
             with os.fdopen(descriptor, "wb") as stream:
-                stream.write(canonical(journal))
+                stream.write(canonical(document))
                 stream.flush()
                 os.fsync(stream.fileno())
-            temp.replace(self.path)
-            parent = os.open(self.store.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                os.fsync(parent)
-            finally:
-                os.close(parent)
+            temp.replace(path)
+            _sync_directory(path.parent)
         finally:
             temp.unlink(missing_ok=True)
+
+    def _write(self, journal: dict[str, Any]) -> None:
+        self._write_document(self.path, journal)
 
     def _install_authorization(self, offer: Offer, transaction: str | None) -> str:
         grant, _ = _read(offer.directory / "frontend-install.json", 4096)
@@ -163,6 +322,11 @@ class ProductIntents:
         if journal["active"] is not None or (entry is not None and entry["digest"] != offer.digest):
             return None
         state = entry["state"] if entry is not None else None
+        if offer.approval is not None:
+            if state is None and owner is None and len(journal["offers"]) < MAX_OFFERS:
+                self._approved_expiry(offer)
+                return "UPGRADE"
+            return None
         if state == "PREPARED":
             allowed_owner = "broker" if offer.target.component == "broker" else None
             if owner != allowed_owner:
@@ -217,19 +381,111 @@ class ProductIntents:
         ):
             raise UpdaterV2Error("product_intent_fields_invalid")
         with self.store.lock():
-            offer = self._offer(document["component"])
             journal = self._journal()
+            key = f'{document["component"]}:{document["offer_id"]}'
+            previous = journal["offers"].get(key)
+            if document["action"] == "UPGRADE" and previous is not None and previous["action"] == "UPGRADE":
+                return {"schema": RESPONSE_SCHEMA, "accepted": True}
+            offer = self._offer(document["component"])
             _, owner = self.store.read_transaction_snapshot()
             if offer.offer_id != document["offer_id"] or self._next(offer, journal, owner) != document["action"]:
                 raise UpdaterV2Error("product_intent_not_admitted")
-            previous = journal["offers"].get(offer.key)
+            transaction = previous["transaction"] if previous else None
+            if document["action"] == "UPGRADE":
+                if offer.target.component == "broker":
+                    transaction = sha256_bytes(canonical({"broker_product_offer_sha256": offer.digest}))
+                else:
+                    prepared, _ = _read(offer.directory / "prepared.json", 4096)
+                    transaction = sha256_bytes(canonical(prepared))
             journal["offers"][offer.key] = {
                 "digest": offer.digest, "action": document["action"], "state": "QUEUED",
-                "transaction": previous["transaction"] if previous else None,
+                "transaction": transaction,
             }
             journal["active"] = offer.key
             self._write(journal)
         return {"schema": RESPONSE_SCHEMA, "accepted": True}
+
+    def _product_authorization(self, offer: Offer, transaction: str) -> str:
+        with self.store.lock():
+            if self._offer(offer.target.component) != offer:
+                raise UpdaterV2Error("product_intent_offer_changed")
+            expiry = min(self._approved_expiry(offer), offer.expires_at_unix)
+            authorization_id = _product_authorization_id(offer.digest)
+            self._write_document(offer.directory / "install-authorization.json", {
+                "schema": AUTHORIZATION_SCHEMA, "release": asdict(offer.pin), "transaction_id": transaction,
+                "intent_sha256": sha256_bytes(authorization_id.encode()), "expires_at_unix": expiry,
+            })
+        return authorization_id
+
+    def _product_record(self, component: str, entry: dict[str, Any]) -> dict[str, Any] | None:
+        record = self.store.read_broker_guard() if component == "broker" else self.store.read()
+        if record is None or record.get("transaction_id_sha256") != entry["transaction"]:
+            return None
+        if record.get("authorization_consumed") and record.get("authorization_id_sha256") != sha256_bytes(
+            _product_authorization_id(entry["digest"]).encode(),
+        ):
+            return None
+        return record
+
+    def _execute_upgrade(self, key: str, entry: dict[str, Any], host: Any) -> str:
+        component = key.split(":", 1)[0]
+        transaction = entry["transaction"]
+        if not _sha(transaction):
+            raise UpdaterV2Error("product_intent_journal_invalid")
+        record = self._product_record(component, entry)
+        if record is not None and record["status"] in ("COMMITTED", "ROLLED_BACK"):
+            return record["status"]
+        if record is not None and record["authorization_consumed"]:
+            return "RUNNING"
+        broker = None
+        if component == "broker":
+            broker = BrokerOtaEngine(host=host, store=BrokerStateStore(self.store.root))
+        try:
+            if record is not None and record["status"] == "PREPARE_REJECTED":
+                return "REJECTED"
+            offer = self._offer(component)
+            if offer.key != key or offer.digest != entry["digest"]:
+                raise UpdaterV2Error("product_intent_offer_changed")
+            self._approved_expiry(offer)
+            target, baseline = offer.target, offer.baseline
+            archive = offer.directory / "archive.tar"
+            if broker is not None:
+                if record is None:
+                    result = broker.prepare(
+                        target, baseline, archive, expected_release_id=offer.pin.release_id,
+                        product_transaction_id=transaction,
+                    )
+                    if result["phase"] != B3 or result["transaction_id_sha256"] != transaction:
+                        return "REJECTED"
+                elif record["phase"] != B3 or record["signed_release"] != asdict(offer.pin):
+                    raise UpdaterV2Error("product_intent_broker_preparation_changed")
+                broker.install(
+                    authorization_id=self._product_authorization(offer, transaction),
+                    confirmation=APPLY_CONFIRMATION_V2, expected_transaction_id=transaction,
+                )
+            else:
+                manager = MultiComponentCoreUpdater(host, self.store)
+                manager.plan(target, baseline, archive)
+                manager.apply(
+                    target, baseline, archive, authorization_id=self._product_authorization(offer, transaction),
+                    confirmation=APPLY_CONFIRMATION_V2, expected_release_id=offer.pin.release_id,
+                )
+        except _INPUT_ERRORS:
+            if broker is not None:
+                broker.reject_product_prepare(transaction)
+        record = self._product_record(component, entry)
+        if record is not None and record["status"] in ("COMMITTED", "ROLLED_BACK"):
+            return record["status"]
+        return "RUNNING" if record is not None and record["authorization_consumed"] else "REJECTED"
+
+    def _project_commit(self, key: str, entry: dict[str, Any], host: Any) -> None:
+        component = key.split(":", 1)[0]
+        record = self._product_record(component, entry)
+        if record is None:
+            raise UpdaterV2Error("product_intent_committed_transaction_unavailable")
+        root = self.store.root / "signed-releases"
+        release = committed_component_release(root / component, record, host.inspect_v2())
+        self._write_document(root / "accepted-release.json", release)
 
     def _execute(self, offer: Offer, entry: dict[str, Any], host: Any) -> tuple[str, str | None]:
         target, baseline = offer.target, offer.baseline
@@ -272,7 +528,10 @@ class ProductIntents:
         return (outcome if outcome in ("COMMITTED", "ROLLED_BACK") else "NEEDS_RECOVERY"), transaction
 
     def dispatch(self, host: Any) -> str:
-        if not self.path.exists() and not self.path.is_symlink():
+        if not self.path.exists() and not self.path.is_symlink() and not any(
+            (self.store.root / "signed-releases" / f"{component}-product-approval.json").is_file()
+            for component in COMPONENTS
+        ):
             return "NO_PENDING_RECOVERY"
         self.store._validate_private_dir(self.store.root)
         worker = os.open(self.store.root / ".product-intent-worker", os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW, 0o600)
@@ -287,16 +546,35 @@ class ProductIntents:
             with self.store.lock():
                 journal = self._journal()
                 key = journal["active"]
-                if key is None:
-                    return "NO_PENDING_RECOVERY"
-                entry = journal["offers"][key]
-                if entry["state"] == "RUNNING":
-                    entry["state"] = "OUTCOME_UNKNOWN"
-                    journal["active"] = None
+                owner = self.store.read_transaction_snapshot()[1]
+                if key is not None:
+                    entry = journal["offers"][key]
+                    if entry["state"] == "RUNNING" and entry["action"] != "UPGRADE":
+                        entry["state"] = "OUTCOME_UNKNOWN"
+                        journal["active"] = None
+                        self._write(journal)
+                        return "PRODUCT_INTENT_OUTCOME_UNKNOWN"
+                    entry["state"] = "RUNNING"
                     self._write(journal)
-                    return "PRODUCT_INTENT_OUTCOME_UNKNOWN"
-                entry["state"] = "RUNNING"
-                self._write(journal)
+            if key is None:
+                if owner is None:
+                    for component in COMPONENTS:
+                        try:
+                            if self._refresh(component, host):
+                                return "PRODUCT_INTENT_CANDIDATE_READY"
+                        except _INPUT_ERRORS:
+                            continue
+                return "NO_PENDING_RECOVERY"
+            if entry["action"] == "UPGRADE":
+                state = self._execute_upgrade(key, entry, host)
+                if state != "RUNNING":
+                    with self.store.lock():
+                        if state == "COMMITTED":
+                            self._project_commit(key, entry, host)
+                        entry["state"] = state
+                        journal["active"] = None
+                        self._write(journal)
+                return f"PRODUCT_INTENT_{state}"
             try:
                 offer = self._offer(key.split(":", 1)[0])
                 if offer.key != key or offer.digest != entry["digest"]:

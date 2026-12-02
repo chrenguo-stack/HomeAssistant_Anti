@@ -216,7 +216,7 @@ class ComponentRelease:
         return max(self.archive_size, sum(unpacked_sizes))
 
 
-def _selected_entry(index: dict[str, Any], manifest: bytes) -> dict[str, Any]:
+def component_index_entries(index: dict[str, Any]) -> dict[str, dict[str, Any]]:
     if not isinstance(index["entries"], list) or not index["entries"]:
         raise UpdaterV2Error("signed_release_index_entries_invalid")
     by_digest = {}
@@ -231,10 +231,19 @@ def _selected_entry(index: dict[str, Any], manifest: bytes) -> dict[str, Any]:
             raise UpdaterV2Error("signed_release_index_entries_invalid")
         by_digest[digest] = entry
         paths.add(path)
-    selected = by_digest.get(sha256_bytes(manifest))
-    if selected is None:
-        raise UpdaterV2Error("signed_release_index_manifest_binding_mismatch")
-    return selected
+    return by_digest
+
+
+def verify_component_index(raw: bytes, signature: bytes, key: bytes, minimum_sequence: int) -> dict[str, Any]:
+    verify_signed_bytes(key, raw, signature, INDEX_LIMIT)
+    index = signed_object(raw, INDEX_SCHEMA, {"sequence", "expires_at_unix", "entries"})
+    require_unexpired(index["expires_at_unix"])
+    if type(minimum_sequence) is not int or minimum_sequence < 1:
+        raise UpdaterV2Error("signed_release_sequence_policy_invalid")
+    sequence = index["sequence"]
+    if type(sequence) is not int or sequence < minimum_sequence:
+        raise UpdaterV2Error("signed_release_index_sequence_too_old")
+    return index
 
 
 def verify_component_release(
@@ -242,16 +251,11 @@ def verify_component_release(
     updater_version: str, updater_capabilities: frozenset[str],
 ) -> ComponentRelease:
     """Revalidate cached signed bytes with the current host trust and updater policy."""
-    verify_signed_bytes(key, metadata.index, metadata.index_signature, INDEX_LIMIT)
-    index = signed_object(metadata.index, INDEX_SCHEMA, {"sequence", "expires_at_unix", "entries"})
-    index_expiry = require_unexpired(index["expires_at_unix"])
-    if type(minimum_sequence) is not int or minimum_sequence < 1:
-        raise UpdaterV2Error("signed_release_sequence_policy_invalid")
-    sequence = index["sequence"]
-    if type(sequence) is not int or sequence < minimum_sequence:
-        raise UpdaterV2Error("signed_release_index_sequence_too_old")
+    index = verify_component_index(metadata.index, metadata.index_signature, key, minimum_sequence)
     verify_signed_bytes(key, metadata.manifest, metadata.manifest_signature, RELEASE_LIMIT)
-    entry = _selected_entry(index, metadata.manifest)
+    entry = component_index_entries(index).get(sha256_bytes(metadata.manifest))
+    if entry is None:
+        raise UpdaterV2Error("signed_release_index_manifest_binding_mismatch")
     manifest = signed_object(metadata.manifest, RELEASE_SCHEMA, {
         "component", "expires_at_unix", "predecessor", "predecessor_runtime_image_ids", "target",
         "archive", "compatibility_sha256", "minimum_updater_version", "required_updater_capabilities",
@@ -293,10 +297,10 @@ def verify_component_release(
         },
     }
     return ComponentRelease(
-        pin=ReleasePin(sequence, sha256_bytes(metadata.index), entry["release_id"], entry["release_sha256"]),
+        pin=ReleasePin(index["sequence"], sha256_bytes(metadata.index), entry["release_id"], entry["release_sha256"]),
         component=component, predecessor_id=plan["from_release_id"],
         predecessor_runtime_sha256=canonical_sha256(observation),
-        expires_at_unix=min(index_expiry, manifest_expiry), target_image=target["image"],
+        expires_at_unix=min(index["expires_at_unix"], manifest_expiry), target_image=target["image"],
         platform=target["platform"], archive_path=relative_path(archive["path"]), archive_size=size,
         archive_sha256=digest, compatibility_sha256=require_sha256(manifest["compatibility_sha256"]),
     )
@@ -424,7 +428,7 @@ def verified_local_component_offer(root: Path, target: ComponentTarget, baseline
     """Read the signed identity of an operator-prepared candidate without touching its archive."""
     directory = root / "signed-releases" / target.component
     for path in (root, directory.parent, directory):
-        _require_private_release_directory(path)
+        require_private_release_directory(path)
     policy = signed_object(_read_local_file(directory.parent / "trust.json", 4096, protected=True), TRUST_SCHEMA, {
         "base_url", "minimum_index_sequence", "public_key_der_base64",
     })
@@ -448,7 +452,7 @@ def verified_local_component_offer(root: Path, target: ComponentTarget, baseline
     return release
 
 
-def _require_private_release_directory(path: Path) -> None:
+def require_private_release_directory(path: Path) -> None:
     try:
         entry = path.lstat()
         if (
@@ -494,12 +498,19 @@ def frontend_install_authority(
     require_unexpired(grant["expires_at_unix"])
 
 
-def _installed_runtime_sha256(directory: Path, snapshot: dict[str, Any]) -> str:
+def read_accepted_release(directory: Path) -> dict[str, Any]:
     raw = _read_local_file(directory / "accepted-release.json", RELEASE_LIMIT, protected=True)
     try:
-        installed = validate_release(json.loads(raw, object_pairs_hook=_unique_fields))
+        return validate_release(json.loads(raw, object_pairs_hook=_unique_fields))
     except (StackReleaseError, ValueError, TypeError) as error:
         raise UpdaterV2Error("signed_release_accepted_predecessor_invalid") from error
+
+
+def installed_runtime_sha256(directory: Path, snapshot: dict[str, Any]) -> str:
+    return release_runtime_sha256(read_accepted_release(directory), snapshot)
+
+
+def release_runtime_sha256(installed: dict[str, Any], snapshot: dict[str, Any]) -> str:
     observed_components = {}
     for name in COMPONENTS:
         runtime = snapshot["runtime"][name]
@@ -527,7 +538,29 @@ def _installed_runtime_sha256(directory: Path, snapshot: dict[str, Any]) -> str:
     })
 
 
-def _local_compatibility_sha256(directory: Path, target: ComponentTarget) -> str:
+def committed_component_release(directory: Path, record: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Project a committed engine ledger onto the accepted release used for the next migration."""
+    pin = _release_pin(record["signed_release"])
+    raw = _read_local_file(directory / "release.json", RELEASE_LIMIT, protected=True)
+    if sha256_bytes(raw) != pin.manifest_sha256:
+        raise UpdaterV2Error("signed_release_committed_manifest_drift")
+    manifest = signed_object(raw, RELEASE_SCHEMA, {
+        "component", "expires_at_unix", "predecessor", "predecessor_runtime_image_ids", "target",
+        "archive", "compatibility_sha256", "minimum_updater_version", "required_updater_capabilities",
+    })
+    component = record["component"]
+    target = manifest["target"]
+    if (record["status"] != "COMMITTED" or manifest["component"] != component
+            or target["release_id"] != pin.release_id or not record["authorization_consumed"]):
+        raise UpdaterV2Error("signed_release_committed_transaction_drift")
+    release_runtime_sha256(target, snapshot)
+    identities = {**manifest["predecessor_runtime_image_ids"], component: record["target_runtime_image_id"]}
+    if any(snapshot["runtime"][name]["image_id"] != identities[name] for name in COMPONENTS):
+        raise UpdaterV2Error("signed_release_committed_runtime_drift")
+    return target
+
+
+def local_compatibility_sha256(directory: Path, target: ComponentTarget) -> str:
     reason = "signed_release_compatibility_unverified"
     raw = _read_local_file(directory / "compatibility.json", RELEASE_LIMIT, protected=True)
     try:
@@ -574,7 +607,7 @@ class LocalComponentInstall:
         root = state_root / "signed-releases"
         directory = root / target.component
         for path in (state_root, root, directory):
-            _require_private_release_directory(path)
+            require_private_release_directory(path)
         policy = signed_object(_read_local_file(root / "trust.json", 4096, protected=True), TRUST_SCHEMA, {
             "base_url", "minimum_index_sequence", "public_key_der_base64",
         })
@@ -589,8 +622,8 @@ class LocalComponentInstall:
             raise UpdaterV2Error("signed_release_prepared_target_drift")
         return cls(
             directory, _read_signed_metadata(directory, protected=True), _release_pin(prepared["release"]),
-            canonical_sha256(prepared), _installed_runtime_sha256(root, snapshot),
-            _local_compatibility_sha256(directory, target), trust_key(policy["public_key_der_base64"]),
+            canonical_sha256(prepared), installed_runtime_sha256(root, snapshot),
+            local_compatibility_sha256(directory, target), trust_key(policy["public_key_der_base64"]),
             policy["minimum_index_sequence"],
         )
 

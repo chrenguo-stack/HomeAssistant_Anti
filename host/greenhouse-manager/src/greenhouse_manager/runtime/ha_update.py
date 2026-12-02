@@ -198,10 +198,9 @@ class HomeAssistantUpdateSurface:
             for action in PRODUCT_INTENT_ACTIONS:
                 key = f"n3w_t1_{component}_{action.lower()}"
                 payload: dict[str, Any] | bytes = b""
-                if offer is not None and offer["next_action"] == action:
-                    verb = {"CHECK": "检查", "PREPARE": "准备", "INSTALL": "安装"}[action]
+                if action == "UPGRADE" and offer is not None and offer["next_action"] == action:
                     payload = {
-                        "name": f"{verb} {label} {offer['target_tag']}",
+                        "name": f"升级 {label} {offer['target_tag']}",
                         "unique_id": f"n3w_{self.system_id}_t1_{component}_{action.lower()}",
                         "device": self._device_info(),
                         "origin": self._origin(),

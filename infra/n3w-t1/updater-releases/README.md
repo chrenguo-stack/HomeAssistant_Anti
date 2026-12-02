@@ -217,3 +217,38 @@ one-use `authorization_id` and `space` budgets. The host revalidates the pinned
 release and derives the launch identity. The issuer saves only the selected
 private grant. The existing worker separately processes the durable request.
 Keep candidate requests and grants out of the exported Manager directory.
+
+### Manager and Broker product delivery
+
+The existing host recovery timer discovers approved single-component updates
+even on a host with no prior OTA journal. Configure the already trusted HTTPS
+origin and Ed25519 key in the private updater state directory under
+`signed-releases/trust.json`. The origin serves the S1-02 single-component
+`index.json`, each indexed manifest and its detached signature, and the
+archive at the manifest's relative path. The compatibility review envelope
+is served at the manifest path with `.compatibility.json` appended. Its
+canonical payload SHA-256 must match the signed manifest and local target.
+
+The release approver provides a host-owned mode-0600
+`signed-releases/<component>-product-approval.json` for each approved
+Manager or Broker migration. Its schema is
+`gh.n3w-t1-ota-product-release-approval/1`. It binds the exact
+`manifest_sha256`, `expires_at_unix`, existing V2 `target` and `baseline`
+documents. The host also needs its previously accepted combination in
+`signed-releases/accepted-release.json`. Provision all authority inputs
+through the trusted host administration channel. Release HTTPS responses
+and Manager IPC cannot create or change these approvals. Ordinary HA users
+select an available update and click **升级** once.
+
+The timer independently checks the signed index and manifest, accepted and
+observed predecessor, review evidence, archive bytes and storage capacity.
+It promotes verified files from private staging before advertising an offer.
+The user request carries only the component, offer ID and `UPGRADE` action.
+The worker rechecks the approval, issues an expiring single-use grant bound
+to the exact transaction and invokes the existing component engine. Later
+timer runs resume an unaccepted matching Broker preparation or recover an
+accepted transaction through the engine ledger. A committed ledger and
+matching observed image identities update the accepted combination before
+another product migration can be offered. Removing or expiring approval
+before install admission prevents new installation and leaves existing
+engine recovery in charge of any previously accepted transaction.

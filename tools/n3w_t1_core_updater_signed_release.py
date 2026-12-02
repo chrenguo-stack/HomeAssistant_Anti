@@ -1,4 +1,4 @@
-"""Verify the signed engineering distribution contract for a HA-only Stack release."""
+"""Fetch signed release metadata and archives from the host's trusted HTTPS origin."""
 
 from __future__ import annotations
 
@@ -17,8 +17,10 @@ from n3w_t1_core_updater_ha_ipc import (
     HostOtaAdmission, candidate_admission, read_local_release_input,
 )
 from n3w_t1_core_updater_release_contract import (
-    INDEX_LIMIT, RELEASE_LIMIT, TRUST_SCHEMA, predecessor_images, relative_path, require_sha256,
-    require_unexpired, signed_object, single_component_plan, trust_key, verify_signed_bytes,
+    CHECKER_CAPABILITIES as COMPONENT_CAPABILITIES, CHECKER_VERSION as COMPONENT_CHECKER_VERSION,
+    INDEX_LIMIT, RELEASE_LIMIT, TRUST_SCHEMA, ComponentRelease, SignedMetadata, component_index_entries,
+    predecessor_images, relative_path, require_sha256, require_unexpired, signed_object,
+    single_component_plan, trust_key, verify_component_index, verify_component_release, verify_signed_bytes,
 )
 from n3w_t1_core_updater_v2_common import UpdaterV2Error, canonical, sha256_bytes
 
@@ -72,9 +74,15 @@ def _fetch_https(host: str, path: str, limit: int) -> bytes:
 
 @contextmanager
 def open_signed_archive(release: VerifiedHaRelease) -> Iterator[http.client.HTTPResponse]:
-    with _https_response(release.host, release.archive_path) as response:
+    with open_release_archive(release.host, release.archive_path, release.admission.target_archive_size) as response:
+        yield response
+
+
+@contextmanager
+def open_release_archive(host: str, path: str, size: int) -> Iterator[http.client.HTTPResponse]:
+    with _https_response(host, path) as response:
         length = response.getheader("Content-Length")
-        if length is not None and length != str(release.admission.target_archive_size):
+        if length is not None and length != str(size):
             raise UpdaterV2Error("signed_release_archive_length_mismatch")
         try:
             yield response
@@ -82,10 +90,8 @@ def open_signed_archive(release: VerifiedHaRelease) -> Iterator[http.client.HTTP
             raise UpdaterV2Error("signed_release_archive_transfer_failed") from error
 
 
-def verify_signed_release(
-    trust_policy: Path, *, fetch: Callable[[str, str, int], bytes] = _fetch_https,
-) -> VerifiedHaRelease:
-    policy = signed_object(read_local_release_input(trust_policy, limit=4096, private=False), TRUST_SCHEMA, {
+def _distribution_policy(trust_policy: Path, *, private: bool) -> tuple[str, str, int, bytes]:
+    policy = signed_object(read_local_release_input(trust_policy, limit=4096, private=private), TRUST_SCHEMA, {
         "base_url", "minimum_index_sequence", "public_key_der_base64",
     })
     base = policy["base_url"]
@@ -100,14 +106,48 @@ def verify_signed_release(
     minimum = policy["minimum_index_sequence"]
     if type(minimum) is not int or minimum <= 0:
         raise UpdaterV2Error("signed_release_sequence_policy_invalid")
-    key = trust_key(policy["public_key_der_base64"])
+    return location.netloc, prefix, minimum, trust_key(policy["public_key_der_base64"])
+
+
+def fetch_component_release(
+    trust_policy: Path, component: str, manifest_sha256: str,
+) -> tuple[ComponentRelease, str, str, SignedMetadata, bytes]:
+    host, prefix, minimum, key = _distribution_policy(trust_policy, private=True)
+    index_path = f"{prefix}/index.json"
+    raw = _fetch_https(host, index_path, INDEX_LIMIT)
+    signature = _fetch_https(host, index_path + ".sig", 64)
+    entries = component_index_entries(verify_component_index(raw, signature, key, minimum))
+    entry = entries.get(manifest_sha256)
+    if entry is None or entry["component"] != component:
+        raise UpdaterV2Error("signed_release_approved_manifest_unavailable")
+    manifest_path = f"{prefix}/{entry['release_path']}"
+    metadata = SignedMetadata(
+        raw, signature, _fetch_https(host, manifest_path, RELEASE_LIMIT),
+        _fetch_https(host, manifest_path + ".sig", 64),
+    )
+    release = verify_component_release(
+        metadata, key=key, minimum_sequence=minimum, updater_version=COMPONENT_CHECKER_VERSION,
+        updater_capabilities=COMPONENT_CAPABILITIES,
+    )
+    if release.pin.manifest_sha256 != manifest_sha256:
+        raise UpdaterV2Error("signed_release_index_manifest_binding_mismatch")
+    compatibility = _fetch_https(host, manifest_path + ".compatibility.json", RELEASE_LIMIT)
+    if not 0 < len(compatibility) <= RELEASE_LIMIT:
+        raise UpdaterV2Error("signed_release_metadata_size_invalid")
+    return release, host, f"{prefix}/{release.archive_path}", metadata, compatibility
+
+
+def verify_signed_release(
+    trust_policy: Path, *, fetch: Callable[[str, str, int], bytes] = _fetch_https,
+) -> VerifiedHaRelease:
+    host, prefix, minimum, key = _distribution_policy(trust_policy, private=False)
 
     def read_signed(name: str, limit: int) -> bytes:
         path = f"{prefix}/{relative_path(name)}"
-        raw = fetch(location.netloc, path, limit)
+        raw = fetch(host, path, limit)
         if not raw or len(raw) > limit:
             raise UpdaterV2Error("signed_release_metadata_size_invalid")
-        verify_signed_bytes(key, raw, fetch(location.netloc, path + ".sig", 64), limit)
+        verify_signed_bytes(key, raw, fetch(host, path + ".sig", 64), limit)
         return raw
 
     index_raw = read_signed("index.json", INDEX_LIMIT)
@@ -161,7 +201,7 @@ def verify_signed_release(
     if len(candidate) > 32768:
         raise UpdaterV2Error("signed_release_candidate_size_invalid")
     return VerifiedHaRelease(
-        host=location.netloc, archive_path=f"{prefix}/{relative_path(release['archive_path'])}",
+        host=host, archive_path=f"{prefix}/{relative_path(release['archive_path'])}",
         index_sequence=sequence, index_sha256=sha256_bytes(index_raw), expires_at_unix=require_unexpired(expiry),
         manifest_sha256=expected_digest, predecessor_release_id=plan["from_release_id"],
         predecessor_images=images, approved_manifest=candidate, admission=admission,

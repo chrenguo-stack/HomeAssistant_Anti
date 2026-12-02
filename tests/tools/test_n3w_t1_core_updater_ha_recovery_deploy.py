@@ -249,6 +249,9 @@ def test_exact_package_installs_and_executes_self_contained_recovery(package, tm
     for name in (deploy.RECOVERY_STARTUP_UNIT, deploy.RECOVERY_RETRY_UNIT):
         unit = root / deploy.DESTINATIONS[name]
         assert "ConditionPathExists=|/var/lib/n3w-t1-core-updater/upgrade.json\n" in unit.read_text()
+    retry = (root / deploy.DESTINATIONS[deploy.RECOVERY_RETRY_UNIT]).read_text()
+    for component in ("manager", "broker"):
+        assert f"ConditionPathExists=|/var/lib/n3w-t1-core-updater/signed-releases/{component}-product-approval.json\n" in retry
     check_help = subprocess.check_output(
         (sys.executable, "-I", installed, "check-candidate-activation", "--help"), cwd=tmp_path, text=True,
     )

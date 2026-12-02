@@ -13,7 +13,7 @@ TARGET_MANIFEST_SCHEMA = "gh.n3w-t1-core-updater-target/2"
 PRODUCT_INTENT_REQUEST_SCHEMA = "gh.n3w-t1-ota-product-intent-request/1"
 PRODUCT_INTENT_SCHEMA = "gh.n3w-t1-ota-product-intent/1"
 PRODUCT_INTENT_COMPONENTS = ("manager", "broker")
-PRODUCT_INTENT_ACTIONS = ("CHECK", "PREPARE", "INSTALL")
+PRODUCT_INTENT_ACTIONS = ("CHECK", "PREPARE", "INSTALL", "UPGRADE")
 HOMEASSISTANT_COMPONENT = "homeassistant"
 HOMEASSISTANT_PLATFORM = "linux/arm64"
 
