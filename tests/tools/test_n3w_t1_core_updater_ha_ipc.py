@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,8 @@ from n3w_t1_core_updater_host import LocalHost
 from n3w_t1_core_updater_product_status import (
     PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA,
     PRODUCT_STATUS_HISTORY_SCHEMA,
+    PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA,
+    PRODUCT_STATUS_MEDIA_SCHEMA,
     PRODUCT_STATUS_REQUEST_SCHEMA,
     PRODUCT_STATUS_SCHEMA,
     read_product_status,
@@ -395,7 +398,107 @@ def test_product_status_does_not_infer_terminals_from_unstable_ledgers(tmp_path,
     assert status["components"]["broker"]["running_image_tag"] is None
 
 
-@pytest.mark.parametrize("request_schema", [PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA])
+@pytest.mark.parametrize(
+    ("fault", "presence"),
+    [
+        ("none", "OBSERVED"),
+        ("mismatch", "NOT_OBSERVED"),
+        ("duplicate", "UNKNOWN"),
+        ("cache_uninitialized", "UNKNOWN"),
+        ("timeout", "UNKNOWN"),
+        ("protected", "UNKNOWN"),
+        ("replaced", "UNKNOWN"),
+    ],
+)
+def test_product_media_presence_uses_cached_inventory_only(tmp_path, monkeypatch, fault, presence):
+    import n3w_t1_core_updater_ha_mounted_media as media
+
+    executor, resolver, store = _executor(tmp_path)
+    ready = _ready_ha(executor, store)
+    terminal = record_pre_cutover_failure_terminal({**ready, "failure_code": "ha_usb_install_revalidation_failed"})
+    store.write(terminal)
+    before = store.path.read_bytes()
+    uuid = terminal["usb_filesystem_uuid"]
+    disk_name = "/dev/fixture"
+    partition_name = "/dev/fixture1"
+    disk = {"name": disk_name, "type": "disk", "tran": "usb", "maj:min": "8:0",
+            "children": [{"name": partition_name, "type": "part", "tran": None, "maj:min": "8:1"}]}
+    if fault == "duplicate":
+        disk["children"].append({"name": "/dev/fixture2", "type": "part", "tran": None, "maj:min": "8:2"})
+    commands = []
+
+    def query(argv, *, capture_output, check, timeout):
+        commands.append(argv)
+        assert capture_output and check and 0 < timeout <= 0.25
+        if argv[0] == "lsblk":
+            assert argv == ("lsblk", "--json", "--paths", "--output", "NAME,TYPE,TRAN,MAJ:MIN")
+            return SimpleNamespace(stdout=json.dumps({"blockdevices": [disk]}).encode())
+        assert argv[:3] == ("udevadm", "info", "--query=property")
+        minor = argv[3].removeprefix("--path=/sys/dev/block/8:")
+        assert minor in ("0", "1", "2")
+        if fault == "timeout":
+            raise subprocess.TimeoutExpired(argv, timeout)
+        name = disk_name if minor == "0" else f"{disk_name}{minor}"
+        rows = [f"MAJOR=8\nMINOR={minor}\nDEVNAME={name}", "DEVTYPE=disk" if minor == "0" else "DEVTYPE=partition"]
+        if fault != "cache_uninitialized":
+            rows.append("USEC_INITIALIZED=201592")
+        if minor != "0" and fault != "mismatch":
+            rows.extend([f"ID_FS_UUID={uuid}", "ID_FS_TYPE=ext4"])
+        return SimpleNamespace(stdout="\n".join(rows).encode())
+
+    original_stat = os.stat
+
+    def stat_fixture(path, *args, **kwargs):
+        if path == partition_name:
+            assert kwargs == {"follow_symlinks": False}
+            return SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=os.makedev(8, 2 if fault == "replaced" else 1))
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(media.subprocess, "run", query)
+    monkeypatch.setattr(media.os, "stat", stat_fixture)
+    monkeypatch.setattr(media, "_protected_devices", lambda root: {"8:0"} if fault == "protected" else {"253:1"})
+    monkeypatch.setattr(LocalHost, "running_component_images", lambda self: {"homeassistant": []})
+    resolver.calls.clear()
+    dispatcher = HaUsbIpcDispatcher(executor)
+    for schema in (PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA):
+        old = json.loads(dispatcher.handle(json.dumps({"schema": schema, "operation": "status"}).encode()))
+        assert "bound_media_presence" not in old["components"]["homeassistant"]
+    assert commands == []
+
+    with store.lock():
+        payload = dispatcher.handle(json.dumps({"schema": PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA, "operation": "status"}).encode())
+    report = json.loads(payload)
+    assert report["schema"] == PRODUCT_STATUS_MEDIA_SCHEMA
+    assert report["transaction_state_available"] is True
+    assert report["components"]["homeassistant"]["transaction_status"] == "ROLLED_BACK"
+    assert report["components"]["homeassistant"]["bound_media_presence"] == presence
+    assert report["components"]["homeassistant"]["media_state"] == "EJECT_NOT_VERIFIED"
+    assert report["components"]["homeassistant"]["running"] is False
+    assert report["components"]["broker"]["bound_media_presence"] == "NOT_APPLICABLE"
+    assert report["components"]["manager"]["bound_media_presence"] == "NOT_APPLICABLE"
+    assert uuid.encode() not in payload and b"/dev/" not in payload and b"ID_FS_UUID" not in payload
+    assert store.path.read_bytes() == before
+    assert resolver.calls == []
+
+
+def test_product_discards_media_observation_if_binding_snapshot_changes(tmp_path):
+    executor, _, store = _executor(tmp_path)
+    bound = _bound_ha(executor, store)
+    store.write(bound)
+
+    def observe(uuid, state_root):
+        assert uuid == bound["usb_filesystem_uuid"] and state_root == store.root
+        store.write(start_target_preparation(bound))
+        return "OBSERVED"
+
+    report = read_product_status(V2StateStore(store.root), lambda: {}, observe_bound_media=observe)
+    assert report["transaction_state_available"] is False
+    assert report["components"]["homeassistant"]["bound_media_presence"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize(
+    "request_schema", [PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA],
+)
 def test_product_status_ipc_cannot_submit_actions(tmp_path, request_schema):
     executor, resolver, store = _executor(tmp_path)
     reply = json.loads(HaUsbIpcDispatcher(executor).handle(json.dumps({
@@ -429,6 +532,11 @@ def test_product_status_cli_reads_without_creating_ledger(tmp_path, monkeypatch,
     assert status["schema"] == PRODUCT_STATUS_HISTORY_SCHEMA
     assert status["components"]["manager"]["archive_state_available"] is True
     assert status["components"]["manager"]["archived_terminal"] is None
+    monkeypatch.setattr(startup, "observe_bound_usb_presence", lambda *_: pytest.fail("no media binding to observe"))
+    assert startup.cli(["--product-status-with-media"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert status["schema"] == PRODUCT_STATUS_MEDIA_SCHEMA
+    assert status["components"]["homeassistant"]["bound_media_presence"] == "NOT_BOUND"
     assert not store.root.exists()
 
 
@@ -637,9 +745,10 @@ raise SystemExit(startup.cli(["--serve-ipc"]))
                 assert status.installed_version == "2026.10.0"
                 queued = store.read()
                 product = client.get_product_ota_status()
-                assert product["schema"] == PRODUCT_STATUS_HISTORY_SCHEMA
+                assert product["schema"] == PRODUCT_STATUS_MEDIA_SCHEMA
                 assert product["active_component"] == "homeassistant"
                 assert product["components"]["homeassistant"]["media_state"] == "AWAITING_BINDING"
+                assert product["components"]["homeassistant"]["bound_media_presence"] == "NOT_BOUND"
                 assert store.read() == queued
                 assert queued["phase"] == U1 and queued["authorization_consumed"] is False
                 assert not (store.root / "ha-install-authority.json").exists()

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import subprocess
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from n3w_t1_core_updater_common import UpdaterError
@@ -14,6 +15,8 @@ PRODUCT_STATUS_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/1"
 PRODUCT_STATUS_SCHEMA = "gh.n3w-t1-ota-status/1"
 PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/2"
 PRODUCT_STATUS_HISTORY_SCHEMA = "gh.n3w-t1-ota-status/2"
+PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/3"
+PRODUCT_STATUS_MEDIA_SCHEMA = "gh.n3w-t1-ota-status/3"
 _COMPONENT_BY_LEDGER = {"legacy": "manager", "ha": "homeassistant", "broker": "broker"}
 _IMAGE_TAG = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}")
 
@@ -76,10 +79,14 @@ def _runtime_projection(component: str, images: list[str] | None) -> dict[str, A
 def read_product_status(
     store: V2StateStore, read_running_images: Callable[[], dict[str, list[str]]],
     *, include_history: bool = False,
+    observe_bound_media: Callable[[str, Path], str] | None = None,
 ) -> dict[str, Any]:
     """Project public state without a writer lock, service actions or acceptance probes."""
+    include_history = include_history or observe_bound_media is not None
+    media_presence = "UNKNOWN"
     try:
         before = store.read_transaction_snapshot()
+        active, components = _ledger_projection(*before)
     except (UpdaterV2Error, OSError, TypeError, ValueError):
         before = None
 
@@ -87,6 +94,19 @@ def read_product_status(
         images = read_running_images()
     except (UpdaterError, OSError, ValueError, subprocess.SubprocessError):
         images = {}
+
+    if observe_bound_media is not None and before is not None and components["homeassistant"]["media_state"] != "UNKNOWN":
+        ha = before[0]["ha"]
+        uuid = ha.get("usb_filesystem_uuid") if ha is not None else None
+        if uuid is None:
+            media_presence = "NOT_BOUND"
+        else:
+            try:
+                observation = observe_bound_media(uuid, store.root)
+                if observation in ("OBSERVED", "NOT_OBSERVED"):
+                    media_presence = observation
+            except (UpdaterV2Error, OSError, TypeError, ValueError, RecursionError, subprocess.SubprocessError):
+                pass
 
     history = {}
     if include_history:
@@ -98,11 +118,11 @@ def read_product_status(
     try:
         if before is None or before != store.read_transaction_snapshot():
             raise UpdaterV2Error("ota_transaction_snapshot_unavailable")
-        active, components = _ledger_projection(*before)
         available = True
     except (UpdaterV2Error, OSError, TypeError, ValueError):
         active = None
         available = False
+        media_presence = "UNKNOWN"
         components = {
             component: {
                 "transaction_status": "UNKNOWN",
@@ -121,8 +141,13 @@ def read_product_status(
             status["archived_terminal"] = (
                 {"transaction_status": terminal[0], "phase": terminal[1]} if terminal else None
             )
+        if observe_bound_media is not None:
+            status["bound_media_presence"] = media_presence if component == "homeassistant" else "NOT_APPLICABLE"
+    schema = PRODUCT_STATUS_HISTORY_SCHEMA if include_history else PRODUCT_STATUS_SCHEMA
+    if observe_bound_media is not None:
+        schema = PRODUCT_STATUS_MEDIA_SCHEMA
     return {
-        "schema": PRODUCT_STATUS_HISTORY_SCHEMA if include_history else PRODUCT_STATUS_SCHEMA,
+        "schema": schema,
         "transaction_state_available": available,
         "active_component": active,
         "components": components,

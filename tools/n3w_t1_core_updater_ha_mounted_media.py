@@ -5,10 +5,12 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -27,6 +29,7 @@ from n3w_t1_core_updater_ha_usb_media import (
     USB_MEASURED_USABLE_CAPACITY_MIN_BYTES,
     UsbCapacityReport,
     require_same_filesystem_uuid,
+    validate_filesystem_uuid,
 )
 from n3w_t1_core_updater_ha_usb_state import (
     HA_DATA_RESTORE_PHASES,
@@ -73,9 +76,9 @@ def _exchange_directories(first_parent: int, first: str, second_parent: int, sec
         raise OSError(ctypes.get_errno(), "HA data directory exchange failed")
 
 
-def _command_json(*argv: str) -> dict[str, Any]:
+def _command_json(*argv: str, timeout: float = 10) -> dict[str, Any]:
     try:
-        result = subprocess.run(argv, capture_output=True, check=True, timeout=10)
+        result = subprocess.run(argv, capture_output=True, check=True, timeout=timeout)
         value = json.loads(result.stdout)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         raise UpdaterV2Error("ha_usb_mount_identity_unavailable") from error
@@ -120,7 +123,12 @@ def _bound_usb_device(expected_uuid: str, protected: set[str]) -> dict[str, Any]
     ).get("blockdevices")
     if not isinstance(devices, list):
         raise UpdaterV2Error("ha_usb_device_inventory_invalid")
-    inventory = list(_usb_devices(devices))
+    return _select_bound_usb_device(expected_uuid, protected, list(_usb_devices(devices)))
+
+
+def _select_bound_usb_device(
+    expected_uuid: str, protected: set[str], inventory: list[tuple[dict[str, Any], bool, str | None]],
+) -> dict[str, Any] | None:
     matching = [
         (row, is_usb, disk)
         for row, is_usb, disk in inventory
@@ -139,6 +147,66 @@ def _bound_usb_device(expected_uuid: str, protected: set[str]) -> dict[str, Any]
     ):
         raise UpdaterV2Error("ha_usb_original_mount_device_mismatch")
     return row
+
+
+def _cached_block_properties(device: str, *, timeout: float) -> dict[str, str]:
+    if timeout <= 0 or re.fullmatch(r"[0-9]{1,7}:[0-9]{1,7}", device) is None:
+        raise UpdaterV2Error("ha_usb_device_inventory_unavailable")
+    result = subprocess.run(
+        ("udevadm", "info", "--query=property", f"--path=/sys/dev/block/{device}"),
+        capture_output=True, check=True, timeout=timeout,
+    )
+    properties = {}
+    for line in result.stdout.decode("utf-8").splitlines():
+        key, separator, value = line.partition("=")
+        if not separator or not key or key in properties:
+            raise UpdaterV2Error("ha_usb_device_inventory_invalid")
+        properties[key] = value
+    if (
+        f"{properties.get('MAJOR')}:{properties.get('MINOR')}" != device
+        or not properties.get("USEC_INITIALIZED", "").isascii()
+        or not properties.get("USEC_INITIALIZED", "").isdecimal()
+    ):
+        raise UpdaterV2Error("ha_usb_device_inventory_unavailable")
+    return properties
+
+
+def observe_bound_usb_presence(expected_uuid: str, internal_storage: Path) -> str:
+    """Match the bound filesystem against host inventory and cached udev metadata."""
+    expected_uuid = validate_filesystem_uuid(expected_uuid)
+    budget = 0.25
+    deadline = time.monotonic() + budget
+    # Request only topology from lsblk. Filesystem columns can cause raw device probes.
+    devices = _command_json(
+        "lsblk", "--json", "--paths", "--output", "NAME,TYPE,TRAN,MAJ:MIN", timeout=budget,
+    ).get("blockdevices")
+    if not isinstance(devices, list):
+        raise UpdaterV2Error("ha_usb_device_inventory_invalid")
+    inventory = list(_usb_devices(devices))
+    for row, is_usb, _ in inventory:
+        if not is_usb or row.get("type") not in {"disk", "part"}:
+            continue
+        device = row.get("maj:min")
+        if not isinstance(device, str):
+            raise UpdaterV2Error("ha_usb_device_inventory_invalid")
+        properties = _cached_block_properties(device, timeout=deadline - time.monotonic())
+        if (
+            properties.get("DEVTYPE") != {"disk": "disk", "part": "partition"}[row["type"]]
+            or not isinstance(row.get("name"), str)
+            or properties.get("DEVNAME") != row["name"]
+        ):
+            raise UpdaterV2Error("ha_usb_device_inventory_invalid")
+        row.update(uuid=properties.get("ID_FS_UUID"), fstype=properties.get("ID_FS_TYPE"))
+    matched = _select_bound_usb_device(expected_uuid, _protected_devices(internal_storage), inventory)
+    if matched is None:
+        return "NOT_OBSERVED"
+    name = matched.get("name")
+    if matched.get("fstype") != USB_FILESYSTEM or not isinstance(name, str) or Path(name).parent != Path("/dev"):
+        raise UpdaterV2Error("ha_usb_device_inventory_invalid")
+    metadata = os.stat(name, follow_symlinks=False)
+    if not stat.S_ISBLK(metadata.st_mode) or _device_number(metadata.st_rdev) != matched["maj:min"]:
+        raise UpdaterV2Error("ha_usb_device_inventory_invalid")
+    return "OBSERVED"
 
 
 def _mount_device(

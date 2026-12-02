@@ -11,6 +11,8 @@ import pytest
 from greenhouse_manager.runtime.t1_ota_ipc import (
     PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA,
     PRODUCT_STATUS_HISTORY_SCHEMA,
+    PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA,
+    PRODUCT_STATUS_MEDIA_SCHEMA,
     PRODUCT_STATUS_REQUEST_SCHEMA,
     PRODUCT_STATUS_SCHEMA,
     REQUEST_SCHEMA,
@@ -92,15 +94,17 @@ def test_bridge_status_uses_exact_narrow_schema(tmp_path: Path) -> None:
     assert captured == [{"schema": REQUEST_SCHEMA, "operation": VERSIONED_STATUS_OPERATION}]
 
 
-def _product_status(*, history: bool = True) -> dict[str, Any]:
+def _product_status(schema: str = PRODUCT_STATUS_MEDIA_SCHEMA) -> dict[str, Any]:
     component = {
         "transaction_status": "IDLE", "phase": None, "recovery_required": False,
         "media_state": "NOT_APPLICABLE", "running": None, "running_image_tag": None,
     }
-    if history:
+    if schema != PRODUCT_STATUS_SCHEMA:
         component.update(archive_state_available=True, archived_terminal=None)
-    return {
-        "schema": PRODUCT_STATUS_HISTORY_SCHEMA if history else PRODUCT_STATUS_SCHEMA,
+    if schema == PRODUCT_STATUS_MEDIA_SCHEMA:
+        component["bound_media_presence"] = "NOT_APPLICABLE"
+    response = {
+        "schema": schema,
         "transaction_state_available": True,
         "active_component": "broker",
         "components": {
@@ -112,6 +116,9 @@ def _product_status(*, history: bool = True) -> dict[str, Any]:
                        "recovery_required": True, "running": False},
         },
     }
+    if schema == PRODUCT_STATUS_MEDIA_SCHEMA:
+        response["components"]["homeassistant"]["bound_media_presence"] = "OBSERVED"
+    return response
 
 
 def test_bridge_reads_product_status_through_separate_schema(tmp_path):
@@ -124,31 +131,36 @@ def test_bridge_reads_product_status_through_separate_schema(tmp_path):
     thread = _serve_once(path, response, captured)
     assert UnixSocketOtaBridge(path).get_product_ota_status() == response
     thread.join(2)
-    assert captured == [{"schema": PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, "operation": "status"}]
+    assert captured == [{"schema": PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA, "operation": "status"}]
 
 
-def test_bridge_falls_back_to_product_status_v1_for_older_host(tmp_path, monkeypatch):
+@pytest.mark.parametrize("version", [1, 2])
+def test_bridge_falls_back_to_supported_product_status_for_older_host(tmp_path, monkeypatch, version):
     bridge = UnixSocketOtaBridge(tmp_path / "ota.sock")
     captured = []
-    legacy = _product_status(history=False)
+    legacy = _product_status(PRODUCT_STATUS_SCHEMA if version == 1 else PRODUCT_STATUS_HISTORY_SCHEMA)
+    older_request = PRODUCT_STATUS_REQUEST_SCHEMA if version == 1 else PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA
 
     def exchange(request):
         captured.append(request)
-        if request["schema"] == PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA:
+        if request["schema"] != older_request:
             return _response(phase="ERROR", accepted=False, code="ha_ota_ipc_request_invalid")
         return legacy
 
     monkeypatch.setattr(bridge, "_exchange", exchange)
     assert bridge.get_product_ota_status() == legacy
-    assert captured == [
+    requests = [
+        {"schema": PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA, "operation": "status"},
         {"schema": PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, "operation": "status"},
         {"schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status"},
     ]
+    assert captured == requests[:4 - version]
 
 
 @pytest.mark.parametrize(
     "fault", ["legacy", "private_field", "bad_tag", "active_mismatch", "unavailable_terminal",
-              "archive_unavailable", "archive_active", "archive_private_field"],
+              "archive_unavailable", "archive_active", "archive_private_field",
+              "eject_claim", "presence_wrong_component"],
 )
 def test_bridge_does_not_publish_malformed_or_legacy_product_status(tmp_path, fault):
     path = tmp_path / "ota.sock"
@@ -169,10 +181,14 @@ def test_bridge_does_not_publish_malformed_or_legacy_product_status(tmp_path, fa
                       archived_terminal={"transaction_status": "COMMITTED", "phase": "B10A_COMMITTED"})
     elif fault == "archive_active":
         broker["archived_terminal"] = {"transaction_status": "ACTIVE", "phase": "B9_ROLLING_BACK"}
-    else:
+    elif fault == "archive_private_field":
         broker["archived_terminal"] = {
             "transaction_status": "COMMITTED", "phase": "B10A_COMMITTED", "private_field": "/var/test-only",
         }
+    elif fault == "eject_claim":
+        response["components"]["homeassistant"]["bound_media_presence"] = "SAFE_TO_EJECT"
+    else:
+        broker["bound_media_presence"] = "OBSERVED"
     thread = _serve_once(path, response, [])
     with pytest.raises(OtaControlError, match="ota_product_status_invalid"):
         UnixSocketOtaBridge(path).get_product_ota_status()
@@ -187,6 +203,7 @@ def test_bridge_keeps_runtime_observation_when_ledger_status_is_unknown(tmp_path
         record.update(transaction_status="UNKNOWN", phase=None, recovery_required=None)
         if name == "homeassistant":
             record["media_state"] = "UNKNOWN"
+            record["bound_media_presence"] = "UNKNOWN"
     thread = _serve_once(path, response, [])
     assert UnixSocketOtaBridge(path).get_product_ota_status() == response
     thread.join(2)

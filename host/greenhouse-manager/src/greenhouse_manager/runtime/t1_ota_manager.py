@@ -79,6 +79,7 @@ class ProductComponentStatus(TypedDict):
     running_image_tag: str | None
     archive_state_available: NotRequired[bool]
     archived_terminal: NotRequired[ProductArchivedTerminal | None]
+    bound_media_presence: NotRequired[str]
 
 
 class ProductOtaStatus(TypedDict):

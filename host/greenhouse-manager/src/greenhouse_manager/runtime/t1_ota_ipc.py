@@ -22,6 +22,8 @@ PRODUCT_STATUS_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/1"
 PRODUCT_STATUS_SCHEMA = "gh.n3w-t1-ota-status/1"
 PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/2"
 PRODUCT_STATUS_HISTORY_SCHEMA = "gh.n3w-t1-ota-status/2"
+PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/3"
+PRODUCT_STATUS_MEDIA_SCHEMA = "gh.n3w-t1-ota-status/3"
 MAX_FRAME_BYTES = 8192
 MAX_MANIFEST_BYTES = 65536
 DEFAULT_TIMEOUT_S = 2.0
@@ -75,9 +77,12 @@ def _validate_product_status(response: object, schema: str) -> ProductOtaStatus:
     fields = {
         "transaction_status", "phase", "recovery_required", "media_state", "running", "running_image_tag",
     }
-    with_history = schema == PRODUCT_STATUS_HISTORY_SCHEMA
+    with_history = schema in (PRODUCT_STATUS_HISTORY_SCHEMA, PRODUCT_STATUS_MEDIA_SCHEMA)
     if with_history:
         fields.update({"archive_state_available", "archived_terminal"})
+    with_media = schema == PRODUCT_STATUS_MEDIA_SCHEMA
+    if with_media:
+        fields.add("bound_media_presence")
     active = []
     for name, component in components.items():
         if not isinstance(component, dict) or set(component) != fields:
@@ -109,6 +114,18 @@ def _validate_product_status(response: object, schema: str) -> ProductOtaStatus:
             raise OtaControlError(error)
         if status in _ACTIVE_STATUSES:
             active.append(name)
+        if with_media:
+            presence = component["bound_media_presence"]
+            if name != "homeassistant":
+                observed_states = ("NOT_APPLICABLE",)
+            elif not available or media == "UNKNOWN":
+                observed_states = ("UNKNOWN",)
+            elif media in ("NOT_REQUESTED", "AWAITING_BINDING"):
+                observed_states = ("NOT_BOUND",)
+            else:
+                observed_states = ("OBSERVED", "NOT_OBSERVED", "NOT_BOUND", "UNKNOWN")
+            if presence not in observed_states:
+                raise OtaControlError(error)
     if len(active) > 1 or response["active_component"] != next(iter(active), None):
         raise OtaControlError(error)
     return cast(ProductOtaStatus, response)
@@ -295,13 +312,18 @@ class UnixSocketOtaBridge:
         return self._request({"schema": REQUEST_SCHEMA, "operation": "status"})
 
     def get_product_ota_status(self) -> ProductOtaStatus:
-        response = self._exchange({"schema": PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, "operation": "status"})
-        if (
-            isinstance(response, dict)
-            and response.get("schema") == RESPONSE_SCHEMA
-            and response.get("accepted") is False
-            and response.get("code") == "ha_ota_ipc_request_invalid"
+        for request_schema, response_schema in (
+            (PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA, PRODUCT_STATUS_MEDIA_SCHEMA),
+            (PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, PRODUCT_STATUS_HISTORY_SCHEMA),
+            (PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_SCHEMA),
         ):
-            response = self._exchange({"schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status"})
-            return _validate_product_status(response, PRODUCT_STATUS_SCHEMA)
-        return _validate_product_status(response, PRODUCT_STATUS_HISTORY_SCHEMA)
+            response = self._exchange({"schema": request_schema, "operation": "status"})
+            if (
+                isinstance(response, dict)
+                and response.get("schema") == RESPONSE_SCHEMA
+                and response.get("accepted") is False
+                and response.get("code") == "ha_ota_ipc_request_invalid"
+            ):
+                continue
+            return _validate_product_status(response, response_schema)
+        raise OtaControlError("ota_product_status_invalid")
