@@ -84,6 +84,12 @@ def test_update_and_prepare_discovery_are_separate_before_prepare() -> None:
     assert '"action":"PREPARE"' in prepare.payload["payload_press"]
     assert update.retain is True
     assert prepare.retain is True
+    system = messages["homeassistant/sensor/n3w_t1_system_ota/config"]
+    assert system.payload["state_topic"] == system.payload["json_attributes_topic"] == (
+        "gh/v1/system-001/state/t1/homeassistant/ota/attributes"
+    )
+    assert "command_topic" not in system.payload
+    assert "product_ota_status" in system.payload["json_attributes_template"]
 
 
 def test_install_command_appears_only_when_ready_to_install() -> None:

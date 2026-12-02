@@ -225,10 +225,12 @@ class LocalApprovedHaRelease:
 
     def __init__(
         self, pin: Path, manifest: Path, read_current: Callable[[], dict[str, Any]],
+        *, require_signed: bool = False,
     ) -> None:
         self.pin = pin
         self.manifest = manifest
         self.read_current = read_current
+        self.require_signed = require_signed
 
     def resolve_homeassistant_release(self, release_identity: str) -> HostOtaAdmission:
         fields = {"schema", "manifest_sha256", "predecessor_image_id", "expires_at_unix"}
@@ -253,6 +255,8 @@ class LocalApprovedHaRelease:
                 or pin["signed_index"] != read_signed_index(self.pin.with_name(SIGNED_INDEX_STATE))
             ):
                 raise UpdaterV2Error("ha_ota_ipc_signed_release_pin_invalid")
+            if self.require_signed and "signed_index" not in pin:
+                raise UpdaterV2Error("ha_ota_ipc_signed_release_pin_required")
             raw = read_local_release_input(self.manifest, limit=32768, private=False)
             if pin["manifest_sha256"] != sha256_bytes(raw):
                 raise UpdaterV2Error("ha_ota_ipc_release_digest_mismatch")
@@ -284,7 +288,7 @@ class HaUsbIpcExecutor:
         self.admission_resolver = admission_resolver
         self.install_ready = install_ready
 
-    def _resolve(self, release_identity: str) -> HostOtaAdmission:
+    def check_release(self, release_identity: str) -> HostOtaAdmission:
         if _RELEASE_RE.fullmatch(release_identity) is None:
             raise UpdaterV2Error("ha_ota_ipc_release_invalid")
         admission = self.admission_resolver.resolve_homeassistant_release(
@@ -387,7 +391,7 @@ class HaUsbIpcExecutor:
         if action not in {"PREPARE", "INSTALL"}:
             raise UpdaterV2Error("ha_ota_ipc_action_invalid")
         with self.store.lock():
-            admission = self._resolve(release_identity)
+            admission = self.check_release(release_identity)
             if action == "PREPARE":
                 current = self.store.read()
                 created_at = None

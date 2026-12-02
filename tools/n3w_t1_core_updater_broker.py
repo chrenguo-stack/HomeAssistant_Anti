@@ -308,32 +308,52 @@ class BrokerOtaEngine:
                 return rejected_broker_prepare(error)
             raise
 
+    def _check_prepare_inputs(
+        self, target: ComponentTarget, baseline: UpgradeBaseline, tar_path: Path,
+    ) -> tuple[dict[str, Any], str, dict[str, Any], str | None]:
+        if target.component != "broker":
+            raise UpdaterV2Error("broker_component_required")
+        if tar_path.is_symlink() or not tar_path.is_file():
+            raise UpdaterV2Error("broker_target_tar_invalid")
+        adapter = adapter_for("broker")
+        pre = self.host.inspect_v2()
+        self.host.assert_mutation_safe("broker")
+        self.host.assert_component_upgradeable("broker")
+        pre_policy = self.policy.capture()
+        self.policy.validate_pre("broker", pre_policy)
+        self._validate_baseline(baseline, pre, pre_policy)
+
+        predecessor = adapter.current_binding(pre)
+        if predecessor != target.expected_predecessor_image_ref:
+            raise UpdaterV2Error("target_predecessor_mismatch")
+        predecessor_id = self.host.image_id(predecessor)
+        if predecessor_id != pre["runtime"]["broker"]["image_id"]:
+            raise UpdaterV2Error("predecessor_image_authority_drift")
+
+        baseline_sha = sha256_bytes(canonical(baseline.public()))
+        signed_binding = self._verify_signed_prepare(target, baseline_sha, pre, tar_path)
+        target_prestate = self.host.image_id(target.target_image_ref)
+        if target_prestate is not None and self.host.verify_image_archive(
+            target.target_image_ref, tar_path, target.target_archive_sha256,
+        ) != target_prestate:
+            raise UpdaterV2Error("signed_release_target_image_conflict")
+        return pre, baseline_sha, signed_binding, target_prestate
+
+    def check_candidate(self, target: ComponentTarget, baseline: UpgradeBaseline, tar_path: Path) -> str:
+        """Recheck a selected candidate without creating or staging a transaction."""
+        _, _, signed_binding, _ = self._check_prepare_inputs(target, baseline, tar_path)
+        return signed_binding["signed_release"]["release_id"]
+
     def _prepare_locked(
         self, target: ComponentTarget, baseline: UpgradeBaseline, tar_path: Path, max_acceptance_attempts: int,
     ) -> dict[str, Any]:
         try:
+            pre, baseline_sha, signed_binding, target_prestate = self._check_prepare_inputs(
+                target, baseline, tar_path,
+            )
             adapter = adapter_for("broker")
-            pre = self.host.inspect_v2()
-            self.host.assert_mutation_safe("broker")
-            self.host.assert_component_upgradeable("broker")
-            pre_policy = self.policy.capture()
-            self.policy.validate_pre("broker", pre_policy)
-            self._validate_baseline(baseline, pre, pre_policy)
-
-            predecessor = adapter.current_binding(pre)
-            if predecessor != target.expected_predecessor_image_ref:
-                raise UpdaterV2Error("target_predecessor_mismatch")
-            predecessor_id = self.host.image_id(predecessor)
-            if predecessor_id != pre["runtime"]["broker"]["image_id"]:
-                raise UpdaterV2Error("predecessor_image_authority_drift")
-
-            baseline_sha = sha256_bytes(canonical(baseline.public()))
-            signed_binding = self._verify_signed_prepare(target, baseline_sha, pre, tar_path)
-            target_prestate = self.host.image_id(target.target_image_ref)
-            if target_prestate is not None and self.host.verify_image_archive(
-                target.target_image_ref, tar_path, target.target_archive_sha256,
-            ) != target_prestate:
-                raise UpdaterV2Error("signed_release_target_image_conflict")
+            predecessor = target.expected_predecessor_image_ref
+            predecessor_id = pre["runtime"]["broker"]["image_id"]
             pre_volumes = list(self.host.docker_volume_names())
             tx = new_broker_transaction(
                 predecessor_image=predecessor,
@@ -412,6 +432,7 @@ class BrokerOtaEngine:
         *,
         authorization_id: str,
         confirmation: str,
+        expected_transaction_id: str | None = None,
     ) -> dict[str, Any]:
         """Install prepared Broker (B3 -> B4 -> B5 -> B6 -> B7 -> B8 -> B10A/B10B)."""
         self._require_root_if_enforced()
@@ -424,6 +445,8 @@ class BrokerOtaEngine:
             tx = self.store.read()
             if tx is None or tx["phase"] != B3 or tx["status"] != "ACTIVE":
                 raise UpdaterV2Error("broker_ready_to_install_required")
+            if expected_transaction_id is not None and tx["transaction_id_sha256"] != expected_transaction_id:
+                raise UpdaterV2Error("broker_install_transaction_changed")
             if tx["authorization_consumed"] or tx["authorization_claimed"]:
                 raise UpdaterV2Error("broker_authorization_already_used")
 

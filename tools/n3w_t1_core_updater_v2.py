@@ -391,6 +391,7 @@ class MultiComponentCoreUpdater:
         *,
         authorization_id: str,
         confirmation: str,
+        expected_release_id: str | None = None,
     ) -> dict[str, Any]:
         self._require_manager_target(target)
         if os.geteuid() != 0:
@@ -406,6 +407,7 @@ class MultiComponentCoreUpdater:
                     baseline,
                     tar_path,
                     authorization_id=authorization_id,
+                    expected_release_id=expected_release_id,
                 )
             finally:
                 self.host.release_component_guard()
@@ -434,6 +436,7 @@ class MultiComponentCoreUpdater:
         tar_path: Path,
         *,
         authorization_id: str,
+        expected_release_id: str | None = None,
     ) -> dict[str, Any]:
         if sha256_file(tar_path) != target.target_archive_sha256:
             raise UpdaterV2Error("target_archive_sha256_mismatch")
@@ -466,6 +469,8 @@ class MultiComponentCoreUpdater:
             authorization_sha=authorization_sha, predecessor_available=predecessor_id is not None,
             target_present=target_prestate is not None,
         )
+        if expected_release_id is not None and release_pin.release_id != expected_release_id:
+            raise UpdaterV2Error("manager_install_release_changed")
         if target_prestate is not None and self.host.verify_image_archive(
             target.target_image_ref, tar_path, target.target_archive_sha256,
         ) != target_prestate:

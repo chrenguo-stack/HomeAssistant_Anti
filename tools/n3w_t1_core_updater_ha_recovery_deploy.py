@@ -109,6 +109,7 @@ MODULES = (
     "n3w_t1_core_updater_host",
     "n3w_t1_core_updater_manager_data",
     "n3w_t1_core_updater_product_status",
+    "n3w_t1_core_updater_product_entry",
     "n3w_t1_core_updater_release_contract",
     "n3w_t1_core_updater_signed_release",
     "n3w_t1_core_updater_v2",
@@ -824,6 +825,10 @@ def install(package: Path, expected: str, *, root: Path = Path("/"), systemctl=_
 
 def bundle_main() -> int:
     action = sys.argv[1:2]
+    if action == ["product-update"]:
+        from n3w_t1_core_updater_product_entry import cli
+
+        return cli(sys.argv[2:])
     if action not in (
         ["install"], ["check-candidate-activation"], ["activate-candidate-runtime"],
         ["materialize-candidate"], ["check-signed-release"], ["materialize-signed-candidate"],

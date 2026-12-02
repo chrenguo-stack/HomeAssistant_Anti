@@ -71,6 +71,142 @@ class Systemd:
         return ""
 
 
+@pytest.mark.parametrize("component", ["manager", "homeassistant", "broker"])
+@pytest.mark.parametrize("action", ["check", "prepare", "install", "status"])
+def test_bundle_product_entry_delegates_a_single_component(component, action, tmp_path, monkeypatch, capsys):
+    import n3w_t1_core_updater_product_entry as entry
+
+    root = tmp_path / "private-state"
+    state = SimpleNamespace(root=root)
+    host = SimpleNamespace(
+        running_component_images=lambda: pytest.fail("runtime must be simulated"),
+        image_storage_available_bytes=lambda: 10_000,
+    )
+    target = SimpleNamespace(
+        component=component, expected_predecessor_image_ref="candidate:old", target_image_ref="candidate:new",
+    )
+    baseline = SimpleNamespace(public=lambda: {"test": "baseline"})
+    component_archive = root / "signed-releases" / component / "archive.tar"
+    authorization_id = "private-synthetic-authorization"
+    candidate_id = "a" * 64 if component != "homeassistant" else "homeassistant-2026.10.4"
+    transaction_id = "b" * 64
+    confirmation = entry.APPLY_CONFIRMATION_V2
+    calls = []
+
+    def load_target(path):
+        assert path == Path("target.json") and action in ("check", "prepare", "install")
+        return target
+
+    def load_baseline(path):
+        assert path == Path("baseline.json")
+        return baseline
+
+    def broker_result(value):
+        return {"status": value, "phase": "B3", "transaction_id_sha256": transaction_id, "error_code": None}
+
+    def broker(*, host, store):
+        assert component == "broker" and store.root == root
+        return SimpleNamespace(
+            check_candidate=lambda *inputs: calls.append(("broker-check", *inputs)) or candidate_id,
+            prepare=lambda *inputs: calls.append(("broker-prepare", *inputs)) or broker_result("ACTIVE"),
+            install=lambda **options: calls.append(("broker-install", options)) or broker_result("COMMITTED"),
+        )
+
+    def manager(runtime, store):
+        assert runtime is host and store is state and component == "manager"
+        return SimpleNamespace(
+            plan=lambda *inputs: {"current": {"image": "candidate:old"}, "target_image_prestate": "ABSENT"},
+            apply=lambda *inputs, **options: calls.append(("manager-install", *inputs, options))
+            or {"status": "PASS", "transaction_status": "COMMITTED"},
+        )
+
+    def verify_candidate(proposed, archive, enough):
+        assert proposed is target and archive == component_archive and enough(10)
+        calls.append(("manager-verified",))
+        return SimpleNamespace(pin=SimpleNamespace(release_id=candidate_id))
+
+    def resolver(*_args, require_signed):
+        assert component == "homeassistant" and require_signed is True
+        return object()
+
+    def ha_executor(**_options):
+        return SimpleNamespace(
+            check_release=lambda identity: calls.append(("ha-check", identity)) or SimpleNamespace(
+                current_image_ref="candidate:old", target_image_ref="candidate:new",
+            ),
+            submit=lambda verb, identity: calls.append(("ha-intent", verb, identity)) or {"phase": "QUEUED"},
+        )
+
+    monkeypatch.setattr(entry.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(entry, "V2StateStore", lambda: state)
+    monkeypatch.setattr(entry, "LocalHaPredecessorRuntime", lambda: host)
+    monkeypatch.setattr(entry, "BrokerStateStore", lambda path: SimpleNamespace(root=path))
+    monkeypatch.setattr(entry, "BrokerOtaEngine", broker)
+    monkeypatch.setattr(entry, "MultiComponentCoreUpdater", manager)
+    monkeypatch.setattr(entry.ComponentTarget, "load", load_target)
+    monkeypatch.setattr(entry.UpgradeBaseline, "load", load_baseline)
+    monkeypatch.setattr(host, "inspect_v2", lambda: {}, raising=False)
+    monkeypatch.setattr(entry.LocalComponentInstall, "read", lambda *_: SimpleNamespace(verify_prepare=verify_candidate))
+    monkeypatch.setattr(entry, "LocalApprovedHaRelease", resolver)
+    monkeypatch.setattr(entry, "HaUsbIpcExecutor", ha_executor)
+    monkeypatch.setattr(entry, "read_product_status", lambda *_args, **_kwargs: {
+        "active_component": "broker", "transaction_state_available": True,
+        "components": {component: {"transaction_status": "IDLE"}},
+    })
+    args = ["ha-recovery.pyz", "product-update", component, action]
+    if action != "status":
+        if component == "homeassistant":
+            args += ["--release-id", candidate_id]
+        elif component == "manager" or action != "install":
+            args += ["--target-manifest", "target.json", "--baseline-manifest", "baseline.json"]
+        if action == "install":
+            args += ["--confirmation", confirmation]
+            if component != "homeassistant":
+                args += ["--authorization-id", authorization_id]
+                args += ["--transaction-id", transaction_id] if component == "broker" else ["--release-id", candidate_id]
+    monkeypatch.setattr(sys, "argv", args)
+    assert deploy.bundle_main() == 0
+    output = capsys.readouterr().out
+    result = json.loads(output)
+    assert result["component"] == component and result["action"] == action
+    assert authorization_id not in output
+    if action == "status":
+        assert calls == [] and result["status"] == "OBSERVATION"
+    elif component == "homeassistant":
+        assert calls == ([("ha-check", candidate_id)] if action == "check" else [
+            ("ha-intent", action.upper(), candidate_id),
+        ])
+        assert result["usb_required"] is True
+    elif component == "broker" and action == "install":
+        assert calls == [("broker-install", {
+            "authorization_id": authorization_id, "confirmation": confirmation,
+            "expected_transaction_id": transaction_id,
+        })]
+    elif component == "broker":
+        assert calls == [(f"broker-{action}", target, baseline, component_archive)]
+    elif action == "install":
+        assert calls == [("manager-install", target, baseline, component_archive, {
+            "authorization_id": authorization_id, "confirmation": confirmation,
+            "expected_release_id": candidate_id,
+        })]
+    else:
+        assert calls == [("manager-verified",)]
+
+
+def test_product_entry_rejects_multi_component_and_foreign_manifest(monkeypatch, capsys):
+    import n3w_t1_core_updater_product_entry as entry
+
+    monkeypatch.setattr(entry.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(entry, "LocalHaPredecessorRuntime", SimpleNamespace)
+    with pytest.raises(SystemExit) as error:
+        entry.cli(["manager", "broker", "install"])
+    assert error.value.code == 2
+    monkeypatch.setattr(entry.ComponentTarget, "load", lambda _: SimpleNamespace(component="broker"))
+    monkeypatch.setattr(entry.UpgradeBaseline, "load", lambda _: pytest.fail("cross-component candidate"))
+    assert entry.cli(["manager", "prepare", "--target-manifest", "target", "--baseline-manifest", "baseline"]) == 2
+    assert json.loads(capsys.readouterr().out)["reason"] == "product_update_component_mismatch"
+
+
 def test_exact_package_installs_and_executes_self_contained_recovery(package, tmp_path):
     staged, digest, head = package
     assert deploy.build(REPO, head, tmp_path / "repeated-build") == digest
@@ -102,6 +238,10 @@ def test_exact_package_installs_and_executes_self_contained_recovery(package, tm
     assert "--maintenance-submit-approved-release" in stdout and "--release-identity" in stdout
     assert "--retire-precutover-failure" in stdout
     assert "--product-status" in stdout
+    product_help = subprocess.check_output(
+        (sys.executable, "-I", installed, "product-update", "--help"), cwd=tmp_path, text=True,
+    )
+    assert "{manager,homeassistant,broker}" in product_help
     capability = subprocess.check_output(
         (sys.executable, "-I", installed, "--manager-recovery-capability"), cwd=tmp_path, text=True,
     )

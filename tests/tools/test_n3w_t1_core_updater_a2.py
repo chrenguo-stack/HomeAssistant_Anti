@@ -935,6 +935,22 @@ def test_apply_mutates_only_target_binding(
     )
 
 
+def test_product_manager_install_rejects_a_superseded_release_before_claim(tmp_path, monkeypatch):
+    monkeypatch.setattr(core.os, "geteuid", lambda: 0)
+    path = tmp_path / "archive.tar"
+    path.write_bytes(b"manager-image")
+    host = FakeHost()
+    store = V2StateStore(tmp_path / "state")
+    updater = core.MultiComponentCoreUpdater(host, store, FakePolicy())
+    with pytest.raises(UpdaterV2Error, match="manager_install_release_changed"):
+        updater.apply(
+            target("manager", hashlib.sha256(path.read_bytes()).hexdigest()), baseline(), path,
+            authorization_id="N3W_T1_CORE_UPDATER_MANAGER_STALE_SELECTION",
+            confirmation=APPLY_CONFIRMATION_V2, expected_release_id="f" * 64,
+        )
+    assert store.read() is None and host.bindings == OLD and host.events == ["release-guard"]
+
+
 def test_explicit_rollback_refuses_committed_component(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(core.os, "geteuid", lambda: 0)
     archive = tmp_path / "manager.tar"

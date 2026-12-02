@@ -56,6 +56,10 @@ class HomeAssistantUpdateSurface:
     def prepare_discovery_topic(self) -> str:
         return f"{self.prefix}/button/n3w_t1_homeassistant_prepare/config"
 
+    @property
+    def product_discovery_topic(self) -> str:
+        return f"{self.prefix}/sensor/n3w_t1_system_ota/config"
+
     def _device_info(self) -> dict[str, Any]:
         return {
             "identifiers": [f"gh_{self.system_id}_t1"],
@@ -119,6 +123,28 @@ class HomeAssistantUpdateSurface:
             "retain": False,
         }
 
+    def _product_discovery(self) -> dict[str, Any]:
+        topic = t1_homeassistant_ota_attributes_topic(self.system_id)
+        return {
+            "name": "系统更新状态",
+            "unique_id": f"n3w_{self.system_id}_t1_system_ota",
+            "device": self._device_info(),
+            "origin": self._origin(),
+            "state_topic": topic,
+            "value_template": (
+                "{% set status = value_json.product_ota_status %}"
+                "{% if not status or not status.transaction_state_available %}状态不可用"
+                "{% elif not status.active_component %}空闲"
+                "{% else %}"
+                "{{ {'manager':'Manager','homeassistant':'Home Assistant',"
+                "'broker':'Broker'}[status.active_component] }}"
+                "{% endif %}"
+            ),
+            "json_attributes_topic": topic,
+            "json_attributes_template": "{{ (value_json.product_ota_status or {}) | tojson }}",
+            "qos": 1,
+        }
+
     @staticmethod
     def _state_payload(status: OtaStatus) -> dict[str, Any]:
         return {
@@ -163,7 +189,13 @@ class HomeAssistantUpdateSurface:
                 ),
                 qos=1,
                 retain=True,
-            )
+            ),
+            PublishMessage(
+                topic=self.product_discovery_topic,
+                payload=self._product_discovery(),
+                qos=1,
+                retain=True,
+            ),
         ]
 
         prepare_visible = (

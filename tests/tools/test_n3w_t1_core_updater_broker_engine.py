@@ -474,6 +474,25 @@ def test_broker_startup_rejects_interrupted_prepare_without_rollback(tmp_path, m
     assert host.quiesce_calls == host.activate_calls == 0
 
 
+def test_broker_product_check_and_stale_install_selection(tmp_path, monkeypatch):
+    host, store, _, target, baseline, archive, _ = _setup_fixture(tmp_path)
+    engine = BrokerOtaEngine(host=host, store=store, policy=_FakePolicy(), require_root=False)
+    with monkeypatch.context() as check:
+        check.setattr(engine, "_verify_signed_prepare", lambda *_: {"signed_release": {"release_id": "a" * 64}})
+        candidate = engine.check_candidate(target, baseline, archive)
+    assert candidate == "a" * 64 and store.read() is None
+    prepared = engine.prepare(target, baseline, archive)
+    before = store.path.read_bytes()
+    assert prepared["phase"] == B3
+    with pytest.raises(UpdaterV2Error, match="broker_install_transaction_changed"):
+        engine.install(
+            authorization_id="N3W_T1_CORE_UPDATER_BROKER_STALE_SELECTION", confirmation=APPLY_CONFIRMATION_V2,
+            expected_transaction_id="f" * 64,
+        )
+    assert host.quiesce_calls == host.activate_calls == 0
+    assert store.path.read_bytes() == before and store.read()["authorization_consumed"] is False
+
+
 @pytest.mark.parametrize("fault", ["manifest", "digest", "load", "locked"])
 def test_broker_prepare_cli_reports_rejected_without_opening_install(tmp_path, monkeypatch, capsys, fault):
     host, store, data_dir, target, baseline, tar_path, run_dir = _setup_fixture(tmp_path)
