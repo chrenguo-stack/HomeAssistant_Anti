@@ -80,6 +80,7 @@ class ProductComponentStatus(TypedDict):
     archive_state_available: NotRequired[bool]
     archived_terminal: NotRequired[ProductArchivedTerminal | None]
     bound_media_presence: NotRequired[str]
+    bound_media_mounts: NotRequired[str]
 
 
 class ProductOtaStatus(TypedDict):

@@ -17,6 +17,8 @@ PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/2"
 PRODUCT_STATUS_HISTORY_SCHEMA = "gh.n3w-t1-ota-status/2"
 PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/3"
 PRODUCT_STATUS_MEDIA_SCHEMA = "gh.n3w-t1-ota-status/3"
+PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/4"
+PRODUCT_STATUS_MOUNT_SCHEMA = "gh.n3w-t1-ota-status/4"
 _COMPONENT_BY_LEDGER = {"legacy": "manager", "ha": "homeassistant", "broker": "broker"}
 _IMAGE_TAG = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}")
 
@@ -80,10 +82,13 @@ def read_product_status(
     store: V2StateStore, read_running_images: Callable[[], dict[str, list[str]]],
     *, include_history: bool = False,
     observe_bound_media: Callable[[str, Path], str] | None = None,
+    observe_bound_mounts: Callable[[str, Path], tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Project public state without a writer lock, service actions or acceptance probes."""
-    include_history = include_history or observe_bound_media is not None
+    include_media = observe_bound_media is not None or observe_bound_mounts is not None
+    include_history = include_history or include_media
     media_presence = "UNKNOWN"
+    mount_observation = "UNKNOWN"
     try:
         before = store.read_transaction_snapshot()
         active, components = _ledger_projection(*before)
@@ -95,14 +100,21 @@ def read_product_status(
     except (UpdaterError, OSError, ValueError, subprocess.SubprocessError):
         images = {}
 
-    if observe_bound_media is not None and before is not None and components["homeassistant"]["media_state"] != "UNKNOWN":
+    if include_media and before is not None and components["homeassistant"]["media_state"] != "UNKNOWN":
         ha = before[0]["ha"]
         uuid = ha.get("usb_filesystem_uuid") if ha is not None else None
         if uuid is None:
             media_presence = "NOT_BOUND"
+            mount_observation = "NOT_BOUND"
         else:
             try:
-                observation = observe_bound_media(uuid, store.root)
+                if observe_bound_mounts is not None:
+                    observation, mounts = observe_bound_mounts(uuid, store.root)
+                    if observation == "OBSERVED" and mounts in ("MOUNT_SEEN", "NO_MOUNT_SEEN"):
+                        mount_observation = mounts
+                else:
+                    assert observe_bound_media is not None
+                    observation = observe_bound_media(uuid, store.root)
                 if observation in ("OBSERVED", "NOT_OBSERVED"):
                     media_presence = observation
             except (UpdaterV2Error, OSError, TypeError, ValueError, RecursionError, subprocess.SubprocessError):
@@ -123,6 +135,7 @@ def read_product_status(
         active = None
         available = False
         media_presence = "UNKNOWN"
+        mount_observation = "UNKNOWN"
         components = {
             component: {
                 "transaction_status": "UNKNOWN",
@@ -141,10 +154,14 @@ def read_product_status(
             status["archived_terminal"] = (
                 {"transaction_status": terminal[0], "phase": terminal[1]} if terminal else None
             )
-        if observe_bound_media is not None:
+        if include_media:
             status["bound_media_presence"] = media_presence if component == "homeassistant" else "NOT_APPLICABLE"
+        if observe_bound_mounts is not None:
+            status["bound_media_mounts"] = mount_observation if component == "homeassistant" else "NOT_APPLICABLE"
     schema = PRODUCT_STATUS_HISTORY_SCHEMA if include_history else PRODUCT_STATUS_SCHEMA
-    if observe_bound_media is not None:
+    if observe_bound_mounts is not None:
+        schema = PRODUCT_STATUS_MOUNT_SCHEMA
+    elif include_media:
         schema = PRODUCT_STATUS_MEDIA_SCHEMA
     return {
         "schema": schema,

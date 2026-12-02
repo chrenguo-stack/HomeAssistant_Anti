@@ -41,7 +41,7 @@ from n3w_t1_core_updater_ha_monitoring_evidence import (
 )
 from n3w_t1_core_updater_ha_mounted_media import (
     HaMountedBackupProvider, HaMountedInstallMaterialVerifier, bound_usb_device,
-    measure_preparation_capacity, observe_bound_usb_presence, prepare_mounted_archives,
+    measure_preparation_capacity, observe_bound_usb_mounts, observe_bound_usb_presence, prepare_mounted_archives,
 )
 from n3w_t1_core_updater_ha_usb import (
     HaDataRestoreProvider, HaInstallMaterials, HaPredecessorRecovery, HaPredecessorRelease, destructive_cutover_allowed,
@@ -1799,6 +1799,7 @@ def cli(argv: Sequence[str] | None = None) -> int:
     action.add_argument("--product-status", action="store_true", help="read the local product OTA status")
     action.add_argument("--product-status-with-history", action="store_true", help="include archived OTA outcomes")
     action.add_argument("--product-status-with-media", action="store_true", help="include OTA history and media inventory")
+    action.add_argument("--product-status-with-mounts", action="store_true", help="include visible mounts of the OTA disk")
     action.add_argument("--issue-prepare-authority", type=Path, metavar="PRIVATE_REQUEST")
     action.add_argument("--issue-install-authority", type=Path, metavar="PRIVATE_REQUEST")
     action.add_argument("--retire-precutover-failure", action="store_true")
@@ -1857,7 +1858,7 @@ def cli(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.release_identity is not None:
         parser.error("--release-identity requires --maintenance-submit-approved-release")
-    if args.product_status or args.product_status_with_history or args.product_status_with_media:
+    if args.product_status or args.product_status_with_history or args.product_status_with_media or args.product_status_with_mounts:
         from n3w_t1_core_updater_product_status import read_product_status
         from n3w_t1_core_updater_v2_state import V2StateStore
 
@@ -1867,6 +1868,7 @@ def cli(argv: Sequence[str] | None = None) -> int:
             V2StateStore(), LocalHost().running_component_images,
             include_history=args.product_status_with_history,
             observe_bound_media=observe_bound_usb_presence if args.product_status_with_media else None,
+            observe_bound_mounts=observe_bound_usb_mounts if args.product_status_with_mounts else None,
         )
         print(json.dumps(status, sort_keys=True))
         return 0

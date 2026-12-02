@@ -24,6 +24,8 @@ PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/2"
 PRODUCT_STATUS_HISTORY_SCHEMA = "gh.n3w-t1-ota-status/2"
 PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/3"
 PRODUCT_STATUS_MEDIA_SCHEMA = "gh.n3w-t1-ota-status/3"
+PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/4"
+PRODUCT_STATUS_MOUNT_SCHEMA = "gh.n3w-t1-ota-status/4"
 MAX_FRAME_BYTES = 8192
 MAX_MANIFEST_BYTES = 65536
 DEFAULT_TIMEOUT_S = 2.0
@@ -77,12 +79,15 @@ def _validate_product_status(response: object, schema: str) -> ProductOtaStatus:
     fields = {
         "transaction_status", "phase", "recovery_required", "media_state", "running", "running_image_tag",
     }
-    with_history = schema in (PRODUCT_STATUS_HISTORY_SCHEMA, PRODUCT_STATUS_MEDIA_SCHEMA)
+    with_mounts = schema == PRODUCT_STATUS_MOUNT_SCHEMA
+    with_media = with_mounts or schema == PRODUCT_STATUS_MEDIA_SCHEMA
+    with_history = with_media or schema == PRODUCT_STATUS_HISTORY_SCHEMA
     if with_history:
         fields.update({"archive_state_available", "archived_terminal"})
-    with_media = schema == PRODUCT_STATUS_MEDIA_SCHEMA
     if with_media:
         fields.add("bound_media_presence")
+    if with_mounts:
+        fields.add("bound_media_mounts")
     active = []
     for name, component in components.items():
         if not isinstance(component, dict) or set(component) != fields:
@@ -126,6 +131,14 @@ def _validate_product_status(response: object, schema: str) -> ProductOtaStatus:
                 observed_states = ("OBSERVED", "NOT_OBSERVED", "NOT_BOUND", "UNKNOWN")
             if presence not in observed_states:
                 raise OtaControlError(error)
+            if with_mounts:
+                mount_states = {
+                    "OBSERVED": ("MOUNT_SEEN", "NO_MOUNT_SEEN", "UNKNOWN"),
+                    "NOT_APPLICABLE": ("NOT_APPLICABLE",),
+                    "NOT_BOUND": ("NOT_BOUND",),
+                }.get(presence, ("UNKNOWN",))
+                if component["bound_media_mounts"] not in mount_states:
+                    raise OtaControlError(error)
     if len(active) > 1 or response["active_component"] != next(iter(active), None):
         raise OtaControlError(error)
     return cast(ProductOtaStatus, response)
@@ -313,6 +326,7 @@ class UnixSocketOtaBridge:
 
     def get_product_ota_status(self) -> ProductOtaStatus:
         for request_schema, response_schema in (
+            (PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA, PRODUCT_STATUS_MOUNT_SCHEMA),
             (PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA, PRODUCT_STATUS_MEDIA_SCHEMA),
             (PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, PRODUCT_STATUS_HISTORY_SCHEMA),
             (PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_SCHEMA),

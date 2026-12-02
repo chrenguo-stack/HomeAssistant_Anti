@@ -50,6 +50,8 @@ from n3w_t1_core_updater_product_status import (
     PRODUCT_STATUS_HISTORY_SCHEMA,
     PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA,
     PRODUCT_STATUS_MEDIA_SCHEMA,
+    PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA,
+    PRODUCT_STATUS_MOUNT_SCHEMA,
     PRODUCT_STATUS_REQUEST_SCHEMA,
     PRODUCT_STATUS_SCHEMA,
     read_product_status,
@@ -497,6 +499,78 @@ def test_product_discards_media_observation_if_binding_snapshot_changes(tmp_path
     assert report["components"]["homeassistant"]["bound_media_presence"] == "UNKNOWN"
 
 
+@pytest.mark.parametrize(
+    ("fixture", "expected"),
+    [
+        ("sibling_mounted", "MOUNT_SEEN"), ("unrelated", "NO_MOUNT_SEEN"),
+        ("missing_table", "UNKNOWN"), ("malformed", "UNKNOWN"),
+        ("namespace_changed", "UNKNOWN"), ("deadline", "UNKNOWN"),
+    ],
+)
+def test_product_status_samples_other_mount_namespaces_without_eject_claim(tmp_path, monkeypatch, fixture, expected):
+    import n3w_t1_core_updater_ha_mounted_media as media
+
+    executor, resolver, store = _executor(tmp_path)
+    ready = _ready_ha(executor, store)
+    terminal = record_pre_cutover_failure_terminal({**ready, "failure_code": "ha_usb_install_revalidation_failed"})
+    store.write(terminal)
+    before = store.path.read_bytes()
+    proc = tmp_path / "proc"
+    for pid in ("11", "22"):
+        namespace = proc / pid / "ns" / "mnt"
+        namespace.parent.mkdir(parents=True)
+        namespace.touch()
+        source = "8:2" if fixture in ("sibling_mounted", "namespace_changed") and pid == "22" else "9:0"
+        mountinfo = proc / pid / "mountinfo"
+        mountinfo.write_text(f"21 19 {source} / /fixture-secret rw - ext4 /dev/fixture rw\n", encoding="utf-8")
+    other_mountinfo = proc / "22" / "mountinfo"
+    if fixture == "missing_table":
+        other_mountinfo.unlink()
+    elif fixture == "malformed":
+        other_mountinfo.write_text("21 19 8:2 / /fixture-secret rw invalid\n", encoding="utf-8")
+    elif fixture == "namespace_changed":
+        original_open = Path.open
+
+        def open_after_namespace_change(path, *args, **kwargs):
+            if path == other_mountinfo:
+                namespace = proc / "22" / "ns" / "mnt"
+                namespace.replace(namespace.with_name("old"))
+                namespace.touch()
+            return original_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", open_after_namespace_change)
+    elif fixture == "deadline":
+        moments = iter((0.0, 1.0))
+        monkeypatch.setattr(media.time, "monotonic", lambda: next(moments, 1.0))
+
+    target = {"maj:min": "8:1"}
+    disk = {"maj:min": "8:0"}
+    sibling = {"maj:min": "8:2"}
+    unrelated = {"maj:min": "9:0"}
+
+    def cached(uuid, root):
+        assert uuid == terminal["usb_filesystem_uuid"] and root == store.root
+        return target, [(row, True, "8:0") for row in (disk, target, sibling)] + [(unrelated, False, "9:0")]
+
+    visible = media._visible_disk_mounts
+    monkeypatch.setattr(media, "_visible_disk_mounts", lambda nodes: visible(nodes, proc=proc))
+    monkeypatch.setattr(media, "_cached_bound_usb_inventory", cached)
+    monkeypatch.setattr(LocalHost, "running_component_images", lambda self: {})
+    resolver.calls.clear()
+    with store.lock():
+        payload = HaUsbIpcDispatcher(executor).handle(json.dumps({
+            "schema": PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA, "operation": "status",
+        }).encode())
+    report = json.loads(payload)
+    assert report["schema"] == PRODUCT_STATUS_MOUNT_SCHEMA
+    ha = report["components"]["homeassistant"]
+    assert ha["bound_media_presence"] == "OBSERVED" and ha["bound_media_mounts"] == expected
+    assert ha["media_state"] == "EJECT_NOT_VERIFIED"
+    assert report["components"]["broker"]["bound_media_mounts"] == "NOT_APPLICABLE"
+    assert b"/fixture-secret" not in payload and b"8:2" not in payload
+    assert store.path.read_bytes() == before and resolver.calls == []
+
+
 def test_recovery_cleanup_failure_preserves_persisted_terminal(tmp_path, monkeypatch, capsys):
     import n3w_t1_core_updater_ha_recovery_startup as startup
     import n3w_t1_core_updater_ha_usb as recovery
@@ -551,7 +625,10 @@ def test_recovery_cleanup_failure_preserves_persisted_terminal(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize(
-    "request_schema", [PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA],
+    "request_schema", [
+        PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA,
+        PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA, PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA,
+    ],
 )
 def test_product_status_ipc_cannot_submit_actions(tmp_path, request_schema):
     executor, resolver, store = _executor(tmp_path)
@@ -591,6 +668,11 @@ def test_product_status_cli_reads_without_creating_ledger(tmp_path, monkeypatch,
     status = json.loads(capsys.readouterr().out)
     assert status["schema"] == PRODUCT_STATUS_MEDIA_SCHEMA
     assert status["components"]["homeassistant"]["bound_media_presence"] == "NOT_BOUND"
+    monkeypatch.setattr(startup, "observe_bound_usb_mounts", lambda *_: pytest.fail("no media binding to observe"))
+    assert startup.cli(["--product-status-with-mounts"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert status["schema"] == PRODUCT_STATUS_MOUNT_SCHEMA
+    assert status["components"]["homeassistant"]["bound_media_mounts"] == "NOT_BOUND"
     assert not store.root.exists()
 
 
@@ -799,10 +881,11 @@ raise SystemExit(startup.cli(["--serve-ipc"]))
                 assert status.installed_version == "2026.10.0"
                 queued = store.read()
                 product = client.get_product_ota_status()
-                assert product["schema"] == PRODUCT_STATUS_MEDIA_SCHEMA
+                assert product["schema"] == PRODUCT_STATUS_MOUNT_SCHEMA
                 assert product["active_component"] == "homeassistant"
                 assert product["components"]["homeassistant"]["media_state"] == "AWAITING_BINDING"
                 assert product["components"]["homeassistant"]["bound_media_presence"] == "NOT_BOUND"
+                assert product["components"]["homeassistant"]["bound_media_mounts"] == "NOT_BOUND"
                 assert store.read() == queued
                 assert queued["phase"] == U1 and queued["authorization_consumed"] is False
                 assert not (store.root / "ha-install-authority.json").exists()

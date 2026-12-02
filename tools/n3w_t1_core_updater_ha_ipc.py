@@ -36,11 +36,12 @@ from n3w_t1_core_updater_ha_usb_state import (
     new_transaction,
     replaceable_capacity_blocked_preparation,
 )
-from n3w_t1_core_updater_ha_mounted_media import observe_bound_usb_presence
+from n3w_t1_core_updater_ha_mounted_media import observe_bound_usb_mounts, observe_bound_usb_presence
 from n3w_t1_core_updater_host import LocalHost
 from n3w_t1_core_updater_product_status import (
     PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA,
     PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA,
+    PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA,
     PRODUCT_STATUS_REQUEST_SCHEMA,
     read_product_status,
 )
@@ -510,7 +511,8 @@ class HaUsbIpcDispatcher:
                 raise UpdaterV2Error("ha_ota_ipc_request_invalid")
             schema = document.get("schema")
             if schema in (
-                PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA, PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA,
+                PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA,
+                PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA, PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA,
             ):
                 if document != {"schema": schema, "operation": "status"}:
                     raise UpdaterV2Error("ha_ota_ipc_request_fields_invalid")
@@ -518,6 +520,7 @@ class HaUsbIpcDispatcher:
                     V2StateStore(self.executor.store.root), LocalHost().running_component_images,
                     include_history=schema == PRODUCT_STATUS_HISTORY_REQUEST_SCHEMA,
                     observe_bound_media=observe_bound_usb_presence if schema == PRODUCT_STATUS_MEDIA_REQUEST_SCHEMA else None,
+                    observe_bound_mounts=observe_bound_usb_mounts if schema == PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA else None,
                 )
                 return json.dumps(status, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
             if document.get("schema") != REQUEST_SCHEMA:

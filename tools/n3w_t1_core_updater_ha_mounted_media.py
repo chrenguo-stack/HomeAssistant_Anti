@@ -171,8 +171,9 @@ def _cached_block_properties(device: str, *, timeout: float) -> dict[str, str]:
     return properties
 
 
-def observe_bound_usb_presence(expected_uuid: str, internal_storage: Path) -> str:
-    """Match the bound filesystem against host inventory and cached udev metadata."""
+def _cached_bound_usb_inventory(
+    expected_uuid: str, internal_storage: Path,
+) -> tuple[dict[str, Any] | None, list[tuple[dict[str, Any], bool, str | None]]]:
     expected_uuid = validate_filesystem_uuid(expected_uuid)
     budget = 0.25
     deadline = time.monotonic() + budget
@@ -199,14 +200,84 @@ def observe_bound_usb_presence(expected_uuid: str, internal_storage: Path) -> st
         row.update(uuid=properties.get("ID_FS_UUID"), fstype=properties.get("ID_FS_TYPE"))
     matched = _select_bound_usb_device(expected_uuid, _protected_devices(internal_storage), inventory)
     if matched is None:
-        return "NOT_OBSERVED"
+        return None, inventory
     name = matched.get("name")
     if matched.get("fstype") != USB_FILESYSTEM or not isinstance(name, str) or Path(name).parent != Path("/dev"):
         raise UpdaterV2Error("ha_usb_device_inventory_invalid")
     metadata = os.stat(name, follow_symlinks=False)
     if not stat.S_ISBLK(metadata.st_mode) or _device_number(metadata.st_rdev) != matched["maj:min"]:
         raise UpdaterV2Error("ha_usb_device_inventory_invalid")
-    return "OBSERVED"
+    return matched, inventory
+
+
+def observe_bound_usb_presence(expected_uuid: str, internal_storage: Path) -> str:
+    """Match the bound filesystem against host inventory and cached udev metadata."""
+    matched, _ = _cached_bound_usb_inventory(expected_uuid, internal_storage)
+    return "OBSERVED" if matched is not None else "NOT_OBSERVED"
+
+
+def _visible_disk_mounts(devices: set[bytes], *, proc: Path = Path("/proc")) -> str:
+    deadline = time.monotonic() + 0.15
+    seen = set()
+    incomplete = False
+    for process in proc.iterdir():
+        if not process.name.isascii() or not process.name.isdecimal():
+            continue
+        if time.monotonic() >= deadline:
+            return "UNKNOWN"
+        namespace = process / "ns" / "mnt"
+        try:
+            before = namespace.stat()
+            identity = before.st_dev, before.st_ino
+            if identity in seen:
+                continue
+            with (process / "mountinfo").open("rb") as stream:
+                table = stream.read(512 * 1024 + 1)
+            if not os.path.samestat(before, namespace.stat()) or len(table) > 512 * 1024:
+                incomplete = True
+                continue
+        except OSError:
+            incomplete = True
+            continue
+        lines = table.splitlines()
+        mounted_devices = set()
+        for line in lines:
+            fields = line.split(b" ", 6)
+            if (
+                len(fields) != 7 or b" - " not in line
+                or re.fullmatch(rb"[0-9]+:[0-9]+", fields[2]) is None
+            ):
+                incomplete = True
+                break
+            mounted_devices.add(fields[2])
+        else:
+            if lines and time.monotonic() < deadline:
+                if devices.intersection(mounted_devices):
+                    return "MOUNT_SEEN"
+                seen.add(identity)
+                continue
+            incomplete = True
+    return "NO_MOUNT_SEEN" if seen and not incomplete else "UNKNOWN"
+
+
+def observe_bound_usb_mounts(expected_uuid: str, internal_storage: Path) -> tuple[str, str]:
+    """Observe mounts of the bound filesystem's disk and its listed descendants."""
+    matched, inventory = _cached_bound_usb_inventory(expected_uuid, internal_storage)
+    if matched is None:
+        return "NOT_OBSERVED", "UNKNOWN"
+    disk = next(parent for row, _, parent in inventory if row is matched)
+    devices = set()
+    for row, _, parent in inventory:
+        if parent != disk:
+            continue
+        device = row.get("maj:min")
+        if not isinstance(device, str) or re.fullmatch(r"[0-9]+:[0-9]+", device) is None:
+            return "OBSERVED", "UNKNOWN"
+        devices.add(device.encode("ascii"))
+    try:
+        return "OBSERVED", _visible_disk_mounts(devices)
+    except OSError:
+        return "OBSERVED", "UNKNOWN"
 
 
 def _mount_device(

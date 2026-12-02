@@ -116,7 +116,7 @@ def test_product_status_updates_ha_attributes_and_clears_unavailable_snapshot(cl
     runtime.phase = "READY_TO_INSTALL"
     sink = Sink()
     snapshot = {
-        "schema": "gh.n3w-t1-ota-status/3",
+        "schema": "gh.n3w-t1-ota-status/4",
         "transaction_state_available": True,
         "active_component": "broker",
         "components": {
@@ -125,6 +125,7 @@ def test_product_status_updates_ha_attributes_and_clears_unavailable_snapshot(cl
                 "recovery_required": False, "media_state": "NOT_APPLICABLE", "running_image_tag": None,
                 "archive_state_available": True,
                 "bound_media_presence": "NOT_APPLICABLE",
+                "bound_media_mounts": "NOT_APPLICABLE",
                 "archived_terminal": {"transaction_status": "ROLLED_BACK", "phase": "ROLLBACK_COMPLETE"},
             },
             "homeassistant": {
@@ -133,6 +134,7 @@ def test_product_status_updates_ha_attributes_and_clears_unavailable_snapshot(cl
                 "running_image_tag": "2026.10.0-0c73235a",
                 "archive_state_available": False, "archived_terminal": None,
                 "bound_media_presence": "OBSERVED",
+                "bound_media_mounts": "MOUNT_SEEN",
             },
             "broker": {
                 "transaction_status": "RECOVERING", "phase": "B9_ROLLING_BACK", "running": True,
@@ -140,6 +142,7 @@ def test_product_status_updates_ha_attributes_and_clears_unavailable_snapshot(cl
                 "running_image_tag": "2.1.2-3184566d",
                 "archive_state_available": True,
                 "bound_media_presence": "NOT_APPLICABLE",
+                "bound_media_mounts": "NOT_APPLICABLE",
                 "archived_terminal": {
                     "transaction_status": "PREPARE_REJECTED", "phase": "B2R_PREPARE_REJECTED",
                 },
