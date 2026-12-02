@@ -33,3 +33,21 @@
 | 测试渠道和设备批准 | GitHub Releases 查询为空。尚缺可信测试发布入口、与实际修复版 Manager 或 Broker 归档绑定的签名清单，以及对应测试 T1 前代和宿主批准记录。合同中规定的宿主本地批准由发布方提供，普通用户仅执行一次「升级」。 |
 
 入口的隔离验证记录为 `EV-20261203-002`。S1-06 软件出口需补齐精确 GitHub CI、工件与渠道绑定，随后按交接要求做三组件整体复核。实机验证需要以整体复核通过和对应测试授权为前提。
+
+## 精确 CI 与测试渠道停点
+
+精确候选提交为 `ea6023e2ca7cfe4ce76bb8fc530a46e0b3ecf897`，tree 为 `70c296d0c645224872d488e6fe62f0a0ae4bfdb6`。草稿 PR 保留在该提交，本节另行归档，避免中断以该提交运行的构建。
+
+| 检查 | 已核对结果 |
+| --- | --- |
+| 回环 HTTPS | 用真实本机 TLS 连接读取受信任 CA 和签名样本，验证精确归档。拒绝不受信任证书及 HTTP 重定向。在同一进程临时设置监听端口。证书、私钥和样本均为隔离试验输入。 |
+| [HA 恢复包](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998682005) | `source` 和 `exact-binding` 成功。独立下载 [工件 15668197273](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998682005/artifacts/15668197273)，复算 ZIP、manifest、PYZ 和 13 个包内文件摘要，核对精确源码与定时器条件。隔离 Python 能报告 Manager 恢复能力。 |
+| [Manager CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998681964) | 当前候选的常规 Manager CI 已通过。公开仓库扫描和 Fast Source / Exact Closure 合同检查通过。 |
+| [Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998681846) | 源码、旧目标 slice 和 KF-144 工件步骤已通过。最后核对时 `pre-u1-v2-simulation` 正在执行。旧镜像仍按原工件绑定。 |
+| [精确 ARM64 构建](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998769731) | 当前 Manager 镜像构建和镜像内构造器验证已通过。最后核对时在解析外部 ARM64 同伴镜像，三镜像归档上传仍在等待。 |
+
+恢复包 ZIP SHA-256 为 `ea102ac8ea3f91c89db2465b24bb2764d040c5eeea813c3c567069c038e71aff`。manifest SHA-256 为 `0d0fef682a6752d25a026bf55162b8ea6027f50453449c1ffb27cdcc6481be99`。PYZ SHA-256 为 `8de14e2e5a63ce382dfa340e6c3d2196e36a16a64604a50a05dd6301aa50eb99`。
+
+本次停在 S1-06 精确候选与测试渠道绑定。仍需当前 Manager 镜像归档及其身份、用于真实候选的可信测试渠道、签名清单和宿主批准所用的测试前代基线。完成后依交接顺序开展三组件整体复核，再进入对应授权的 T1 验收。S1-07 尚未开始。
+
+`TEST_EVIDENCE_IDS=EV-20261203-002,EV-20261203-003,EV-20261203-004,EV-20261203-005,EV-20261203-006`
