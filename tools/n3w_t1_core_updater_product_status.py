@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import re
+import subprocess
+from collections.abc import Callable
+from typing import Any
+
+from n3w_t1_core_updater_common import UpdaterError
+from n3w_t1_core_updater_ha_usb_state import PREPARE_CAPACITY_FAILURES
+from n3w_t1_core_updater_v2_common import COMPONENTS, IMAGE_PREFIXES, TERMINAL_TX_V2, UpdaterV2Error
+from n3w_t1_core_updater_v2_state import V2StateStore
+
+PRODUCT_STATUS_REQUEST_SCHEMA = "gh.n3w-t1-ota-status-request/1"
+PRODUCT_STATUS_SCHEMA = "gh.n3w-t1-ota-status/1"
+_COMPONENT_BY_LEDGER = {"legacy": "manager", "ha": "homeassistant", "broker": "broker"}
+_IMAGE_TAG = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}")
+
+
+def _ha_media_state(record: dict[str, Any] | None) -> str:
+    if record is None:
+        return "NOT_REQUESTED"
+    if record["status"] in TERMINAL_TX_V2:
+        return "EJECT_NOT_VERIFIED"
+    if record.get("failure_code") in PREPARE_CAPACITY_FAILURES:
+        return "CAPACITY_BLOCKED"
+    return "BINDING_RECORDED" if record["usb_capacity_verified"] else "AWAITING_BINDING"
+
+
+def _ledger_projection(
+    records: dict[str, dict[str, Any] | None], active_owner: str | None,
+) -> tuple[str | None, dict[str, dict[str, Any]]]:
+    current = {component: records[owner] for owner, component in _COMPONENT_BY_LEDGER.items()}
+    active = _COMPONENT_BY_LEDGER.get(active_owner)
+    v2 = records["v2"]
+    if v2 is not None:
+        component = v2.get("component")
+        if component not in COMPONENTS:
+            raise UpdaterV2Error("ota_v2_ledger_component_invalid")
+        if active_owner == "v2":
+            active = component
+        if current[component] is None or active_owner == "v2" or (
+            component == "manager" and active_owner != "legacy"
+        ):
+            current[component] = v2
+    result = {}
+    for component, record in current.items():
+        status = record["status"] if record is not None else "IDLE"
+        recovery_required = record is not None and record.get("recovery_required") is True
+        if record is not None and (component == "manager" or record is v2):
+            recovery_required = status not in TERMINAL_TX_V2
+        media_state = "NOT_APPLICABLE"
+        if component == "homeassistant":
+            media_state = _ha_media_state(record) if record is records["ha"] else "UNKNOWN"
+        result[component] = {
+            "transaction_status": status,
+            "phase": record["phase"] if record is not None else None,
+            "recovery_required": recovery_required,
+            "media_state": media_state,
+        }
+    return active, result
+
+
+def _runtime_projection(component: str, images: list[str] | None) -> dict[str, Any]:
+    if images is None or len(images) > 1:
+        return {"running": None, "running_image_tag": None}
+    if not images:
+        return {"running": False, "running_image_tag": None}
+    prefix = IMAGE_PREFIXES[component]
+    reference = images[0]
+    tag = reference.removeprefix(prefix) if reference.startswith(prefix) else ""
+    return {"running": True, "running_image_tag": tag if _IMAGE_TAG.fullmatch(tag) else None}
+
+
+def read_product_status(
+    store: V2StateStore, read_running_images: Callable[[], dict[str, list[str]]],
+) -> dict[str, Any]:
+    """Project public state without a writer lock, service actions or acceptance probes."""
+    try:
+        before = store.read_transaction_snapshot()
+    except (UpdaterV2Error, OSError, TypeError, ValueError):
+        before = None
+
+    try:
+        images = read_running_images()
+    except (UpdaterError, OSError, ValueError, subprocess.SubprocessError):
+        images = {}
+
+    try:
+        if before is None or before != store.read_transaction_snapshot():
+            raise UpdaterV2Error("ota_transaction_snapshot_unavailable")
+        active, components = _ledger_projection(*before)
+        available = True
+    except (UpdaterV2Error, OSError, TypeError, ValueError):
+        active = None
+        available = False
+        components = {
+            component: {
+                "transaction_status": "UNKNOWN",
+                "phase": None,
+                "recovery_required": None,
+                "media_state": "UNKNOWN" if component == "homeassistant" else "NOT_APPLICABLE",
+            }
+            for component in COMPONENTS
+        }
+
+    for component, status in components.items():
+        status.update(_runtime_projection(component, images.get(component)))
+    return {
+        "schema": PRODUCT_STATUS_SCHEMA,
+        "transaction_state_available": available,
+        "active_component": active,
+        "components": components,
+    }

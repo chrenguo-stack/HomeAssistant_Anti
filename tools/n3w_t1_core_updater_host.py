@@ -1270,6 +1270,22 @@ class LocalHost:
             [line for line in result.stdout.decode().splitlines() if line.strip()]
         )
 
+    def running_component_images(self) -> dict[str, list[str]]:
+        """List running project containers once, without probing service health."""
+        result = self._run((
+            "docker", "ps", "--no-trunc", "--filter", f"label=com.docker.compose.project={PROJECT}",
+            "--format", '{{.Label "com.docker.compose.service"}}\t{{.Label "com.docker.compose.oneoff"}}\t{{.Image}}',
+        ), timeout=1)
+        images = {component: [] for component in COMPONENTS}
+        for row in result.stdout.decode().splitlines():
+            fields = row.split("\t")
+            if len(fields) != 3 or not fields[0] or not fields[2]:
+                raise UpdaterError("ota_runtime_listing_invalid")
+            service, oneoff, image = fields
+            if service in images and oneoff.lower() != "true":
+                images[service].append(image)
+        return images
+
     def stop_services(self) -> None:
         self._run(("systemctl", "stop", SERVICES_UNIT), timeout=180)
         if self._systemctl("is-active", SERVICES_UNIT) not in {

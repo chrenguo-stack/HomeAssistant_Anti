@@ -1,0 +1,23 @@
+# S1-06 宿主 OTA 只读状态合同
+
+`gh.n3w-t1-ota-status-request/1` 支持精确的 `schema` 和 `operation` 两字段，操作值为 `status`。通过现有 Unix 套接字读取，沿用 Manager peer UID 校验。宿主操作员可在有权限的本机 shell 使用 `ha-recovery.pyz --product-status` 读取同一份 JSON，应用服务停机期间仍可调用。HA 旧 `status` 和 `status_with_version` 的请求和响应继续按原 schema 工作。
+
+## 响应 `gh.n3w-t1-ota-status/1`
+
+| 字段 | 含义 |
+| --- | --- |
+| `transaction_state_available` | 四份现用账本可读取、通过验证，并且容器取样前后的账本快照一致。为 `false` 时，事务状态未知。 |
+| `active_component` | 当前唯一活动账本的组件。为 `null` 时，结合 `transaction_state_available` 判读空闲或未知。 |
+| `components` | `manager`、`homeassistant`、`broker` 各自的记录。活动组件和其他组件的终态独立展示。 |
+
+每个组件记录包含以下字段。
+
+- `transaction_status` 与 `phase` 来自该组件的现用账本。空账本显示 `IDLE`，账本不可用时显示 `UNKNOWN`。`COMMITTED`、`ROLLED_BACK` 和 Broker 的 `PREPARE_REJECTED` 是各自的持久终态，优先于阶段标签。
+- `recovery_required` 表示宿主承担恢复责任。为 `null` 时缺少可验证的账本状态。恢复责任与实际容器停机是独立事实。
+- `running` 由一次有时限的本机 Docker 运行容器列表取得。一笔匹配容器为 `true`，列表明确无匹配为 `false`，重复匹配或观测失败为 `null`。Compose 一次性容器不计入服务状态。
+- `running_image_tag` 是运行列表中归属该组件且符合本地产品镜像命名的标签。无法验证标签时为 `null`。终态记录中的目标或前代标签不会用于填补这个字段。
+- `media_state` 对 Manager 和 Broker 为 `NOT_APPLICABLE`。HA 依账本显示 `NOT_REQUESTED`、`AWAITING_BINDING`、`BINDING_RECORDED`、`CAPACITY_BLOCKED`、`EJECT_NOT_VERIFIED` 或 `UNKNOWN`。已记录绑定不表示介质当前在位。终态后仍需取得明确卸载证据才可提示拔盘。
+
+只读投影只输出上述字段，不公开原始账本、主机路径、授权、USB 身份或内部摘要。查询不创建或推进事务，不获取写锁，不执行挂载或业务健康探针。启动与定时恢复仍由宿主执行器推进。
+
+此合同覆盖 S1-06 的宿主只读入口。Manager 和前端消费该响应、历史终态归档回读、介质在位与卸载状态，以及统一的组件选择和检查/准备/安装属于本阶段后续实现。

@@ -101,6 +101,7 @@ def test_exact_package_installs_and_executes_self_contained_recovery(package, tm
     assert "--issue-prepare-authority" in stdout and "--issue-install-authority" in stdout
     assert "--maintenance-submit-approved-release" in stdout and "--release-identity" in stdout
     assert "--retire-precutover-failure" in stdout
+    assert "--product-status" in stdout
     capability = subprocess.check_output(
         (sys.executable, "-I", installed, "--manager-recovery-capability"), cwd=tmp_path, text=True,
     )

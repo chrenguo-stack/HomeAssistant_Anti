@@ -211,6 +211,10 @@ class V2StateStore:
             raise UpdaterV2Error(active_reason or _ACTIVE_REASONS[active])
         return records
 
+    def read_transaction_snapshot(self) -> tuple[dict[str, dict[str, Any] | None], str | None]:
+        """Read validated ledgers while an installer or recovery worker holds the writer lock."""
+        return self._ledger_snapshot()
+
     def was_authorization_consumed(self, authorization_sha256: str) -> bool:
         paths = [self.path]
         if self.history.exists() or self.history.is_symlink():

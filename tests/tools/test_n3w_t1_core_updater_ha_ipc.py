@@ -7,9 +7,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from n3w_t1_core_updater_broker_state import B2R, B3, PREPARE_REJECTED, BrokerStateStore, new_broker_transaction
+from n3w_t1_core_updater_common import TX_SCHEMA
 from n3w_t1_core_updater_ha_ipc import (
     APPROVED_MANIFEST,
     APPROVED_MANIFEST_SCHEMA,
@@ -26,6 +29,7 @@ from n3w_t1_core_updater_ha_ipc import (
 from n3w_t1_core_updater_ha_recovery import ImageRecoveryRecord
 from n3w_t1_core_updater_ha_usb import (
     record_media_bound,
+    record_pre_cutover_failure_terminal,
     record_target_ready,
     start_target_preparation,
 )
@@ -38,7 +42,11 @@ from n3w_t1_core_updater_ha_usb_state import (
     U5,
     HaUsbStateStore,
 )
-from n3w_t1_core_updater_v2_common import UpdaterV2Error, sha256_bytes
+from n3w_t1_core_updater_host import LocalHost
+from n3w_t1_core_updater_product_status import PRODUCT_STATUS_REQUEST_SCHEMA, PRODUCT_STATUS_SCHEMA, read_product_status
+from n3w_t1_core_updater_state import StateStore
+from n3w_t1_core_updater_v2_common import TX_SCHEMA_V2, UpdaterV2Error, sha256_bytes
+from n3w_t1_core_updater_v2_state import V2StateStore
 
 RELEASE = "homeassistant-2026.10.4"
 ARCHIVE_SHA = "a" * 64
@@ -100,8 +108,7 @@ def test_prepare_creates_only_u1_transaction(tmp_path: Path, monkeypatch) -> Non
     assert store.read() == document
 
 
-def test_install_requires_exact_existing_u4_admission(tmp_path: Path) -> None:
-    executor, _, store = _executor(tmp_path)
+def _bound_ha(executor, store):
     executor.submit("PREPARE", RELEASE)
     current = store.read()
     assert current is not None
@@ -120,16 +127,18 @@ def test_install_requires_exact_existing_u4_admission(tmp_path: Path) -> None:
         transaction_formula_pass=True,
         capacity_pass=True,
     )
-    current = record_media_bound(
+    return record_media_bound(
         current,
         format_authorization=authorization,
         filesystem_uuid="12345678-1234-1234-1234-123456789abc",
         measured_usable_bytes=capacity.measured_usable_bytes,
         capacity_report=capacity,
     )
-    current = start_target_preparation(current)
-    current = record_target_ready(
-        current,
+
+
+def _ready_ha(executor, store):
+    return record_target_ready(
+        start_target_preparation(_bound_ha(executor, store)),
         target=ImageRecoveryRecord(
             kind="target",
             image_ref="local/n3w-homeassistant:2026.10.4-5881590f",
@@ -141,7 +150,11 @@ def test_install_requires_exact_existing_u4_admission(tmp_path: Path) -> None:
             fsynced=True,
         ),
     )
-    store.write(current)
+
+
+def test_install_requires_exact_existing_u4_admission(tmp_path: Path) -> None:
+    executor, _, store = _executor(tmp_path)
+    store.write(_ready_ha(executor, store))
 
     status = executor.submit("INSTALL", RELEASE)
     installed = store.read()
@@ -152,6 +165,162 @@ def test_install_requires_exact_existing_u4_admission(tmp_path: Path) -> None:
     with pytest.raises(UpdaterV2Error, match="ha_usb_not_ready_to_install"):
         executor.submit("INSTALL", RELEASE)
     assert store.read() == installed
+
+
+def _broker_record():
+    return new_broker_transaction(
+        predecessor_image="local/n3w-mosquitto:2.1.2-3184566d",
+        predecessor_image_id="sha256:" + "a" * 64,
+        predecessor_runtime_contract_sha256="b" * 64,
+        predecessor_network_mode="default",
+        pre_peer_runtime={"manager": {}, "homeassistant": {}},
+        pre_docker_volumes=[],
+        target_document={"target_image_ref": "local/n3w-mosquitto:2.1.4-abcdef01", "target_archive_sha256": "c" * 64},
+        baseline_sha256="d" * 64,
+    )
+
+
+def test_product_status_shows_active_broker_and_independent_terminal_results(tmp_path, monkeypatch):
+    executor, resolver, ha = _executor(tmp_path)
+    ha_ready = _ready_ha(executor, ha)
+    ha.write(record_pre_cutover_failure_terminal({
+        **ha_ready, "failure_code": "ha_usb_install_revalidation_failed",
+    }))
+    manager = V2StateStore(ha.root)
+    manager.write({
+        "schema": TX_SCHEMA_V2, "component": "manager", "phase": "COMMITTED", "status": "COMMITTED",
+        "target": {"archive_path": "/private/not-public"},
+    })
+    broker = BrokerStateStore(ha.root)
+    broker.write({**_broker_record(), "phase": B3})
+    calls = []
+
+    def list_running(argv, *, timeout):
+        calls.append((argv, timeout))
+        return SimpleNamespace(stdout=(
+            b"manager\tTrue\tlocal/greenhouse-manager:fresh-oneoff\n"
+            b"homeassistant\tFalse\tlocal/n3w-homeassistant:2026.10.0-0c73235a\n"
+            b"broker\tFalse\tlocal/n3w-mosquitto:2.1.2-3184566d\n"
+        ))
+
+    monkeypatch.setattr(LocalHost, "_run", staticmethod(list_running))
+    dispatcher = HaUsbIpcDispatcher(executor)
+    resolver.calls.clear()
+    before = {p.name: p.read_bytes() for p in ha.root.iterdir()}
+    with manager.lock():
+        payload = dispatcher.handle(json.dumps({"schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status"}).encode())
+    projected = json.loads(payload)
+    assert (projected["schema"], projected["transaction_state_available"], projected["active_component"]) == (
+        PRODUCT_STATUS_SCHEMA, True, "broker",
+    )
+    assert projected["components"] == {
+        "manager": {"transaction_status": "COMMITTED", "phase": "COMMITTED", "recovery_required": False,
+                    "media_state": "NOT_APPLICABLE", "running": False, "running_image_tag": None},
+        "homeassistant": {"transaction_status": "ROLLED_BACK", "phase": "U4_READY_TO_INSTALL", "recovery_required": False,
+                          "media_state": "EJECT_NOT_VERIFIED", "running": True, "running_image_tag": "2026.10.0-0c73235a"},
+        "broker": {"transaction_status": "ACTIVE", "phase": B3, "recovery_required": False,
+                   "media_state": "NOT_APPLICABLE", "running": True, "running_image_tag": "2.1.2-3184566d"},
+    }
+    assert resolver.calls == []
+    assert len(calls) == 1 and calls[0][0][:2] == ("docker", "ps") and calls[0][1] == 1
+    assert {p.name: p.read_bytes() for p in ha.root.iterdir()} == before
+    assert b"/private/" not in payload
+    legacy_ha = json.loads(dispatcher.handle(json.dumps({"schema": REQUEST_SCHEMA, "operation": "status"}).encode()))
+    assert legacy_ha["schema"] == RESPONSE_SCHEMA and legacy_ha["phase"] == "ROLLED_BACK"
+
+
+def test_product_status_handles_legacy_manager_and_broker_prepare_rejection(tmp_path):
+    root = tmp_path / "ledgers"
+    manager = StateStore(root)
+    manager.write({"schema": TX_SCHEMA, "phase": "ROLLBACK_AUTHORIZED", "status": "ROLLING_BACK"})
+    broker = BrokerStateStore(root)
+    broker.write({**_broker_record(), "phase": B2R, "status": PREPARE_REJECTED,
+                  "failure_code": "broker_prepare_unavailable", "prepare_rejected_at_unix": 1})
+    status = read_product_status(V2StateStore(root), lambda: {"manager": [], "broker": ["unexpected:tag", "duplicate"]})
+    assert status["active_component"] == "manager"
+    assert status["components"]["manager"]["recovery_required"] is True
+    assert status["components"]["homeassistant"]["transaction_status"] == "IDLE"
+    assert status["components"]["broker"]["transaction_status"] == PREPARE_REJECTED
+    assert status["components"]["broker"]["running"] is None
+
+
+@pytest.mark.parametrize(("failure_code", "media_state"), [
+    (None, "BINDING_RECORDED"),
+    ("ha_usb_target_space_insufficient", "CAPACITY_BLOCKED"),
+])
+def test_product_status_uses_ha_media_evidence_in_ledger(tmp_path, failure_code, media_state):
+    executor, _, store = _executor(tmp_path)
+    tx = start_target_preparation(_bound_ha(executor, store))
+    store.write({**tx, "failure_code": failure_code})
+    status = read_product_status(V2StateStore(store.root), lambda: {})
+    assert status["active_component"] == "homeassistant"
+    assert status["components"]["homeassistant"]["media_state"] == media_state
+    assert status["components"]["homeassistant"]["running"] is None
+
+
+def test_product_status_keeps_historical_generic_v2_component_identity(tmp_path):
+    store = V2StateStore(tmp_path / "state")
+    store.write({
+        "schema": TX_SCHEMA_V2, "component": "homeassistant",
+        "phase": "ROLLBACK_AUTHORIZED", "status": "ROLLING_BACK",
+    })
+    status = read_product_status(store, lambda: {})
+    assert status["active_component"] == "homeassistant"
+    assert status["components"]["manager"]["transaction_status"] == "IDLE"
+    assert status["components"]["homeassistant"]["recovery_required"] is True
+    assert status["components"]["homeassistant"]["media_state"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("fault", ["corrupt", "concurrent_change"])
+def test_product_status_does_not_infer_terminals_from_unstable_ledgers(tmp_path, fault):
+    store = V2StateStore(tmp_path / "state")
+    record = {"schema": TX_SCHEMA_V2, "component": "manager", "phase": "COMMITTED", "status": "COMMITTED"}
+    store.write(record)
+    if fault == "corrupt":
+        store.path.write_text('{"malformed":', encoding="utf-8")
+
+    def read_runtime():
+        if fault == "concurrent_change":
+            store.write({**record, "phase": "AUTHORIZED", "status": "APPLYING"})
+        return {"broker": ["unexpected:tag"]}
+
+    status = read_product_status(store, read_runtime)
+    assert status["transaction_state_available"] is False
+    assert status["active_component"] is None
+    assert all(component["transaction_status"] == "UNKNOWN" for component in status["components"].values())
+    assert status["components"]["broker"]["running"] is True
+    assert status["components"]["broker"]["running_image_tag"] is None
+
+
+def test_product_status_ipc_cannot_submit_actions(tmp_path):
+    executor, resolver, store = _executor(tmp_path)
+    reply = json.loads(HaUsbIpcDispatcher(executor).handle(json.dumps({
+        "schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "submit", "action": "INSTALL",
+    }).encode()))
+    assert reply["accepted"] is False
+    assert resolver.calls == []
+    assert list(store.root.iterdir()) == []
+
+
+def test_product_status_cli_reads_without_creating_ledger(tmp_path, monkeypatch, capsys):
+    import n3w_t1_core_updater_ha_recovery_startup as startup
+    import n3w_t1_core_updater_v2_state as ledger_module
+
+    store = V2StateStore(tmp_path / "missing")
+    monkeypatch.setattr(ledger_module, "V2StateStore", lambda: store)
+    monkeypatch.setattr(startup.os, "geteuid", lambda: 0)
+
+    def missing_daemon():
+        raise OSError("synthetic unavailable runtime")
+
+    monkeypatch.setattr(startup, "LocalHost", lambda: SimpleNamespace(running_component_images=missing_daemon))
+    assert startup.cli(["--product-status"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert status["schema"] == PRODUCT_STATUS_SCHEMA
+    assert status["transaction_state_available"] is True
+    assert status["active_component"] is None
+    assert status["components"]["manager"]["running"] is None
+    assert not store.root.exists()
 
 
 def test_dispatcher_rejects_path_injection_without_executor_call(tmp_path: Path) -> None:
@@ -330,6 +499,7 @@ ipc.IPC_SOCKET = Path(sys.argv[2])
 ipc.MANAGER_PEER_UID = int(sys.argv[3])
 startup.HaUsbStateStore = lambda: ipc.HaUsbStateStore(Path(sys.argv[4]))
 startup.LocalHaPredecessorRuntime = lambda: SimpleNamespace(_runtime=lambda _: json.loads(sys.argv[5]))
+ipc.LocalHost = lambda: SimpleNamespace(running_component_images=lambda: {"manager": [], "homeassistant": [], "broker": []})
 raise SystemExit(startup.cli(["--serve-ipc"]))
 """, str(descriptor), str(path), str(os.getuid() + int(wrong_uid)), str(store.root), json.dumps(current)),
                 env={**os.environ, "PYTHONPATH": str(repo / "tools")}, pass_fds=(descriptor,),
@@ -357,6 +527,18 @@ raise SystemExit(startup.cli(["--serve-ipc"]))
                 assert status.phase == "PREPARE_REQUESTED"
                 assert status.installed_version == "2026.10.0"
                 queued = store.read()
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as reader:
+                    reader.settimeout(2)
+                    reader.connect(str(path))
+                    reader.sendall(json.dumps({
+                        "schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status",
+                    }).encode() + b"\n")
+                    reader.shutdown(socket.SHUT_WR)
+                    product = json.load(reader.makefile("rb"))
+                assert product["schema"] == PRODUCT_STATUS_SCHEMA
+                assert product["active_component"] == "homeassistant"
+                assert product["components"]["homeassistant"]["media_state"] == "AWAITING_BINDING"
+                assert store.read() == queued
                 assert queued["phase"] == U1 and queued["authorization_consumed"] is False
                 assert not (store.root / "ha-install-authority.json").exists()
             finally:

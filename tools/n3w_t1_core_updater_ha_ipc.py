@@ -36,7 +36,10 @@ from n3w_t1_core_updater_ha_usb_state import (
     new_transaction,
     replaceable_capacity_blocked_preparation,
 )
+from n3w_t1_core_updater_host import LocalHost
+from n3w_t1_core_updater_product_status import PRODUCT_STATUS_REQUEST_SCHEMA, read_product_status
 from n3w_t1_core_updater_v2_common import ComponentTarget, UpdaterV2Error, sha256_bytes
+from n3w_t1_core_updater_v2_state import V2StateStore
 
 REQUEST_SCHEMA = "gh.n3w-t1-ha-ota-ipc-request/1"
 RESPONSE_SCHEMA = "gh.n3w-t1-ha-ota-ipc-response/1"
@@ -497,7 +500,16 @@ class HaUsbIpcDispatcher:
                 raise
             except (UnicodeDecodeError, json.JSONDecodeError) as error:
                 raise UpdaterV2Error("ha_ota_ipc_request_invalid") from error
-            if not isinstance(document, dict) or document.get("schema") != REQUEST_SCHEMA:
+            if not isinstance(document, dict):
+                raise UpdaterV2Error("ha_ota_ipc_request_invalid")
+            if document.get("schema") == PRODUCT_STATUS_REQUEST_SCHEMA:
+                if document != {"schema": PRODUCT_STATUS_REQUEST_SCHEMA, "operation": "status"}:
+                    raise UpdaterV2Error("ha_ota_ipc_request_fields_invalid")
+                status = read_product_status(
+                    V2StateStore(self.executor.store.root), LocalHost().running_component_images,
+                )
+                return json.dumps(status, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
+            if document.get("schema") != REQUEST_SCHEMA:
                 raise UpdaterV2Error("ha_ota_ipc_request_invalid")
             operation = document.get("operation")
             if operation in ("status", VERSIONED_STATUS_OPERATION):
