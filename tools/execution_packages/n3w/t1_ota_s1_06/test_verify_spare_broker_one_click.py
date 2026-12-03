@@ -6,7 +6,7 @@ from zipfile import ZipFile
 import pytest
 
 import verify_spare_manager_one_click as receipt
-from n3w_t1_core_updater_broker_state import B10A, B10B
+from n3w_t1_core_updater_broker_state import B8, B10A, B10B
 from n3w_t1_core_updater_product_intent import ProductIntents, _product_authorization_id
 from n3w_t1_core_updater_v2_common import canonical, sha256_bytes
 
@@ -80,6 +80,26 @@ def test_broker_old_rollback_does_not_match_current_button(trial):
     trial.entry["state"] = "COMMITTED"
     with pytest.raises(RuntimeError, match="exact_broker_receipt_unavailable"):
         trial.report()
+
+
+@pytest.mark.parametrize("scheduled,remains", ((400, 100), (260, 0)))
+def test_broker_progress_exposes_bounded_retry_and_only_safe_codes(trial, monkeypatch, scheduled, remains):
+    monkeypatch.setattr(receipt.time, "time", lambda: 300)
+    trial.states["offers"]["broker:" + receipt.BROKER_OFFER] = trial.entry
+    trial.entry["state"] = "RUNNING"
+    trial.record.update(
+        phase=B8, status="RECOVERING", acceptance_attempts=2, max_acceptance_attempts=3,
+        acceptance_next_attempt_at_unix=scheduled,
+        last_acceptance_report={
+            "verdict": "EVIDENCE_UNAVAILABLE",
+            "failed_checks": ["broker_target_runtime_unavailable", "unexpected detailed input"],
+        },
+    )
+    snapshot = trial.report()
+    assert snapshot["acceptance_attempts"] == 2 and snapshot["max_acceptance_attempts"] == 3
+    assert snapshot["next_attempt_in_seconds"] == remains
+    assert snapshot["target_failed_checks"] == ["broker_target_runtime_unavailable"]
+    assert snapshot["status"] == "RUNNING"
 
 
 @pytest.mark.parametrize("state", ("COMMITTED", "ROLLED_BACK"))

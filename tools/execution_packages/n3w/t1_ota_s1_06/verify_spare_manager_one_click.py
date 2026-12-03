@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 UPDATER = Path("/opt/n3w-t1-core-updater/ha-recovery.pyz")
 UPDATER_SHA = "8de14e2e5a63ce382dfa340e6c3d2196e36a16a64604a50a05dd6301aa50eb99"
@@ -106,8 +107,19 @@ def inspect_broker_upgrade(store, product, host) -> dict:
               "offer_id": BROKER_OFFER, "transaction_id_sha256": transaction}
     record = product._product_record("broker", entry)
     if record:
+        report = record.get("last_acceptance_report") or {}
+        next_attempt = record.get("acceptance_next_attempt_at_unix")
         result.update(broker_phase=record["phase"], broker_state=record["status"],
-                      failure_code=record.get("failure_code"), acceptance_attempts=record["acceptance_attempts"])
+                      failure_code=record.get("failure_code"), acceptance_attempts=record["acceptance_attempts"],
+                      max_acceptance_attempts=record.get("max_acceptance_attempts"),
+                      target_acceptance_verdict=report.get("verdict"),
+                      target_failed_checks=[
+                          check for check in report.get("failed_checks", [])
+                          if isinstance(check, str) and re.fullmatch(r"[A-Za-z0-9_:-]{1,96}", check)
+                      ],
+                      rollback_step=record.get("rollback_step"))
+        if record["phase"] == "B8_TARGET_ACCEPTANCE" and type(next_attempt) is int:
+            result["next_attempt_in_seconds"] = max(0, next_attempt - int(time.time()))
     if entry["state"] not in {"COMMITTED", "ROLLED_BACK"}:
         return result
 
@@ -154,6 +166,8 @@ def inspect_broker_upgrade(store, product, host) -> dict:
 
 
 def main() -> None:
+    broker_mode = sys.argv[1:] == ["--broker"]
+    host = None
     try:
         require(sys.argv[1:] in ([], ["--broker"]), "unexpected_arguments")
         require(os.geteuid() == 0, "root_required")
@@ -168,13 +182,33 @@ def main() -> None:
         from n3w_t1_core_updater_v2_state import V2StateStore
 
         store = V2StateStore()
-        inspect = inspect_broker_upgrade if sys.argv[1:] else inspect_upgrade
-        report = inspect(store, ProductIntents(store), LocalHost())
+        host = LocalHost()
+        inspect = inspect_broker_upgrade if broker_mode else inspect_upgrade
+        report = inspect(store, ProductIntents(store), host)
     except (OSError, RuntimeError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as error:
         reason = str(error)
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", reason) is None:
             reason = type(error).__name__
         report = {"status": "STOP", "reason": reason}
+    if broker_mode and host is not None and report["status"] not in {"COMMITTED", "ROLLED_BACK"}:
+        report["homeassistant_local_http_status"] = host._homeassistant_http_status(allow_unavailable=True)
+        units = ("n3wfc4-broker-activation.service", "n3wfc4-services-activation.service",
+                 "n3w-t1-ha-recovery-retry.timer", "n3w-t1-ha-recovery-retry.service")
+        try:
+            statuses = subprocess.run(("systemctl", "is-active", *units), check=False, text=True,
+                                      capture_output=True, timeout=10).stdout.splitlines()
+            if len(statuses) == len(units):
+                report["systemd_active_states"] = dict(zip(units, statuses, strict=True))
+        except (OSError, subprocess.SubprocessError):
+            report["systemd_active_states"] = None
+        try:
+            process = subprocess.run(
+                ("docker", "ps", "--all", "--filter", "label=com.docker.compose.service=homeassistant",
+                 "--format", "{{.State}}"), check=True, text=True, capture_output=True, timeout=10,
+            )
+            report["homeassistant_container_states"] = process.stdout.splitlines()
+        except (OSError, subprocess.SubprocessError):
+            report["homeassistant_container_states"] = None
     print(json.dumps(report, indent=2, sort_keys=True))
 
 
