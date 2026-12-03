@@ -364,3 +364,9 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 ### Broker 已恢复旧镜像，应用启动门禁阻断回退收尾
 
 备用 T1 本轮事务仍为 `B9_ROLLING_BACK / VERIFYING_PREDECESSOR`。旧版 Broker `2.1.4-5d96ab48` 已运行，Broker activation unit 为 `active/running`。Manager 和 HA 容器仍为 `Exited (137)`，应用 activation unit 为 `inactive`、`Result=exec-condition`。HA 本机无 HTTP 响应。回退账本报告 `PROVEN_FAIL: broker_predecessor_stopped_after_start`。OTA 重试定时器仍为 `active/waiting`。证据 `EV-20261203-054`。
+
+### 修复 Broker 与应用服务共用一次性启动许可
+
+原恢复程序把 Broker 与应用服务的 `ExecCondition` 都交给同一会消费启动许可的函数。顺序启动时 Broker 首先消费并移除该许可，导致 Manager/HA 的条件检查返回拒绝。隔离测试通过真实恢复 CLI 分支复现先后顺序并验证分开的许可。修复将许可与同一事务、镜像和对应启动角色绑定，保留 Manager、HA 和 Broker 原有检查。已经回退到旧 Broker、同一引导中由 `ExecCondition` 拒绝应用启动的 B9 事务，允许恢复器在核对数据、绑定及同伴镜像后只补启动一次应用服务。无需重启 Broker，也无需人工改事务账本。
+
+评审源码 `0a70f10298f5ed333744d45dabfc0615bba74db7`，230 项 Broker、IPC 与签名契约测试通过。新 PYZ 仅有四个预期模块变化，其他恢复工件字节一致。安装器经过精确文件的隔离验证，会拒绝错误状态、备份原 PYZ 并原子替换。修复包已经通过 Raw 和 GitHub API 两条路径的下载 SHA-256 回验。操作员明确授权此次备用 T1 恢复程序替换与仅恢复应用服务，等待操作员执行与实机终态。证据 `EV-20261203-055`。[源码修复](https://github.com/chrenguo-stack/HomeAssistant_Anti/commit/0a70f10298f5ed333744d45dabfc0615bba74db7) · [恢复包](https://raw.githubusercontent.com/chrenguo-stack/HomeAssistant_Anti/d75d4020b8c2c014f7108e1b7c7a30a65f11aabd/tools/execution_packages/n3w/t1_ota_s1_06/n3w-t1-spare-broker-rollback-recovery.zip)
