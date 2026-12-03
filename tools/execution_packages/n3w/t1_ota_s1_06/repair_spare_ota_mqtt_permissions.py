@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from copy import deepcopy
+from functools import partial
 from hashlib import sha256
 import json
 import os
@@ -16,14 +17,22 @@ import tempfile
 import time
 
 CONFIRMATION = "S1_06_REPAIR_SPARE_OTA_MQTT_PERMISSIONS"
+BROKER_CONFIRMATION = "S1_06_REPAIR_SPARE_BROKER_DISCOVERY"
 ALLOWED_REPAIR = {
     "manager_button_publish": "homeassistant/button/n3w_t1_manager_upgrade/config",
     "manager_status_publish": "homeassistant/sensor/n3w_t1_system_ota/config",
+}
+BROKER_ALLOWED_REPAIR = {
+    "manager_button_publish": "homeassistant/button/n3w_t1_broker_upgrade/config",
 }
 EXPECTED_RUNNING_IMAGES = {
     "manager": "sha256:3c05969fa85ea138e9e6abc1e4bebb23616b98d68005d23780e397b9c73ab98a",
     "homeassistant": "sha256:31bc185bfa185ed3dddce2f5bab867eb7d4ae96302bfd8b7f839fb0a9d5b7365",
     "broker": "sha256:77c0c69f40d3e57b7f4d964188e4fa8b280af80a7894fbdb3cfeb4b5e7f5657b",
+}
+BROKER_EXPECTED_RUNNING_IMAGES = {
+    **EXPECTED_RUNNING_IMAGES,
+    "manager": "sha256:6bfc30dcb0715be5c7df5b31aa7abaa61f1195c7b8dbb21729acf9781904a628",
 }
 CONTROLLER = r"""
 import json, os, threading
@@ -76,7 +85,7 @@ except Exception as error:
 """
 
 
-def commands_to_add(context: dict) -> list[dict]:
+def commands_to_add(context: dict, allowed_repair: dict = ALLOWED_REPAIR) -> list[dict]:
     defaults = context["config"]["defaultACLAccess"]
     if not all(defaults.get(key) is False for key in ("publishClientSend", "publishClientReceive", "subscribe")):
         raise RuntimeError("mq_default_permissions_unexpected")
@@ -86,7 +95,7 @@ def commands_to_add(context: dict) -> list[dict]:
         if state == "ALLOWED":
             continue
         if (state != "MISSING" or service != "manager" or acltype != "publishClientSend"
-                or ALLOWED_REPAIR.get(name) != topic or not context["dedicated"][service]):
+                or allowed_repair.get(name) != topic or not context["dedicated"][service]):
             raise RuntimeError("mqtt_rule_needs_operator_review")
         if len(context["dedicated"][service]) > 160:
             raise RuntimeError("mqtt_role_name_invalid")
@@ -155,7 +164,7 @@ def wait_config(path: Path, matched):
     raise RuntimeError("mqtt_live_rules_mismatch")
 
 
-def wait_healthy_runtime(host) -> None:
+def wait_healthy_runtime(host, expected: dict = EXPECTED_RUNNING_IMAGES) -> None:
     from n3w_t1_core_updater_common import UpdaterError
 
     for attempt in range(13):
@@ -167,16 +176,19 @@ def wait_healthy_runtime(host) -> None:
             time.sleep(2)
             continue
         if all(healthy["runtime"][name]["image_id"] == identity
-               for name, identity in EXPECTED_RUNNING_IMAGES.items()):
+               for name, identity in expected.items()):
             return
         raise RuntimeError("running_images_changed_during_mqtt_repair")
 
 
-def apply_permissions() -> dict:
+def apply_permissions(*, broker: bool = False) -> dict:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from check_spare_ota_mqtt_permissions import read_permission_context, require
 
-    first = read_permission_context()
+    read_context = partial(read_permission_context, broker=True) if broker else read_permission_context
+    allowed_repair = BROKER_ALLOWED_REPAIR if broker else ALLOWED_REPAIR
+    expected = BROKER_EXPECTED_RUNNING_IMAGES if broker else EXPECTED_RUNNING_IMAGES
+    first = read_context()
     store = first["store"]
     from n3w_t1_core_updater_ha_recovery_startup import LocalHaPredecessorRuntime
     from n3w_t1_core_updater_product_intent import _sync_directory
@@ -185,8 +197,10 @@ def apply_permissions() -> dict:
         store.require_idle()
         host = LocalHaPredecessorRuntime()
         host.assert_mutation_safe("manager")
-        context = read_permission_context()
-        commands = commands_to_add(context)
+        if broker:
+            host.assert_mutation_safe("broker")
+        context = read_context()
+        commands = commands_to_add(context, allowed_repair)
         if not commands:
             return {"status": "ALREADY_ALLOWED", "added_count": 0}
         require(context["provisioning_config_present"], "existing_provisioning_identity_unavailable")
@@ -203,7 +217,7 @@ def apply_permissions() -> dict:
         try:
             call_controller(context["manager_id"], commands)
             wait_config(path, lambda value: difference_is_exact(original, value, commands))
-            wait_healthy_runtime(host)
+            wait_healthy_runtime(host, expected)
         except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
             try:
                 present = json.loads(path.read_bytes())
@@ -211,7 +225,7 @@ def apply_permissions() -> dict:
                 if removals:
                     call_controller(context["manager_id"], removals)
                 wait_config(path, lambda value: policy_config(value) == policy_config(original))
-                wait_healthy_runtime(host)
+                wait_healthy_runtime(host, expected)
             except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
                 return {"status": "RECOVERY_REVIEW_REQUIRED", "backup": str(backup)}
             return {"status": "ROLLED_BACK", "backup": str(backup)}
@@ -230,9 +244,9 @@ def main() -> int:
     parser.add_argument("--confirm", required=True)
     args = parser.parse_args()
     try:
-        if args.confirm != CONFIRMATION:
+        if args.confirm not in (CONFIRMATION, BROKER_CONFIRMATION):
             raise RuntimeError("explicit_mqtt_repair_confirmation_required")
-        report = apply_permissions()
+        report = apply_permissions(broker=args.confirm == BROKER_CONFIRMATION)
     except (OSError, RuntimeError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as error:
         reason = str(error)
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", reason) is None:

@@ -123,17 +123,40 @@ def test_discovery_repair_stops_if_a_control_permission_changes(tmp_path):
         repair.commands_to_add(context)
 
 
+def test_broker_discovery_repair_stops_if_status_permission_is_missing(tmp_path):
+    context = fixture_context(tmp_path / "dynsec.json")
+    context["checks"] = [
+        ("manager_button_publish", "manager", "publishClientSend", checks.BROKER_TOPIC),
+        ("manager_status_publish", "manager", "publishClientSend", checks.TOPICS["status_discovery"]),
+    ]
+    context["permissions"]["manager_status_publish"] = "MISSING"
+    with pytest.raises(RuntimeError, match="mqtt_rule_needs_operator_review"):
+        repair.commands_to_add(context, repair.BROKER_ALLOWED_REPAIR)
+    context["permissions"]["manager_status_publish"] = "ALLOWED"
+    rule, = repair.commands_to_add(context, repair.BROKER_ALLOWED_REPAIR)
+    assert rule["topic"] == checks.BROKER_TOPIC
+    with pytest.raises(RuntimeError, match="mqtt_rule_needs_operator_review"):
+        repair.commands_to_add(context)
+
+
+@pytest.mark.parametrize("broker", (False, True), ids=("manager", "broker"))
 @pytest.mark.parametrize("response", ("accepted", "uncertain", "unrelated_change"))
-def test_repair_and_exact_rollback(tmp_path, monkeypatch, response):
+def test_repair_and_exact_rollback(tmp_path, monkeypatch, response, broker):
     path = tmp_path / "dynsec.json"
     context = fixture_context(path)
-    monkeypatch.setattr(checks, "read_permission_context", lambda: context)
+    button = checks.BROKER_TOPIC if broker else BUTTON
+    context["checks"] = [("manager_button_publish", "manager", "publishClientSend", button)]
+    expected = repair.BROKER_EXPECTED_RUNNING_IMAGES if broker else repair.EXPECTED_RUNNING_IMAGES
+    reads = []
+    guards = []
+    def read_context(*, broker=False):
+        reads.append(broker)
+        return context
+    monkeypatch.setattr(checks, "read_permission_context", read_context)
     monkeypatch.setattr(LocalHaPredecessorRuntime, "assert_mutation_safe",
-                        lambda self, component: None)
+                        lambda self, component: guards.append(component))
     monkeypatch.setattr(LocalHaPredecessorRuntime, "inspect_v2", lambda self: {"runtime": {
-        "manager": {"image_id": "sha256:3c05969fa85ea138e9e6abc1e4bebb23616b98d68005d23780e397b9c73ab98a"},
-        "homeassistant": {"image_id": "sha256:31bc185bfa185ed3dddce2f5bab867eb7d4ae96302bfd8b7f839fb0a9d5b7365"},
-        "broker": {"image_id": "sha256:77c0c69f40d3e57b7f4d964188e4fa8b280af80a7894fbdb3cfeb4b5e7f5657b"},
+        name: {"image_id": identity} for name, identity in expected.items()
     }})
     monkeypatch.setattr(repair.time, "sleep", lambda _: None)
     calls = []
@@ -157,12 +180,14 @@ def test_repair_and_exact_rollback(tmp_path, monkeypatch, response):
             raise RuntimeError("uncertain acknowledgement")
 
     monkeypatch.setattr(repair, "call_controller", controller)
-    report = repair.apply_permissions()
+    report = repair.apply_permissions(broker=broker)
+    assert reads == [broker, broker]
+    assert guards == (["manager", "broker"] if broker else ["manager"])
     backup = Path(report["backup"])
     assert backup.read_bytes() == context["raw_config"]
     if response == "accepted":
         assert report["status"] == "MQTT_PERMISSIONS_REPAIRED"
-        assert report["added"] == [{"acltype": "publishClientSend", "topic": BUTTON}]
+        assert report["added"] == [{"acltype": "publishClientSend", "topic": button}]
         assert not report["manager_subscription_needs_reconnect"]
         assert calls == ["addRoleACL"]
     else:
