@@ -83,3 +83,9 @@ ZIP 中含 `manager-arm64.tar`、`recovery/`、`binding.json` 和 `SHA256SUMS`�
 | 当前精确工件 | Manager 验证包已回下载核对。最后检查时完整原生 ARM64 流水线在拉取同伴镜像，Manager A-to-B 仍在执行。全链路结论待补充。 |
 
 本 ZIP 用于验证准备。实机前须获得符合现有信任策略的签名发布、测试前代批准和具体备用 T1 基线。还需核对备用 T1 的当前 Manager 是否已提供一键控件。测试签名、设备基线与回滚材料齐备后，操作员使用交付文件即可开始获准的设备阶段。证据 `EV-20261203-010`。
+
+## 原生 ARM64 CI 终态与备用 T1 操作手册
+
+PR #12 的精确提交 `592bdeb15b49d45c8181e84972dae7587dad2a75` 的 29 个工作流均成功。原生 ARM64 三组件运行及上传后重核、Manager A-to-B 四项作业、HA 恢复包精确绑定均通过。原生三镜像工件 15669262507 的 ZIP SHA-256 为 `9f86b7ca118eda6ca8be2998cebfdc0890d266bf926acf220ddedc9219dc0969`。另从 GitHub 独立下载恢复工件 15670036644，核对 ZIP、manifest、13 个文件、源码字段和 Manager 恢复能力入口。证据 `EV-20261203-011`。[原生 ARM64 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47000671087)
+
+[备用 T1 实机操作手册](20261203-S1-06-spare-t1-manager-runbook.md) 提供下载、校验、上传、只读预检、授权后宿主安装与激活、签名候选、一次确认和终态验收。已核验七段 Shell 和 Python 只读探针语法。前代和签名尚未绑定，当前可执行至备用 T1 只读预检，实机写入待具体绑定后的授权。证据 `EV-20261203-012`。
