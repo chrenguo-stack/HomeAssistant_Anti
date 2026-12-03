@@ -330,3 +330,7 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 操作员授权用备用 T1 已信任的短期 Ed25519 测试签名方签发本轮 Broker 2.1.2 一个本地包。签名仅包含此候选及索引，序号 3，组合版本 `0.0.4`，到期于 2026-12-05 10:41:54 新加坡时间。发布 ID 为 `bd68bbf0d165d5f995d019d66448a19a6d1b03f7c85c8d581a2ccc82d6468075`，清单 SHA-256 为 `7f322c2451a6b048dce933a6e0c22d9b6ed568f1854a252e3e52e5f9d81cc229`。签名授权已消费。
 
 从实际交付地址重新下载完整 ZIP 并核对 SHA-256 `3185acdcae7fdad26ffbe6f2283184f7b657dad43d4c6a4b57da91f430a92d21` 和归档成员。用本轮 Manager 已归档的测试公钥验签，验证 Broker ARM64 TAR 内容、已接受前置组合、单组件边界及兼容性证据绑定。现场下一步上传 ZIP 到备用 T1 并执行 `--check`，获取该设备的签名及候选检查结果。此证据未触发现场发布或升级。证据 `EV-20261203-046`。[完整 OTA ZIP](https://raw.githubusercontent.com/chrenguo-stack/HomeAssistant_Anti/b287e8f28608a09e41495845edbd53a45b674baa/tools/execution_packages/n3w/t1_ota_s1_06/n3w-t1-broker-ota-2.1.2-3184566d-signed.zip)
+
+### 备用 T1 Broker 2.1.2 候选实机验签通过
+
+操作员上传已校验的完整 ZIP 后，在备用 T1 执行只检查候选的入口，回传 `SIGNED_BROKER_RELEASE_VERIFIED`。组件为 `broker`，目标 `local/n3w-mosquitto:2.1.2-3184566d`，发布 ID `bd68bbf0d165d5f995d019d66448a19a6d1b03f7c85c8d581a2ccc82d6468075`、清单 SHA-256 `7f322c2451a6b048dce933a6e0c22d9b6ed568f1854a252e3e52e5f9d81cc229` 和到期时间均与已归档的签名 ZIP 相符。现场沿用备用 T1 已安装的测试信任与 Broker 候选校验。本次只检查候选，没有发布 HA offer 或触发组件安装。证据 `EV-20261203-047`。
