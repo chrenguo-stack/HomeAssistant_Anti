@@ -57,3 +57,29 @@
 上次 [精确 ARM64 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998769731) 最终在 HA MQTT 启动测试中失败。HA 容器退出码为 135，未报告 OOM，Manager 构建和镜像内构造器检查已通过。由于全套上传在 HA 测试之后，运行没有可下载工件。Manager A-to-B 的四个作业已通过。详见 `EV-20261203-007`。
 
 修订在原生 ARM64 上执行同一完整三组件检查。Manager 镜像和同一源码生成的恢复包组成独立验证工件，在外部镜像和 HA 检查之前上传。CI 回下载比对镜像大小、摘要、全包 SHA-256、恢复清单源码字段，并执行只读恢复能力探测。工件保留 30 天。单组件资料包为验证准备输入，进入指定 T1 前还需匹配的签名发布与前代批准。工作流与本地合同测试证据为 `EV-20261203-008`。
+
+## 已回下载的 Manager 验证文件
+
+[下载 ZIP](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47000671087/artifacts/15669841047) · [Actions 运行备选入口](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47000671087)。GitHub 工件 15669841047 绑定源码 `592bdeb15b49d45c8181e84972dae7587dad2a75`，大小 62,682,077 字节，保留至新加坡时间 2027-01-02 08:09。使用已登录的 GitHub 下载。
+
+| 项目 | 校验值 |
+| --- | --- |
+| ZIP SHA-256 | `7ecfb55c8b94e3a0b9d5688945c6ce483f63aeafdb4fa1892dd43eea6fdf3a72` |
+| `manager-arm64.tar` SHA-256 | `bdce6ec84e1e81d3ba48d9d34445712fc125d9c6ee6c663188be98a10ec0294e` |
+| Manager 镜像 | `local/greenhouse-manager:fresh-592bdeb15b49`，`linux/arm64`，镜像 ID `sha256:108bef2380f4ba27ce9a4134d79bc64554ed7a2681fc6dadfa3e2ead946e39f1` |
+| `recovery/manifest.json` SHA-256 | `4d8241d71c1b5637c84b19425d001d61a42dffdca6f58b78183b4e27f805e6e8` |
+
+ZIP 中含 `manager-arm64.tar`、`recovery/`、`binding.json` 和 `SHA256SUMS`。原生 ARM64 CI 从工件存储回下载并核对了全部校验值、两个包的源码绑定和恢复入口。GitHub 连接器另一次完整获取成功。本云端 CLI 的 Azure 下载重定向被拦截。交付采用有保留期的 GitHub 工件页及运行页链接。证据 `EV-20261203-009`。
+
+## 三组件复核进展
+
+源码对照使用 HA R8 精确提交 `8bf8a94c071a0db2f6f9f2c12d2f5100b3dadd85`、Broker BOTA09 精确提交 `dc64425087557fa3d6c3d9e099aa6ba9b8fa980b`。当前候选的 Manager、Broker、HA USB、IPC 和单组件签名合同定向回归共 399 项通过。
+
+| 核对项 | 已核对的范围 |
+| --- | --- |
+| Manager | 普通用户动作通过现有 IPC、持久意图和事务锁分派到 Generic V2。安装时重核归档、前代和一次性授权。故障回滚、中断后终态对齐和重复投递参与回归。 |
+| Broker | 复用原状态账本、安装健康检查与自恢复执行器。S1 的签名校验、准备拒绝、故障恢复和 A 成功后 B 失败保持 A 版本及新数据参与回归。 |
+| HA | 保留 R8 的 USB、持久恢复和 `allow_read_only=True` 回滚护栏。旧 IPC 形态、介质绑定及宿主签名离线复核参与回归。后续组件需要与实测 HA 对应的已接受组合。源码中自动写入该组合的入口为 Manager/Broker 产品 Worker。用隔离样本复现旧组合记录被拒绝。连续迁移前必须核对可信记录如何随 HA 切换更新。 |
+| 当前精确工件 | Manager 验证包已回下载核对。最后检查时完整原生 ARM64 流水线在拉取同伴镜像，Manager A-to-B 仍在执行。全链路结论待补充。 |
+
+本 ZIP 用于验证准备。实机前须获得符合现有信任策略的签名发布、测试前代批准和具体备用 T1 基线。还需核对备用 T1 的当前 Manager 是否已提供一键控件。测试签名、设备基线与回滚材料齐备后，操作员使用交付文件即可开始获准的设备阶段。证据 `EV-20261203-010`。
