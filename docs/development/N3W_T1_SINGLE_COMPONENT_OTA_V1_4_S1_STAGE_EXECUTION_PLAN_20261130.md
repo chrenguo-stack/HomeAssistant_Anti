@@ -743,3 +743,5 @@ RELEASE=false
 修复已在 [Broker 启动许可评审分支](https://github.com/chrenguo-stack/HomeAssistant_Anti/tree/review/n3w-t1-ota-broker-activation-gate-20261203) 完成隔离验证。纳入 PR #12 产品源码前，在备用 T1 分别验证旧版回退收尾和修复后目标端的一键升级，并运行整合后精确提交的 CI。安装器须以实际前代 PYZ 的方法集合完成预检，覆盖前代、替换及新版启动之间的过渡。实机证据见 [S1-06 Broker 回退记录](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-one-click-entry.md)。
 
 已完成旧版回退收尾的实机验证。备用 T1 安装 R2 后，本轮 Broker 事务进入 `B10B_ROLLED_BACK`，三个运行身份、HA HTTP 和 MQTT 认证恢复到验收前的组合，见 `EV-20261203-059`。目标端的修复版 Broker 一键验收、产品源码整合和对应提交的 CI 仍待完成。
+
+新对话使用 [Broker 复测与整合 CI 交接](N3W_T1_OTA_V1_4_1_S1_06_BROKER_RETEST_NEW_CHAT_HANDOFF_20261203.md)。
