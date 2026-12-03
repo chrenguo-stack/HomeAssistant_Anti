@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read the bound spare T1 Broker baseline before selecting an offline candidate."""
+"""Read the bound spare T1 baseline for the Broker activation fix retest."""
 
 from __future__ import annotations
 
@@ -8,16 +8,15 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 
 UPDATER = Path("/opt/n3w-t1-core-updater/ha-recovery.pyz")
-UPDATER_SHA = "8de14e2e5a63ce382dfa340e6c3d2196e36a16a64604a50a05dd6301aa50eb99"
+UPDATER_SHA = "5be82d4e9868fbcfc7ef63c991c06152c43ae6e227b4ce9dc036d25f3e756c28"
 HOST_FINGERPRINT = "SHA256:LmyuK0O6XX0IGPpTtBdaa/WEQgd7Msr0Swv4hubkqQE"
 ACCEPTED_RELEASE = "e7099fd45db5e7cb646ecf454dc1a572517ccea7c26fcb2326984675a8b9d775"
 PREVIOUS_BROKER = "local/n3w-mosquitto:2.1.2-3184566d"
-PREVIOUS_ARCHIVE = Path("/var/lib/n3w-t1-core-updater/bota08-staging/broker-2.1.2-arm64.tar")
-PREVIOUS_ARCHIVE_SHA = "7ff611dfa337e156b5f9e9818b4572f1f6a7dc3a1e766ec628be6cc24160fb96"
 EXPECTED = {
     "manager": ("local/greenhouse-manager:fresh-592bdeb15b49",
                 "sha256:6bfc30dcb0715be5c7df5b31aa7abaa61f1195c7b8dbb21729acf9781904a628"),
@@ -33,30 +32,24 @@ def require(condition: bool, reason: str) -> None:
         raise RuntimeError(reason)
 
 
-def existing_archive() -> dict:
-    if PREVIOUS_ARCHIVE.is_symlink() or not PREVIOUS_ARCHIVE.is_file():
-        return {"status": "NOT_AVAILABLE"}
-    with PREVIOUS_ARCHIVE.open("rb") as stream:
-        digest = sha256()
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-        count = stream.tell()
-    actual = digest.hexdigest()
-    return {"status": "HISTORICAL_MATCH" if actual == PREVIOUS_ARCHIVE_SHA else "REQUIRES_REVIEW",
-            "size_bytes": count, "sha256": actual}
-
-
 def inspect_baseline() -> dict:
     require(os.geteuid() == 0, "root_required")
     fingerprint = subprocess.check_output(
         ["ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub", "-E", "sha256"], text=True, timeout=10,
     ).split()[1]
-    require(fingerprint == HOST_FINGERPRINT and sha256(UPDATER.read_bytes()).hexdigest() == UPDATER_SHA,
+    mode = UPDATER.lstat()
+    require(fingerprint == HOST_FINGERPRINT and stat.S_ISREG(mode.st_mode) and mode.st_uid == 0
+            and not mode.st_mode & 0o022 and sha256(UPDATER.read_bytes()).hexdigest() == UPDATER_SHA,
             "host_or_updater_identity_mismatch")
     sys.path.insert(0, str(UPDATER))
+    import check_spare_ota_mqtt_permissions as mqtt_permissions
+    from stage_spare_broker_offer import read_retest_history
+    from stage_spare_manager_final import PUBLIC_KEY_SHA
     from n3w_t1_core_updater_host import LocalHost
     from n3w_t1_core_updater_product_intent import ProductIntents
-    from n3w_t1_core_updater_release_contract import read_accepted_release, release_runtime_sha256
+    from n3w_t1_core_updater_release_contract import (
+        read_accepted_release, release_runtime_sha256, trust_key,
+    )
     from n3w_t1_core_updater_v2 import MultiComponentCoreUpdater
     from n3w_t1_core_updater_v2_common import canonical, sha256_bytes
     from n3w_t1_core_updater_v2_state import V2StateStore
@@ -66,7 +59,11 @@ def inspect_baseline() -> dict:
     host = LocalHost()
     with store.lock():
         records = store.require_idle()
-        require(not ProductIntents(store).pending(), "product_intent_pending")
+        product = ProductIntents(store)
+        require(not product.pending(), "product_intent_pending")
+        history = read_retest_history(store, product, records["broker"])
+        key_sha = sha256(trust_key(history["trust"]["public_key_der_base64"])).hexdigest()
+        require(key_sha == PUBLIC_KEY_SHA, "dedicated_test_signer_mismatch")
         host.assert_component_upgradeable("broker")
         snapshot = host.inspect_v2()
         observed = {}
@@ -75,6 +72,15 @@ def inspect_baseline() -> dict:
             require((runtime["image_ref"], runtime["image_id"]) == expected and runtime["platform"] == "linux/arm64"
                     and snapshot["image_binding_modes"][name] == "dynamic", f"runtime_drift_{name}")
             observed[name] = {field: runtime[field] for field in ("image_ref", "image_id", "platform")}
+        require(snapshot["homeassistant_http_status"] in (200, 401)
+                and all(snapshot["mqtt_authenticated"][name] is True for name in ("manager", "homeassistant")),
+                "spare_service_health_unavailable")
+        mqtt_permissions.UPDATER_SHA = UPDATER_SHA
+        permissions = mqtt_permissions.read_permission_context(
+            broker=True, require_historical_archive=False,
+        )["permissions"]
+        require(all(value in ("ALLOWED", "ALLOWED_BY_DEFAULT") for value in permissions.values()),
+                "broker_button_permissions_incomplete")
         accepted = read_accepted_release(store.root / "signed-releases")
         require(accepted["release_id"] == ACCEPTED_RELEASE, "accepted_release_drift")
         runtime_sha = release_runtime_sha256(accepted, snapshot)
@@ -86,7 +92,13 @@ def inspect_baseline() -> dict:
             "accepted_runtime_sha256": runtime_sha,
             "baseline_sha256": sha256_bytes(canonical(baseline)),
             "previous_broker_runtime_id_if_cached": host.image_id(PREVIOUS_BROKER),
-            "previous_broker_archive": existing_archive(),
+            "recovery_pyz_sha256": UPDATER_SHA,
+            "trusted_signer_sha256": key_sha,
+            "minimum_index_sequence": history["trust"]["minimum_index_sequence"],
+            "highest_observed_index_sequence": history["highest_index_sequence"],
+            "active_transaction": False,
+            "pending_product_intent": False,
+            "broker_button_permissions": permissions,
             "docker_free_bytes": host.image_storage_available_bytes(),
             "state_free_bytes": host.root_available_bytes(store.root),
             "mqtt_authenticated": snapshot["mqtt_authenticated"],
@@ -95,7 +107,7 @@ def inspect_baseline() -> dict:
         }
 
 
-if __name__ == "__main__":
+def main() -> None:
     try:
         result = inspect_baseline()
     except (OSError, RuntimeError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as error:
@@ -105,3 +117,7 @@ if __name__ == "__main__":
         result = {"status": "STOP", "reason": reason}
     print(json.dumps(result, sort_keys=True, indent=2))
     raise SystemExit(0 if result["status"] == "BROKER_PREFLIGHT_PASS" else 1)
+
+
+if __name__ == "__main__":
+    main()

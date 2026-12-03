@@ -2,6 +2,7 @@
 """Package the exact, authorized S1-06 spare T1 Broker OTA release."""
 
 from argparse import ArgumentParser
+import base64
 from datetime import datetime
 import hashlib
 import json
@@ -20,8 +21,19 @@ from n3w_t1_core_updater_release_contract import (
 )
 from n3w_t1_core_updater_v2_common import A1_CLASSIFICATION_SHA256, TARGET_SCHEMA_V2, ComponentTarget
 from check_spare_broker_upgrade_baseline import EXPECTED
-from stage_spare_broker_offer import PREDECESSOR, PREDECESSOR_RUNTIME, TARGET, TARGET_ARCHIVE_SHA, require
+from stage_spare_broker_offer import (
+    PREDECESSOR, PREDECESSOR_RUNTIME, RETEST_RECOVERY_SHA, TARGET, TARGET_ARCHIVE_SHA, require,
+)
 from stage_spare_manager_final import PUBLIC_KEY_SHA
+
+RETEST_HEAD = "0a70f10298f5ed333744d45dabfc0615bba74db7"
+RETEST_SCOPE = "s1-06-spare-t1-broker-local-ota-retest"
+EXECUTORS = ("stage_spare_broker_offer.py", "stage_spare_manager_final.py", "spare_manager_preflight.py",
+             "verify_spare_manager_one_click.py")
+PACKAGE_MEMBERS = {
+    "binding.json", "broker-arm64.tar", "compatibility.json", "index.json", "index.json.sig",
+    "release.json", "release.json.sig", "target.json", *EXECUTORS,
+}
 
 tools = Path(__file__).resolve().parent
 source_artifact = {
@@ -41,12 +53,26 @@ def emit(directory, name, document):
     return path
 
 
-def build(directory, key_path, expires, expected_key_sha, *, ci_directory, manager_manifest):
-    require(key_path.is_file() and not key_path.is_symlink() and key_path.stat().st_mode & 0o077 == 0,
-            "signing_key_file_insecure")
-    public_key = subprocess.check_output(["/usr/bin/openssl", "pkey", "-in", str(key_path),
-                                          "-pubout", "-outform", "DER"])
-    require(digest(public_key) == expected_key_sha, "spare_test_signer_mismatch")
+def prepare(directory, expires, *, ci_directory, manager_manifest, baseline=None):
+    retest = baseline is not None
+    sequence = 3
+    if retest:
+        for name, expected in EXPECTED.items():
+            runtime = baseline["running"][name]
+            require((runtime["image_ref"], runtime["image_id"]) == expected and runtime["platform"] == "linux/arm64",
+                    "unexpected_retest_runtime")
+        require(baseline["status"] == "BROKER_PREFLIGHT_PASS"
+                and baseline["accepted_release_id"] == PREDECESSOR
+                and baseline["accepted_runtime_sha256"] == PREDECESSOR_RUNTIME
+                and baseline["recovery_pyz_sha256"] == RETEST_RECOVERY_SHA
+                and baseline["trusted_signer_sha256"] == PUBLIC_KEY_SHA
+                and baseline["active_transaction"] is False and baseline["pending_product_intent"] is False,
+                "unexpected_retest_baseline")
+        highest = baseline["highest_observed_index_sequence"]
+        minimum = baseline["minimum_index_sequence"]
+        require(type(highest) is int and highest >= 3 and type(minimum) is int and minimum > 0,
+                "invalid_retest_index_sequence")
+        sequence = max(highest + 1, minimum)
     directory.mkdir(mode=0o700)
     archive = ci_directory / "broker-arm64.tar"
     ci = json.loads((ci_directory / "binding.json").read_bytes())
@@ -61,7 +87,7 @@ def build(directory, key_path, expires, expected_key_sha, *, ci_directory, manag
     require(predecessor["release_id"] == PREDECESSOR and predecessor["stack_version"] == "0.0.3",
             "expected_manager_release_not_found")
     material = release_material(predecessor)
-    material["stack_version"] = "0.0.4"
+    material["stack_version"] = "0.0.5" if retest else "0.0.4"
     material["components"]["broker"].update(image=TARGET, identity={"kind": "tar_sha256", "sha256": TARGET_ARCHIVE_SHA})
     stack = make_release(material)
     review = {
@@ -83,6 +109,8 @@ def build(directory, key_path, expires, expected_key_sha, *, ci_directory, manag
         ],
         "live_peer_trial_required": True,
     }
+    if retest:
+        review["basis"].append(f"Recovery source {RETEST_HEAD} builds the installed R2 SHA-256 {RETEST_RECOVERY_SHA}.")
     review_sha = digest(canonical(review))
     emit(directory, "compatibility.json", {"payload": review, "canonical_payload_sha256": review_sha,
                                            "canonicalization": "sorted compact UTF-8 JSON"})
@@ -109,52 +137,134 @@ def build(directory, key_path, expires, expected_key_sha, *, ci_directory, manag
         "required_updater_capabilities": sorted(CHECKER_CAPABILITIES),
     })
     index = emit(directory, "index.json", {
-        "schema": INDEX_SCHEMA, "sequence": 3, "expires_at_unix": expires,
+        "schema": INDEX_SCHEMA, "sequence": sequence, "expires_at_unix": expires,
         "entries": [{"component": "broker", "release_id": stack["release_id"],
                      "release_path": "broker-2.1.2-3184566d/release.json", "release_sha256": digest(manifest.read_bytes())}],
     })
-    for item in (index, manifest):
-        subprocess.run(["/usr/bin/openssl", "pkeyutl", "-sign", "-rawin", "-inkey", str(key_path),
-                        "-in", str(item), "-out", str(item) + ".sig"], check=True)
+    binding = {"scope": RETEST_SCOPE if retest else "s1-06-spare-t1-broker-local-ota",
+               "release_id": stack["release_id"], "manifest_sha256": digest(manifest.read_bytes()),
+               "expires_at_unix": expires}
+    if retest:
+        binding.update(index_sequence=sequence, baseline_sha256=baseline["baseline_sha256"],
+                       recovery_source_sha=RETEST_HEAD, recovery_pyz_sha256=RETEST_RECOVERY_SHA)
+    emit(directory, "binding.json", binding)
+    shutil.copyfile(archive, directory / archive.name)
+    for name in EXECUTORS:
+        shutil.copyfile(tools / name, directory / name)
+    return binding
+
+
+def validate_package(directory, public_key, expected_key_sha):
+    require({path.name for path in directory.iterdir()} == PACKAGE_MEMBERS
+            and all(path.is_file() and not path.is_symlink() for path in directory.iterdir()),
+            "unexpected_package_members")
+    require(all((directory / name).read_bytes() == (tools / name).read_bytes() for name in EXECUTORS),
+            "package_executor_drift")
+    require(digest(public_key) == expected_key_sha, "spare_test_signer_mismatch")
+    index, manifest = directory / "index.json", directory / "release.json"
+    archive = directory / "broker-arm64.tar"
     metadata = SignedMetadata(index.read_bytes(), (directory / "index.json.sig").read_bytes(),
                               manifest.read_bytes(), (directory / "release.json.sig").read_bytes())
     release = verify_component_release(metadata, key=public_key, minimum_sequence=2,
                                        updater_version=CHECKER_VERSION, updater_capabilities=CHECKER_CAPABILITIES)
     require(release.predecessor_runtime_sha256 == PREDECESSOR_RUNTIME, "accepted_runtime_binding_mismatch")
+    binding = json.loads((directory / "binding.json").read_bytes())
+    require(release.pin.release_id == binding["release_id"]
+            and release.pin.manifest_sha256 == binding["manifest_sha256"]
+            and release.expires_at_unix == binding["expires_at_unix"], "candidate_manifest_binding_mismatch")
+    if binding["scope"] == RETEST_SCOPE:
+        require(binding["index_sequence"] == release.pin.index_sequence
+                and binding["recovery_source_sha"] == RETEST_HEAD
+                and binding["recovery_pyz_sha256"] == RETEST_RECOVERY_SHA,
+                "retest_package_binding_mismatch")
+    target = ComponentTarget.load(directory / "target.json")
+    require(release.target_image == target.target_image_ref == TARGET
+            and release.archive_sha256 == target.target_archive_sha256 == TARGET_ARCHIVE_SHA,
+            "candidate_target_binding_mismatch")
+    from n3w_t1_core_updater_release_contract import local_compatibility_sha256
+    from n3w_t1_portable_image_identity import parse_verified_load_archive
+
+    require(local_compatibility_sha256(directory, target) == release.compatibility_sha256,
+            "compatibility_binding_mismatch")
     with archive.open("rb") as stream:
         release.verify_archive(stream)
-    binding = {"scope": "s1-06-spare-t1-broker-local-ota", "release_id": release.pin.release_id,
-               "manifest_sha256": release.pin.manifest_sha256, "expires_at_unix": release.expires_at_unix}
-    emit(directory, "binding.json", binding)
-    shutil.copyfile(archive, directory / archive.name)
-    for name in ("stage_spare_broker_offer.py", "stage_spare_manager_final.py", "spare_manager_preflight.py"):
-        shutil.copyfile(tools / name, directory / name)
+        stream.seek(0)
+        identity = parse_verified_load_archive(
+            stream, archive_sha256=release.archive_sha256, archive_size_bytes=release.archive_size,
+            expected_tag=TARGET,
+        )
+        require((identity.os, identity.architecture) == ("linux", "arm64"), "candidate_archive_platform_mismatch")
     return binding
+
+
+def build(directory, key_path, expires, expected_key_sha, *, ci_directory, manager_manifest, baseline=None):
+    require(key_path.is_file() and not key_path.is_symlink() and key_path.stat().st_mode & 0o077 == 0,
+            "signing_key_file_insecure")
+    public_key = subprocess.check_output(["/usr/bin/openssl", "pkey", "-in", str(key_path),
+                                          "-pubout", "-outform", "DER"])
+    require(digest(public_key) == expected_key_sha, "spare_test_signer_mismatch")
+    prepare(directory, expires, ci_directory=ci_directory, manager_manifest=manager_manifest, baseline=baseline)
+    for name in ("index.json", "release.json"):
+        item = directory / name
+        subprocess.run(["/usr/bin/openssl", "pkeyutl", "-sign", "-rawin", "-inkey", str(key_path),
+                        "-in", str(item), "-out", str(item) + ".sig"], check=True)
+    return validate_package(directory, public_key, expected_key_sha)
+
+
+def zip_package(directory, destination):
+    with tempfile.TemporaryDirectory(prefix=".broker-ota-", dir=destination.parent) as scratch:
+        staging = Path(scratch) / "broker-ota.zip"
+        with zipfile.ZipFile(staging, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+            for path in sorted(directory.iterdir()):
+                info = zipfile.ZipInfo(path.name)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = 0o100600 << 16
+                bundle.writestr(info, path.read_bytes(), compresslevel=9)
+        with zipfile.ZipFile(staging) as bundle:
+            names = bundle.namelist()
+            require(len(names) == len(PACKAGE_MEMBERS) and set(names) == PACKAGE_MEMBERS
+                    and bundle.testzip() is None, "packaged_zip_invalid")
+            require(all(digest(bundle.read(name)) == digest((directory / name).read_bytes()) for name in names),
+                    "packaged_zip_member_drift")
+        os.link(staging, destination)
 
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--destination", type=Path, required=True)
-    parser.add_argument("--ci-directory", type=Path, required=True)
-    parser.add_argument("--manager-manifest", type=Path, required=True)
-    parser.add_argument("--signing-key", type=Path, required=True)
-    parser.add_argument("--expires", required=True, help="ISO 8601 date and time with UTC offset.")
+    parser.add_argument("--ci-directory", type=Path)
+    parser.add_argument("--manager-manifest", type=Path)
+    parser.add_argument("--baseline", type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--signing-key", type=Path)
+    mode.add_argument("--prepare", action="store_true")
+    mode.add_argument("--signed-directory", type=Path)
+    parser.add_argument("--public-trust", type=Path)
+    parser.add_argument("--expires", help="ISO 8601 date and time with UTC offset.")
     args = parser.parse_args()
     os.umask(0o077)
-    until = datetime.fromisoformat(args.expires)
-    if until.utcoffset() is None:
-        parser.error("--expires requires a UTC offset")
-    with tempfile.TemporaryDirectory(prefix=".broker-signing-", dir=args.destination.parent) as scratch:
-        package = Path(scratch) / "broker-signed"
-        binding = build(package, args.signing_key, int(until.timestamp()), PUBLIC_KEY_SHA,
-                        ci_directory=args.ci_directory, manager_manifest=args.manager_manifest)
-        staging = Path(scratch) / "broker-ota.zip"
-        with zipfile.ZipFile(staging, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
-            for path in sorted(package.iterdir()):
-                info = zipfile.ZipInfo(path.name)
-                info.compress_type = zipfile.ZIP_DEFLATED
-                info.external_attr = 0o100600 << 16
-                bundle.writestr(info, path.read_bytes(), compresslevel=9)
-        os.link(staging, args.destination)
+    if args.signed_directory:
+        if args.public_trust is None:
+            parser.error("--signed-directory requires --public-trust")
+        trust = json.loads(args.public_trust.read_bytes())
+        key = base64.b64decode(trust["public_key_der_base64"], validate=True)
+        binding = validate_package(args.signed_directory, key, PUBLIC_KEY_SHA)
+        zip_package(args.signed_directory, args.destination)
+    else:
+        if not (args.ci_directory and args.manager_manifest and args.expires):
+            parser.error("preparing a candidate requires --ci-directory, --manager-manifest and --expires")
+        until = datetime.fromisoformat(args.expires)
+        if until.utcoffset() is None:
+            parser.error("--expires requires a UTC offset")
+        baseline = json.loads(args.baseline.read_bytes()) if args.baseline else None
+        inputs = {"ci_directory": args.ci_directory, "manager_manifest": args.manager_manifest, "baseline": baseline}
+        if args.prepare:
+            binding = prepare(args.destination, int(until.timestamp()), **inputs)
+            print(json.dumps(binding))
+            raise SystemExit
+        with tempfile.TemporaryDirectory(prefix=".broker-signing-", dir=args.destination.parent) as scratch:
+            package = Path(scratch) / "broker-signed"
+            binding = build(package, args.signing_key, int(until.timestamp()), PUBLIC_KEY_SHA, **inputs)
+            zip_package(package, args.destination)
     print(json.dumps({**binding, "zip_sha256": digest(args.destination.read_bytes()),
                       "zip_bytes": args.destination.stat().st_size}))

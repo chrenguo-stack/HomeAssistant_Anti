@@ -101,7 +101,7 @@ def permission(config: dict, roles: set[str], acltype: str, topic: str) -> str:
     return "ALLOWED_BY_DEFAULT" if config["defaultACLAccess"].get(default) else "MISSING"
 
 
-def read_permission_context(*, broker: bool = False) -> dict:
+def read_permission_context(*, broker: bool = False, require_historical_archive: bool = True) -> dict:
     require(os.geteuid() == 0, "root_required")
     fingerprint = run(["ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub", "-E", "sha256"]).split()[1]
     require(fingerprint == HOST_FINGERPRINT and sha256(UPDATER.read_bytes()).hexdigest() == UPDATER_SHA,
@@ -127,10 +127,11 @@ def read_permission_context(*, broker: bool = False) -> dict:
         require(accepted["release_id"] == ACCEPTED_RELEASE, "accepted_release_drift")
         require(release_runtime_sha256(accepted, host.inspect_v2()) == ACCEPTED_RUNTIME_SHA,
                 "accepted_runtime_drift")
-        archive = store.root / "bota08-staging" / "broker-2.1.2-arm64.tar"
-        require(archive.is_file() and not archive.is_symlink(), "historical_broker_archive_missing")
-        candidate_id = host.verify_image_archive(BROKER_CANDIDATE, archive, BROKER_ARCHIVE_SHA)
-        require(candidate_id == BROKER_CANDIDATE_ID, "historical_broker_runtime_identity_drift")
+        if require_historical_archive:
+            archive = store.root / "bota08-staging" / "broker-2.1.2-arm64.tar"
+            require(archive.is_file() and not archive.is_symlink(), "historical_broker_archive_missing")
+            candidate_id = host.verify_image_archive(BROKER_CANDIDATE, archive, BROKER_ARCHIVE_SHA)
+            require(candidate_id == BROKER_CANDIDATE_ID, "historical_broker_runtime_identity_drift")
         manager_image_expected = FINAL_MANAGER
         button = BROKER_TOPIC
     else:

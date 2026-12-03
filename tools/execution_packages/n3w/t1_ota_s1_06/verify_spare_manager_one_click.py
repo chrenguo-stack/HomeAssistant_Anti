@@ -86,7 +86,10 @@ def inspect_upgrade(store, product, host) -> dict:
     }
 
 
-def inspect_broker_upgrade(store, product, host) -> dict:
+def inspect_broker_upgrade(store, product, host, *, offer_id=None, release_id=None, manifest_sha=None) -> dict:
+    offer_id = BROKER_OFFER if offer_id is None else offer_id
+    release_id = BROKER_RELEASE if release_id is None else release_id
+    manifest_sha = BROKER_MANIFEST if manifest_sha is None else manifest_sha
     from n3w_t1_core_updater_broker_acceptance import PASS
     from n3w_t1_core_updater_broker_state import B10A, B10B
     from n3w_t1_core_updater_release_contract import (
@@ -95,16 +98,16 @@ def inspect_broker_upgrade(store, product, host) -> dict:
     from n3w_t1_core_updater_v2_common import canonical, sha256_bytes
 
     journal = product._journal()
-    entry = journal["offers"].get("broker:" + BROKER_OFFER)
+    entry = journal["offers"].get("broker:" + offer_id)
     if entry is None:
         offer = product.panel()["offers"].get("broker")
-        require(offer is None or offer["offer_id"] == BROKER_OFFER, "broker_offer_changed")
+        require(offer is None or offer["offer_id"] == offer_id, "broker_offer_changed")
         return {"status": "NO_UPGRADE_REQUEST", "component": "broker", "offer": offer}
     transaction = sha256_bytes(canonical({"broker_product_offer_sha256": entry["digest"]}))
     require(entry["action"] == "UPGRADE" and entry["transaction"] == transaction,
             "unexpected_broker_request_binding")
     result = {"status": entry["state"], "component": "broker", "action": entry["action"],
-              "offer_id": BROKER_OFFER, "transaction_id_sha256": transaction}
+              "offer_id": offer_id, "transaction_id_sha256": transaction}
     record = product._product_record("broker", entry)
     if record:
         report = record.get("last_acceptance_report") or {}
@@ -128,8 +131,8 @@ def inspect_broker_upgrade(store, product, host) -> dict:
             and not record["recovery_required"]
             and record["predecessor_image"] == BROKER_PREDECESSOR
             and record["target_image"] == BROKER_TARGET
-            and record["signed_release"]["release_id"] == BROKER_RELEASE
-            and record["signed_release"]["manifest_sha256"] == BROKER_MANIFEST,
+            and record["signed_release"]["release_id"] == release_id
+            and record["signed_release"]["manifest_sha256"] == manifest_sha,
             "exact_broker_receipt_unavailable")
     root = store.root / "signed-releases"
     accepted = read_accepted_release(root)
@@ -146,7 +149,7 @@ def inspect_broker_upgrade(store, product, host) -> dict:
     if entry["state"] == "COMMITTED":
         require(record["phase"] == B10A and acceptance == PASS
                 and broker["image_ref"] == BROKER_TARGET and broker["image_id"] == BROKER_TARGET_ID
-                and accepted["release_id"] == BROKER_RELEASE
+                and accepted["release_id"] == release_id
                 and committed_component_release(root / "broker", record, snapshot) == accepted,
                 "broker_commit_live_binding_mismatch")
     else:
@@ -158,7 +161,7 @@ def inspect_broker_upgrade(store, product, host) -> dict:
     require(journal == product._journal() and record == product._product_record("broker", entry),
             "upgrade_state_changed_during_observation")
     return {
-        **result, "attempted_release_id": BROKER_RELEASE, "accepted_release_id": accepted["release_id"],
+        **result, "attempted_release_id": release_id, "accepted_release_id": accepted["release_id"],
         "running_broker": broker["image_ref"], "target_acceptance_verdict": acceptance,
         "running_image_ids": {name: item["image_id"] for name, item in runtime.items()},
         "mqtt_authenticated": mqtt, "homeassistant_http_status": snapshot["homeassistant_http_status"],
@@ -166,15 +169,32 @@ def inspect_broker_upgrade(store, product, host) -> dict:
 
 
 def main() -> None:
-    broker_mode = sys.argv[1:] == ["--broker"]
+    args = sys.argv[1:]
+    broker_mode = bool(args) and args[0] in ("--broker", "--broker-retest")
+    retest = bool(args) and args[0] == "--broker-retest"
     host = None
     try:
-        require(sys.argv[1:] in ([], ["--broker"]), "unexpected_arguments")
+        facts = {}
+        expected_recovery = UPDATER_SHA
+        if retest:
+            require(len(args) == 2 and re.fullmatch(r"[a-f0-9]{64}", args[1]) is not None
+                    and args[1] != BROKER_OFFER, "new_broker_offer_id_required")
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from stage_spare_broker_offer import RETEST_RECOVERY_SHA
+
+            binding = json.loads(Path(__file__).with_name("binding.json").read_bytes())
+            require(binding["scope"] == "s1-06-spare-t1-broker-local-ota-retest"
+                    and binding["release_id"] != BROKER_RELEASE and binding["manifest_sha256"] != BROKER_MANIFEST,
+                    "new_broker_release_required")
+            expected_recovery = RETEST_RECOVERY_SHA
+            facts = {"offer_id": args[1], "release_id": binding["release_id"], "manifest_sha": binding["manifest_sha256"]}
+        else:
+            require(args in ([], ["--broker"]), "unexpected_arguments")
         require(os.geteuid() == 0, "root_required")
         fingerprint = subprocess.check_output(
             ["ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub", "-E", "sha256"], text=True, timeout=10,
         ).split()[1]
-        require(fingerprint == HOST_FINGERPRINT and sha256(UPDATER.read_bytes()).hexdigest() == UPDATER_SHA,
+        require(fingerprint == HOST_FINGERPRINT and sha256(UPDATER.read_bytes()).hexdigest() == expected_recovery,
                 "host_or_updater_identity_mismatch")
         sys.path.insert(0, str(UPDATER))
         from n3w_t1_core_updater_host import LocalHost
@@ -184,7 +204,7 @@ def main() -> None:
         store = V2StateStore()
         host = LocalHost()
         inspect = inspect_broker_upgrade if broker_mode else inspect_upgrade
-        report = inspect(store, ProductIntents(store), host)
+        report = inspect(store, ProductIntents(store), host, **facts)
     except (OSError, RuntimeError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as error:
         reason = str(error)
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", reason) is None:

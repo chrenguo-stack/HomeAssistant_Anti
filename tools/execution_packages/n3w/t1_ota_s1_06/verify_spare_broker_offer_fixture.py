@@ -2,6 +2,7 @@
 """Exercise the spare Broker package flow with a temporary laboratory signer."""
 
 from argparse import ArgumentParser
+from hashlib import sha256
 import base64
 import json
 import os
@@ -84,10 +85,17 @@ with tempfile.TemporaryDirectory() as temporary:
     )
     policy = SimpleNamespace(capture=lambda: {}, validate_pre=lambda *args: None,
                              validate_baseline=lambda *args: None)
+    real_check_output = subprocess.check_output
+
+    def check_output(argv, *args, **kwargs):
+        if argv[0] == "/usr/bin/ssh-keygen":
+            return "256 " + preflight.HOST_FINGERPRINT
+        return real_check_output(argv, *args, **kwargs)
+
     with (
         patch.object(preflight, "load_updater"),
         patch.object(manager, "PUBLIC_KEY_SHA", fingerprint),
-        patch.object(broker.subprocess, "check_output", return_value="256 " + preflight.HOST_FINGERPRINT),
+        patch.object(broker.subprocess, "check_output", side_effect=check_output),
         patch.object(state_module, "V2StateStore", return_value=store),
         patch.object(store, "read", return_value=record),
         patch.object(host_module, "LocalHost", return_value=host),
@@ -129,3 +137,68 @@ with tempfile.TemporaryDirectory() as temporary:
         assert broker.check_or_stage(package, publish=True) == result
         assert len(list(state.glob(".s1-06-broker-*"))) == 1
         print("PUBLISH: exact offer appears through normal ProductIntents panel; retry idempotent")
+
+        old_offer = ProductIntents(store)._offer("broker")
+        old_key = old_offer.key
+        old_transaction = "b" * 64
+        product = ProductIntents(store)
+        journal = product._journal()
+        journal["offers"][old_key] = {
+            "digest": old_offer.digest, "action": "UPGRADE", "state": "ROLLED_BACK",
+            "transaction": old_transaction,
+        }
+        product._write(journal)
+        old_record = {
+            "transaction_id_sha256": old_transaction, "status": "ROLLED_BACK", "phase": "B10B_ROLLED_BACK",
+            "rollback_step": "COMPLETED", "authorization_consumed": True, "recovery_required": False,
+            "signed_release": {
+                "release_id": old_offer.pin.release_id, "manifest_sha256": old_offer.pin.manifest_sha256,
+                "index_sha256": old_offer.pin.index_sha256, "index_sequence": old_offer.pin.index_sequence,
+            },
+        }
+        manager_index = authority / "manager/index.json"
+        manager_index.write_bytes(canonical({"sequence": 2}))
+        root_baseline = {
+            "status": "BROKER_PREFLIGHT_PASS", "accepted_release_id": broker.PREDECESSOR,
+            "accepted_runtime_sha256": broker.PREDECESSOR_RUNTIME,
+            "recovery_pyz_sha256": broker.RETEST_RECOVERY_SHA, "trusted_signer_sha256": fingerprint,
+            "active_transaction": False, "pending_product_intent": False,
+            "minimum_index_sequence": 2, "highest_observed_index_sequence": 3,
+            "running": observed["runtime"], "baseline_sha256": sha256(canonical(baseline.public())).hexdigest(),
+        }
+        retest_package = root / "retest-package"
+        old_frontend = (authority / "broker/frontend.json").read_bytes()
+        with (
+            patch.object(bundle, "PUBLIC_KEY_SHA", fingerprint),
+            patch.object(broker, "OLD_OFFER", old_offer.offer_id),
+            patch.object(broker, "OLD_TRANSACTION", old_transaction),
+            patch.object(broker, "OLD_RELEASE", old_offer.pin.release_id),
+            patch.object(broker, "OLD_MANIFEST", old_offer.pin.manifest_sha256),
+            patch.object(store, "require_idle", return_value={"broker": old_record}),
+        ):
+            new_binding = bundle.build(retest_package, key, int(time.time()) + 3600, fingerprint,
+                                       ci_directory=args.ci_directory, manager_manifest=manager_manifest,
+                                       baseline=root_baseline)
+            assert new_binding["index_sequence"] == old_offer.pin.index_sequence + 1
+            assert new_binding["release_id"] != old_offer.pin.release_id
+            checked = broker.check_or_stage(retest_package, publish=False, retest=True)
+            assert checked["status"] == "SIGNED_BROKER_RELEASE_VERIFIED"
+            assert product._journal() == journal
+            assert (authority / "broker/frontend.json").read_bytes() == old_frontend
+            with patch.object(ProductIntents, "_next", return_value=None):
+                try:
+                    broker.check_or_stage(retest_package, publish=True, retest=True)
+                except RuntimeError as error:
+                    assert str(error) == "broker_offer_not_ready"
+                else:
+                    raise AssertionError("retest published without a ready offer")
+            assert (authority / "broker/frontend.json").read_bytes() == old_frontend
+            published = broker.check_or_stage(retest_package, publish=True, retest=True)
+            assert published["status"] == "READY_FOR_HA_UPGRADE" and published["offer_id"] != old_offer.offer_id
+            assert product._journal() == journal
+            assert product._offer("broker").pin.release_id == new_binding["release_id"]
+            assert broker.check_or_stage(retest_package, publish=True, retest=True) == published
+            assert any(path.read_bytes() == old_frontend
+                       for path in state.glob(".s1-06-broker-*/signed-releases/broker/frontend.json"))
+            bundle.zip_package(retest_package, root / "retest.zip")
+        print("RETEST: exact ZIP, newer signed offer, preserved consumed history and prior cache, idempotent publication")
