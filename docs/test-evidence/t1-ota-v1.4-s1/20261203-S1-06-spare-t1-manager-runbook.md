@@ -9,7 +9,7 @@ PR #12 的 `592bdeb15b49d45c8181e84972dae7587dad2a75` 已通过 29 个 GitHub Ac
 | Manager ZIP SHA-256 | `7ecfb55c8b94e3a0b9d5688945c6ce483f63aeafdb4fa1892dd43eea6fdf3a72` |
 | `manager-arm64.tar` SHA-256 | `bdce6ec84e1e81d3ba48d9d34445712fc125d9c6ee6c663188be98a10ec0294e` |
 | 目标标签 | `local/greenhouse-manager:fresh-592bdeb15b49` |
-| 目标 ARM64 镜像 ID | `sha256:108bef2380f4ba27ce9a4134d79bc64554ed7a2681fc6dadfa3e2ead946e39f1` |
+| 目标 ARM64 归档配置摘要 | `sha256:108bef2380f4ba27ce9a4134d79bc64554ed7a2681fc6dadfa3e2ead946e39f1` |
 | `recovery/manifest.json` SHA-256 | `4d8241d71c1b5637c84b19425d001d61a42dffdca6f58b78183b4e27f805e6e8` |
 | `recovery/ha-recovery.pyz` SHA-256 | `8de14e2e5a63ce382dfa340e6c3d2196e36a16a64604a50a05dd6301aa50eb99` |
 
@@ -144,7 +144,7 @@ sudo python3 -I /opt/n3w-t1-core-updater/ha-recovery.pyz --product-status-with-h
 sudo python3 -I /opt/n3w-t1-core-updater/ha-recovery.pyz product-update manager status
 ```
 
-- `COMMITTED` 且界面显示升级成功时，核查 Manager 镜像 ID 为表中目标，HA、Broker 镜像 ID 与第二节一致，确认 HA 状态、采样/MQTT 和告警恢复正常。重跑第二节中的 Python 只读探针即可获得实测镜像 ID。保存开始时间、终态、事务摘要与本次健康观察。
+- `COMMITTED` 且界面显示升级成功时，核对宿主账本绑定的目标 Docker 运行 ID，确认 HA、Broker 运行 ID 与第二节一致，确认 HA 状态、采样/MQTT 和告警恢复正常。重跑第二节中的 Python 只读探针即可获得实测镜像 ID。保存开始时间、终态、事务摘要与本次健康观察。
 - `ROLLED_BACK` 时，保持设备运行并核查 Manager 已恢复前代 ID，HA、Broker 仍与前代一致，三组件健康恢复。将该次按回滚记录，交回状态输出。
 - `REJECTED`、升级未开始或批准超期时，保留设备与日志，查明拒绝原因后重新核定候选。
 - 正在处理、正在恢复或结果待核对时，保留现行事务和定时器，读取状态并等待接管。持续异常时提供状态和宿主日志，人工处置须先核定实际阶段与原件。
@@ -225,3 +225,7 @@ python3 -I install_spare_manager_bridge.py --bundle s1-06-manager-offline-025556
 已提交中间 Manager 的备用 T1 使用 [最终签名 ZIP](../../../tools/execution_packages/n3w/t1_ota_s1_06/s1-06-manager-offline-592bdeb15b49.zip)。ZIP 的 SHA-256 为 `5c9547c4e2ffcd81e38005cb04b8df16ef8c9ef52e7ee51316b104bca1218dc9`。它复用前次上传的最终 `manager-arm64.tar`，归档 SHA-256 为 `bdce6ec84e1e81d3ba48d9d34445712fc125d9c6ee6c663188be98a10ec0294e`。
 
 获准后把最终 ZIP 解到 root 独占的暂存目录。从该目录以 root 运行 `python3 -I stage_spare_manager_final.py --archive "$ota_archive" --confirm S1_06_STAGE_SPARE_MANAGER_592BDEB15B49`，其中 `ota_archive` 为已上传的最终 `manager-arm64.tar` 的完整路径。回显 `READY_FOR_HA_UPGRADE` 后，在 HA **系统更新**中寻找 Manager `fresh-592bdeb15b49`，仅点一次「升级」。保留电源，按第五节核对终态、三个运行镜像身份、MQTT 采样和 HA 状态。最终签名发布 ID 为 `e7099fd45db5e7cb646ecf454dc1a572517ccea7c26fcb2326984675a8b9d775`。[最终候选证据](20261203-S1-06-one-click-entry.md#最终-manager-离线一键候选)
+
+### 备用 T1 实机验收结果
+
+已通过最终 Manager `fresh-592bdeb15b49` 的 HA 一键升级。现场 Docker 运行 ID 为 `sha256:6bfc30dcb0715be5c7df5b31aa7abaa61f1195c7b8dbb21729acf9781904a628`。该 ID 由宿主镜像可移植校验和安装账本绑定。表中 CI 归档配置摘要用于归档校验。HA 与 Broker 的运行 ID 维持原基线，宿主已接受新的签名组合。状态卡所示 Broker 回滚是升级前已存在的组件终态。[完整结果 EV-20261203-037](20261203-S1-06-one-click-entry.md#备用-t1-最终-manager-ha-一键升级验收通过)

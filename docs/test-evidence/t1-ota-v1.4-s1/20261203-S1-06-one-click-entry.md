@@ -268,3 +268,21 @@ HA 和 Broker 运行 ID 与原基线一致。Manager 的现场 Docker ID 和中�
 ### 最终 Manager 一键实机终态核验
 
 已准备只读核验工具。它只认本次已就绪的 Manager offer ID，不把先前的中间镜像提交当作最终结果。对提交、回滚分别核对用户入口意图、匹配的执行器账本、签名发布、已接受组合、三个实测运行身份及 HA/MQTT 服务健康。测试用已签最终清单及隔离终态通过，包含无请求、排队、运行、拒绝、健康提交、回滚和同伴镜像漂移拒绝。目前等用户在 HA 点一次目标按钮并回传现场结果。证据 `EV-20261203-036`。[只读终态核验工具](../../../tools/execution_packages/n3w/t1_ota_s1_06/verify_spare_manager_one_click.py)
+
+### 备用 T1 最终 Manager HA 一键升级验收通过
+
+操作员在 HA 发起指定 Manager 的一次升级，回传页面「Manager 升级成功」和独立的宿主只读终态。该按钮请求的动作是 `UPGRADE`，offer ID 与实机就绪记录一致。本次设备授权已消费。
+
+| 核验项 | 实测结果 |
+| --- | --- |
+| 最终事务 | `COMMITTED` |
+| 事务摘要 | `35592becd2acbab3c942505c53e5868712d70e3a7bcd95c163441984c980a746` |
+| 签名发布和当前已接受发布 | `e7099fd45db5e7cb646ecf454dc1a572517ccea7c26fcb2326984675a8b9d775` |
+| Manager 运行镜像 | `local/greenhouse-manager:fresh-592bdeb15b49` |
+| Manager 实机 Docker 运行 ID | `sha256:6bfc30dcb0715be5c7df5b31aa7abaa61f1195c7b8dbb21729acf9781904a628` |
+| Home Assistant 运行 ID | `sha256:31bc185bfa185ed3dddce2f5bab867eb7d4ae96302bfd8b7f839fb0a9d5b7365` |
+| Broker 运行 ID | `sha256:77c0c69f40d3e57b7f4d964188e4fa8b280af80a7894fbdb3cfeb4b5e7f5657b` |
+| 已认证 MQTT 会话 | Manager 与 HA 均为 `true` |
+| HA 未认证 HTTP 健康探测 | `401`，符合宿主监听健康判定 |
+
+HA 同时显示「Broker 升级失败，已恢复升级前的版本」。初次现场预检时 Broker 账本已是 `ROLLED_BACK`。现有状态卡在没有活动事务时拼接各组件各自最近一次的结果，导致旧 Broker 终态与本次 Manager 终态并排显示。Broker 和 HA 的运行 ID 全程与本次升级前一致。本轮实机通过的是本地离线交付、HA 发起 Manager 单组件升级、宿主健康提交和接受组合回写。证据 `EV-20261203-037`。[状态卡生成逻辑](../../../host/greenhouse-manager/src/greenhouse_manager/runtime/ha_update.py#L219-L243)
