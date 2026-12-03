@@ -138,3 +138,11 @@ PR #12 的精确提交 `592bdeb15b49d45c8181e84972dae7587dad2a75` 的 29 个工�
 用户授权仅替换四个恢复文件、暂停并恢复 OTA 控制及失败时回退原件。操作员回传 `APPLIED`，保留原件备份 `/var/lib/n3w-t1-core-updater/s1-06-recovery-predecessor-592bdeb1`。四行实装文件 SHA-256 分别匹配上表目标。OTA IPC socket 和重试 timer 均输出 `active`。执行器在控制恢复前通过三组件原运行基线复核。本次更换仅覆盖宿主恢复程序和三个配套单元，业务镜像变更数为零。
 
 授权已随本次操作完成。接着核验中间 Manager 的签名发布、当前设备 A1 基线和受控维护安装。中间 Manager 健康提交并确认接受组合后，才进行最终 Manager 的 HA 一键验证。证据 `EV-20261203-018`。
+
+### 中间 Manager 签名前复核
+
+备用 T1 现行 Manager 的 Docker 运行 ID `c4bcb441…` 与 V1.3 KF-144 的已验证运行身份一致。KF-144 亦保存了该镜像的归档配置摘要 `95470782…`，两者分别绑定到运行观察和 Docker 归档。签名发布应绑定本次实测前代 Docker ID。中间 Manager 导入后须记录实际运行 ID，再为最终 Manager 签署以前者为前代的发布清单。[KF-144 实机记录](../../development/N3W_T1_OTA_V1_3_KF144_LIVE_REPAIR_PREEXECUTION_PACKAGE_20261123.md)
+
+只读源码对比确认当前 Manager 到中间 Manager 的直接 Manager 源码改动集中在 HA 升级状态、MQTT 入口、OTA IPC 和运行接线。中间镜像原有原生 CI 的 HA/Broker 版本与备用 T1 有差异。实机仍需核对现有同伴服务、持久状态和回滚前代。中间候选可按 V1.3 的本地交付方式提供签名材料，Manager 宿主维护入口在本地校验签名、目标归档、受保护的前代记录和有效的单次授权。最终 HA 一键阶段的自动分发使用受信任的 HTTPS 来源，现行 Updater 只接受标准 HTTPS 端口及直接成功响应。[签名准入合同](../../development/N3W_T1_OTA_V1_4_1_S1_02_SIGNED_RELEASE_CONTRACT.md)
+
+已修复操作手册中早期 zsh 修改引入的命令截断与重复段落。用 Bash 解析手册内八段 Shell，用 zsh 检验上传命令及四组模拟输入，包括带空格的 ZIP 路径和拒绝无效 SSH 目标。测试未接触实机。证据 `EV-20261203-019`。
