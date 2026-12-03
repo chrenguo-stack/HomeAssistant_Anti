@@ -292,3 +292,9 @@ HA 同时显示「Broker 升级失败，已恢复升级前的版本」。初次�
 操作员要求按步骤启动 Broker 独立实机验收。当前设备上一笔已接受发布来自 Manager 一键升级。第一步只核对三组件现场身份、Broker 升级保护、宿主空闲及剩余容量。检查备用 T1 历史 `2.1.2-3184566d` 镜像和对应 TAR 能否作为本地候选输入。V1.3 BOTA-08 已分别验收同一备用 T1 上的 `2.1.4` 到 `2.1.2` 和反向迁移。该记录约束当时执行器和同伴组合。正式选定本次实验室候选前仍需复核当前已接受组合、精确归档及 V1.4.1 准入。现有原生 ARM64 CI 工件 15667144423 还包含绑定源码的 Broker `2.1.2` TAR，作为历史归档不可用时的制品来源。
 
 只读脚本通过隔离测试，覆盖归档缺失、匹配、变化以及拒绝现场 Manager 身份变化，依赖从备用 T1 同版恢复 PYZ 导入。尚未在备用 T1 执行此次 Broker 预检或写入。证据 `EV-20261203-038`。[V1.3 双向现场记录](../../development/N3W_T1_BROKER_OTA_V1_3_BOTA08_BATCH3_SIGKILL_AND_REBOOT_CLOSURE_20261127.md#L78-L87) · [只读脚本](../../../tools/execution_packages/n3w/t1_ota_s1_06/check_spare_broker_upgrade_baseline.py)
+
+### 备用 T1 Broker 实机基线通过
+
+操作员返回 `BROKER_PREFLIGHT_PASS`。当前 Broker 为 `2.1.4-5d96ab48`，Broker 上一笔仍为历史 `ROLLED_BACK`。最终 Manager 和 Home Assistant 的运行身份与上次已接受组合相符，两个服务的 MQTT 会话均通过认证，HA HTTP 健康探测返回 `401`。Docker 与状态目录各报告 3,763,613,696 字节可用。当前组合摘要为 `04fd66671b29988729997c968c1b06676a1913aa9a07d91e1479e04fa31b2e39`，基线摘要为 `071c486049961870e4637c552f3e428aa0798bd2bc1ebed0619ae3ba4a621224`。
+
+机内留存的 `2.1.2-3184566d` TAR 长 27,549,696 字节，SHA-256 为 `7ff611dfa337e156b5f9e9818b4572f1f6a7dc3a1e766ec628be6cc24160fb96`，与历史记录相符。目标标签仍可解析到 Docker 运行 ID `sha256:df265f1e2b2e3dc35d5eb194e698c598e01c5ebca370da307b34332f9bf0a563`。本次采样只读，下一步核对候选镜像内容和 Broker 发现权限。证据 `EV-20261203-039`。
