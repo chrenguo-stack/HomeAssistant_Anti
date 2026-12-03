@@ -344,3 +344,7 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 只读终态工具新增 Broker 模式。它仅跟踪本轮 Broker offer，验证操作是 `UPGRADE`，再依据本次请求绑定匹配 Broker 专用账本。旧 `ROLLED_BACK` 不可作为本次结果。提交需分别确认 `B10A_COMMITTED`、Broker 目标验收 `PASS`、精确目标运行镜像、已接受组合和两个同伴运行镜像。回退需确认 `B10B_ROLLED_BACK`、升级前运行组合已恢复。两个终态都需确认 HA 与 Manager 重新认证连接 MQTT 和 HA HTTP 健康。
 
 68 项工具与现有 IPC 测试已通过，覆盖旧回退忽略、排队、真实签名清单绑定的提交及回退样本、MQTT 健康缺失和同伴镜像变化拒绝。待现场操作员点击一次并核验。证据 `EV-20261203-049`。[只读终态工具](../../../tools/execution_packages/n3w/t1_ota_s1_06/verify_spare_manager_one_click.py)
+
+### HA 发起本轮 Broker 升级，处于目标验收阶段
+
+操作员点击备用 T1 的 Broker 升级按钮，返回本轮 offer `f3ade8ef310826f7c73cffac5085bf8addfc08bd0b132ada0891be377b63c649` 对应的 `UPGRADE`。事务 `7763780392ab709cc4e8de912ca22193c4dfee428a61226f00f7fc5d1784990f` 已进入 `B8_TARGET_ACCEPTANCE`、`RECOVERING`，计数 2，故障码为空。此阶段已越过安装授权消费并启动候选服务的步骤。操作员同时报告 HA 网页不可访问。本次采样未证明候选验收通过或回退完成，需采集本轮验收检查分类、本机 HTTP 和恢复定时器的状态。证据 `EV-20261203-050`。
