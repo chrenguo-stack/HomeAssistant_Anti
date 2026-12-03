@@ -89,3 +89,17 @@ ZIP 中含 `manager-arm64.tar`、`recovery/`、`binding.json` 和 `SHA256SUMS`�
 PR #12 的精确提交 `592bdeb15b49d45c8181e84972dae7587dad2a75` 的 29 个工作流均成功。原生 ARM64 三组件运行及上传后重核、Manager A-to-B 四项作业、HA 恢复包精确绑定均通过。原生三镜像工件 15669262507 的 ZIP SHA-256 为 `9f86b7ca118eda6ca8be2998cebfdc0890d266bf926acf220ddedc9219dc0969`。另从 GitHub 独立下载恢复工件 15670036644，核对 ZIP、manifest、13 个文件、源码字段和 Manager 恢复能力入口。证据 `EV-20261203-011`。[原生 ARM64 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47000671087)
 
 [备用 T1 实机操作手册](20261203-S1-06-spare-t1-manager-runbook.md) 提供下载、校验、上传、只读预检、授权后宿主安装与激活、签名候选、一次确认和终态验收。已核验七段 Shell 和 Python 只读探针语法。前代和签名尚未绑定，当前可执行至备用 T1 只读预检，实机写入待具体绑定后的授权。证据 `EV-20261203-012`。
+
+## 备用 T1 只读预检与一键前代
+
+操作员核对的 ZIP 和清单所列全部文件校验通过。备用 T1 为 ARM64，三组件使用动态绑定，无活动事务和已排队意图。Manager 账本为 COMMITTED，Broker 和 HA 为 ROLLED_BACK，两项 OTA 运行单元均 active。当前运行组合如下。
+
+| 组件 | 当前镜像 | 实测镜像 ID |
+| --- | --- | --- |
+| Manager | `local/greenhouse-manager:fresh-1cae18039eee` | `sha256:c4bcb441de0554ebb20e3feb2b98a65cc435750539a2c951eb7be710ff191221` |
+| Home Assistant | `local/n3w-homeassistant:2026.10.4-5881590f` | `sha256:31bc185bfa185ed3dddce2f5bab867eb7d4ae96302bfd8b7f839fb0a9d5b7365` |
+| Broker | `local/n3w-mosquitto:2.1.4-5d96ab48` | `sha256:77c0c69f40d3e57b7f4d964188e4fa8b280af80a7894fbdb3cfeb4b5e7f5657b` |
+
+当前 `ha-recovery.pyz`、启动服务、重试服务及定时器与目标包存在差异。其余九项匹配。现有安装器会拒绝覆盖不同文件，因此需以四个实测前代摘要绑定受控替换和回退。宿主的信任策略、已接受组合和 Manager 产品批准文件均缺失。
+
+精确前代 Manager 源码 `1cae18039eee` 无 `UPGRADE` 入口，直接从此版本无法验证 HA 的一次点击。已找到包含 `UPGRADE` 的中间 Manager `local/greenhouse-manager:fresh-025556e355aa`。它与最终目标的 HA 状态显示源码和镜像 ID均有差异。原生产品入口验证仍应由该中间 Manager 对最终目标发起。原始精确构建的两项作业均通过，工件 15667144423 中 Manager tar SHA-256 为 `51bbd6367f5b9266036ffda6b3936d9f329c866f8058aad64f4775b0e98e9de2`，大小 62,977,536 字节，镜像 ID 为 `sha256:bc6d365ba11df8958c19f2b4b053c575b2fe3066bbea7d1f8c708317fd51bfad`。证据 `EV-20261203-013`。[原工件 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46995665215)
