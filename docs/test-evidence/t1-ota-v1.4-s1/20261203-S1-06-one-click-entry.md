@@ -324,3 +324,9 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 已准备打包入口、备用 T1 签名候选核验和经授权发布工具。打包入口绑定已接受 Manager 组合、唯一的 Broker 2.1.2 CI TAR、索引序号 3 和实验室短时效。候选校验复用设备上的 Broker 引擎，调用原 `check_candidate`，对发布包进行验签、镜像内容与空间校验，并确认现有组件和 Broker 前置条件。队列保持空闲。发布模式在原 OTA 锁内原子切换完整发布目录，保留此前的已接受发布、信任和 Manager 候选；若新 offer 不能显示为 `UPGRADE`，恢复原目录。
 
 以独立临时夹具密钥对精确 CI TAR 验证核验、损坏拒绝、发布失败时还原及成功后重复调用。产品接口读取正确的 Broker offer，Manager 原制品逐字节保留。Manager 发布工具和产品发布契约的 98 项现有测试全过。待操作员确认已有备用 T1 测试密钥可用于这一个 Broker 包，届时再生成可实机验签的 ZIP。证据 `EV-20261203-045`。[打包入口](../../../tools/execution_packages/n3w/t1_ota_s1_06/build_spare_broker_bundle.py) · [实机候选工具](../../../tools/execution_packages/n3w/t1_ota_s1_06/stage_spare_broker_offer.py) · [隔离验证](../../../tools/execution_packages/n3w/t1_ota_s1_06/verify_spare_broker_offer_fixture.py)
+
+### 备用 T1 Broker 签名 OTA ZIP 已交付并回验
+
+操作员授权用备用 T1 已信任的短期 Ed25519 测试签名方签发本轮 Broker 2.1.2 一个本地包。签名仅包含此候选及索引，序号 3，组合版本 `0.0.4`，到期于 2026-12-05 10:41:54 新加坡时间。发布 ID 为 `bd68bbf0d165d5f995d019d66448a19a6d1b03f7c85c8d581a2ccc82d6468075`，清单 SHA-256 为 `7f322c2451a6b048dce933a6e0c22d9b6ed568f1854a252e3e52e5f9d81cc229`。签名授权已消费。
+
+从实际交付地址重新下载完整 ZIP 并核对 SHA-256 `3185acdcae7fdad26ffbe6f2283184f7b657dad43d4c6a4b57da91f430a92d21` 和归档成员。用本轮 Manager 已归档的测试公钥验签，验证 Broker ARM64 TAR 内容、已接受前置组合、单组件边界及兼容性证据绑定。现场下一步上传 ZIP 到备用 T1 并执行 `--check`，获取该设备的签名及候选检查结果。此证据未触发现场发布或升级。证据 `EV-20261203-046`。[完整 OTA ZIP](https://raw.githubusercontent.com/chrenguo-stack/HomeAssistant_Anti/b287e8f28608a09e41495845edbd53a45b674baa/tools/execution_packages/n3w/t1_ota_s1_06/n3w-t1-broker-ota-2.1.2-3184566d-signed.zip)
