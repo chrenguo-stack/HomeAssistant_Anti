@@ -378,3 +378,7 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 ### 前代 PYZ 兼容修复包重新交付
 
 新安装器直接查询应用 systemd 单元的 `Result`，以 `exec-condition` 为确切前提。已在隔离环境从备用 T1 实测前代 SHA-256 `8de14e2e5a63ce382dfa340e6c3d2196e36a16a64604a50a05dd6301aa50eb99` 的实际 PYZ 导入 `LocalHost`，验证错误单元状态时拒绝且前代文件仍完整，正确单元状态时备份原件、保持文件模式并原子替换。新版恢复 PYZ 仍为 `5be82d4e9868fbcfc7ef63c991c06152c43ae6e227b4ce9dc036d25f3e756c28`。更新后的 ZIP SHA-256 `a2f6cc7d7417b8a9ebcd60fbffb8d3552746aec7d779ce3a24c630877b8ae95c` 已从固定 Raw 和 API 地址分别回验。操作员此前授予的原恢复操作授权继续适用。证据 `EV-20261203-057`。[更新后的恢复包](https://raw.githubusercontent.com/chrenguo-stack/HomeAssistant_Anti/24e13ee5f04f3e7b70579cef751fd98d0a840ef9/tools/execution_packages/n3w/t1_ota_s1_06/n3w-t1-spare-broker-rollback-recovery-r2.zip)
+
+### R2 恢复程序已在备用 T1 安装，已排队恢复
+
+操作员回传原授权范围内的 `RECOVERY_PATCH_INSTALLED`、`retry_requested=true`，实装 PYZ SHA-256 为 `5be82d4e9868fbcfc7ef63c991c06152c43ae6e227b4ce9dc036d25f3e756c28`，与 R2 包一致。安装器已在 OTA 私有状态目录备份原恢复文件，并将重试请求提交给已有的恢复 unit。授权已消费。此读数证明修复程序已替换、重试请求已被接受，待用已上传工具的 `--status` 检查 Broker 回退账本、三个运行镜像、HA HTTP 和两个应用的 MQTT 认证。证据 `EV-20261203-058`。
