@@ -51,6 +51,7 @@ def write_durable(path, contents, mode):
 
 
 def install(store, host, patch, original):
+    from n3w_t1_core_updater_common import SERVICES_UNIT
     from n3w_t1_core_updater_release_contract import read_accepted_release
 
     with store.lock():
@@ -71,7 +72,10 @@ def install(store, host, patch, original):
         host.require_manager_recovery_guard()
         host.require_broker_recovery_dispatch()
         runtime = host.observe_state_v2()
-        require(runtime["application_state"] == "stopped" and host.broker_peer_start_condition_failed()
+        service_result = subprocess.check_output(
+            ("systemctl", "show", "--property=Result", "--value", SERVICES_UNIT), timeout=10,
+        )
+        require(runtime["application_state"] == "stopped" and service_result.strip() == b"exec-condition"
                 and runtime["image_bindings"] == {
                     "broker": BROKER,
                     **{name: peer["image_ref"] for name, peer in record["pre_peer_runtime"].items()},
