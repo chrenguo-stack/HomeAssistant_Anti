@@ -338,3 +338,9 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 ### 备用 T1 Broker 一键候选发布且 HA 按钮已出现
 
 操作员授权发布已验签的 Broker 按钮，执行后回传 `READY_FOR_HA_UPGRADE`、`next_action=UPGRADE`，并确认 HA 的 N3-W T1 设备页出现升级按钮。新 offer ID 为 `f3ade8ef310826f7c73cffac5085bf8addfc08bd0b132ada0891be377b63c649`，目标镜像、清单、发布 ID 和有效期与已验签候选一致。发布授权已消费。当前已验证本地离线候选向 HA 的发现链，等待操作员点击与发布组合终态核验。证据 `EV-20261203-048`。
+
+### Broker 一键实机终态核验准备
+
+只读终态工具新增 Broker 模式。它仅跟踪本轮 Broker offer，验证操作是 `UPGRADE`，再依据本次请求绑定匹配 Broker 专用账本。旧 `ROLLED_BACK` 不可作为本次结果。提交需分别确认 `B10A_COMMITTED`、Broker 目标验收 `PASS`、精确目标运行镜像、已接受组合和两个同伴运行镜像。回退需确认 `B10B_ROLLED_BACK`、升级前运行组合已恢复。两个终态都需确认 HA 与 Manager 重新认证连接 MQTT 和 HA HTTP 健康。
+
+68 项工具与现有 IPC 测试已通过，覆盖旧回退忽略、排队、真实签名清单绑定的提交及回退样本、MQTT 健康缺失和同伴镜像变化拒绝。待现场操作员点击一次并核验。证据 `EV-20261203-049`。[只读终态工具](../../../tools/execution_packages/n3w/t1_ota_s1_06/verify_spare_manager_one_click.py)

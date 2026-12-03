@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read the terminal receipt for this spare T1's final Manager offer."""
+"""Read the receipt for the bound Manager or Broker one-click offer on spare T1."""
 
 from __future__ import annotations
 
@@ -25,6 +25,14 @@ PEERS = {
     "homeassistant": "sha256:31bc185bfa185ed3dddce2f5bab867eb7d4ae96302bfd8b7f839fb0a9d5b7365",
     "broker": "sha256:77c0c69f40d3e57b7f4d964188e4fa8b280af80a7894fbdb3cfeb4b5e7f5657b",
 }
+BROKER_OFFER = "f3ade8ef310826f7c73cffac5085bf8addfc08bd0b132ada0891be377b63c649"
+BROKER_RELEASE = "bd68bbf0d165d5f995d019d66448a19a6d1b03f7c85c8d581a2ccc82d6468075"
+BROKER_MANIFEST = "7f322c2451a6b048dce933a6e0c22d9b6ed568f1854a252e3e52e5f9d81cc229"
+BROKER_TARGET = "local/n3w-mosquitto:2.1.2-3184566d"
+BROKER_TARGET_ID = "sha256:df265f1e2b2e3dc35d5eb194e698c598e01c5ebca370da307b34332f9bf0a563"
+BROKER_PREDECESSOR = "local/n3w-mosquitto:2.1.4-5d96ab48"
+BROKER_PREDECESSOR_RUNTIME = "04fd66671b29988729997c968c1b06676a1913aa9a07d91e1479e04fa31b2e39"
+FINAL_MANAGER_RUNTIME = "sha256:6bfc30dcb0715be5c7df5b31aa7abaa61f1195c7b8dbb21729acf9781904a628"
 
 
 def require(condition: bool, reason: str) -> None:
@@ -77,8 +85,77 @@ def inspect_upgrade(store, product, host) -> dict:
     }
 
 
+def inspect_broker_upgrade(store, product, host) -> dict:
+    from n3w_t1_core_updater_broker_acceptance import PASS
+    from n3w_t1_core_updater_broker_state import B10A, B10B
+    from n3w_t1_core_updater_release_contract import (
+        committed_component_release, read_accepted_release, release_runtime_sha256,
+    )
+    from n3w_t1_core_updater_v2_common import canonical, sha256_bytes
+
+    journal = product._journal()
+    entry = journal["offers"].get("broker:" + BROKER_OFFER)
+    if entry is None:
+        offer = product.panel()["offers"].get("broker")
+        require(offer is None or offer["offer_id"] == BROKER_OFFER, "broker_offer_changed")
+        return {"status": "NO_UPGRADE_REQUEST", "component": "broker", "offer": offer}
+    transaction = sha256_bytes(canonical({"broker_product_offer_sha256": entry["digest"]}))
+    require(entry["action"] == "UPGRADE" and entry["transaction"] == transaction,
+            "unexpected_broker_request_binding")
+    result = {"status": entry["state"], "component": "broker", "action": entry["action"],
+              "offer_id": BROKER_OFFER, "transaction_id_sha256": transaction}
+    record = product._product_record("broker", entry)
+    if record:
+        result.update(broker_phase=record["phase"], broker_state=record["status"],
+                      failure_code=record.get("failure_code"), acceptance_attempts=record["acceptance_attempts"])
+    if entry["state"] not in {"COMMITTED", "ROLLED_BACK"}:
+        return result
+
+    require(record is not None and record["component"] == "broker"
+            and record["status"] == entry["state"] and record["authorization_consumed"]
+            and not record["recovery_required"]
+            and record["predecessor_image"] == BROKER_PREDECESSOR
+            and record["target_image"] == BROKER_TARGET
+            and record["signed_release"]["release_id"] == BROKER_RELEASE
+            and record["signed_release"]["manifest_sha256"] == BROKER_MANIFEST,
+            "exact_broker_receipt_unavailable")
+    root = store.root / "signed-releases"
+    accepted = read_accepted_release(root)
+    snapshot = host.inspect_v2()
+    runtime = snapshot["runtime"]
+    broker = runtime["broker"]
+    mqtt = snapshot["mqtt_authenticated"]
+    require(runtime["manager"]["image_id"] == FINAL_MANAGER_RUNTIME
+            and runtime["homeassistant"]["image_id"] == PEERS["homeassistant"],
+            "peer_runtime_image_changed")
+    require(mqtt["manager"] is True and mqtt["homeassistant"] is True
+            and snapshot["homeassistant_http_status"] in (200, 401), "post_upgrade_health_unavailable")
+    acceptance = (record.get("last_acceptance_report") or {}).get("verdict")
+    if entry["state"] == "COMMITTED":
+        require(record["phase"] == B10A and acceptance == PASS
+                and broker["image_ref"] == BROKER_TARGET and broker["image_id"] == BROKER_TARGET_ID
+                and accepted["release_id"] == BROKER_RELEASE
+                and committed_component_release(root / "broker", record, snapshot) == accepted,
+                "broker_commit_live_binding_mismatch")
+    else:
+        require(record["phase"] == B10B and record["rollback_step"] == "COMPLETED"
+                and broker["image_ref"] == BROKER_PREDECESSOR and broker["image_id"] == PEERS["broker"]
+                and accepted["release_id"] == FINAL_RELEASE
+                and release_runtime_sha256(accepted, snapshot) == BROKER_PREDECESSOR_RUNTIME,
+                "broker_rollback_live_binding_mismatch")
+    require(journal == product._journal() and record == product._product_record("broker", entry),
+            "upgrade_state_changed_during_observation")
+    return {
+        **result, "attempted_release_id": BROKER_RELEASE, "accepted_release_id": accepted["release_id"],
+        "running_broker": broker["image_ref"], "target_acceptance_verdict": acceptance,
+        "running_image_ids": {name: item["image_id"] for name, item in runtime.items()},
+        "mqtt_authenticated": mqtt, "homeassistant_http_status": snapshot["homeassistant_http_status"],
+    }
+
+
 def main() -> None:
     try:
+        require(sys.argv[1:] in ([], ["--broker"]), "unexpected_arguments")
         require(os.geteuid() == 0, "root_required")
         fingerprint = subprocess.check_output(
             ["ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub", "-E", "sha256"], text=True, timeout=10,
@@ -91,7 +168,8 @@ def main() -> None:
         from n3w_t1_core_updater_v2_state import V2StateStore
 
         store = V2StateStore()
-        report = inspect_upgrade(store, ProductIntents(store), LocalHost())
+        inspect = inspect_broker_upgrade if sys.argv[1:] else inspect_upgrade
+        report = inspect(store, ProductIntents(store), LocalHost())
     except (OSError, RuntimeError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as error:
         reason = str(error)
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", reason) is None:
