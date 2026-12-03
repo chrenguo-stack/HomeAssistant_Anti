@@ -238,3 +238,9 @@ HA 和 Broker 运行 ID 与原基线一致。Manager 的现场 Docker ID 和中�
 ### 最终 Manager 按钮现场未显示
 
 在宿主返回绑定的 `READY_FOR_HA_UPGRADE` 后，操作员在 HA 的 N3-W T1 设备页未看到「升级 Manager fresh-592bdeb15b49」。MQTT Info 显示原有实体 `update.n3_w_t1_home_assistant` 的发现主题和状态、属性订阅。已知现场读数尚无法定位 Manager 的候选读取、MQTT 发现或 HA 实体注册哪一步受阻。操作员未报告点击升级或新事务。保留现场候选，下一步只读核对当前宿主和 HA 的发现链。证据 `EV-20261203-029`。
+
+### 备用 T1 按钮发现只读诊断
+
+已准备只读探针。它核对宿主候选和该次按钮请求状态，在 Manager 容器内通过现有 Unix 套接字读取产品候选，并用实际中间 Manager 代码推导发现按钮。它还核对 Broker 当前日志中的同主题拒绝记录、持久 DynSec 匹配的发布规则和 HA 设备实体注册状态。输出省去 MQTT 身份、凭据和日志原文。
+
+精确中间 Manager 源码上确认探针正确区分目标按钮与 IPC 不可用。合成 DynSec 数据确认输出只保留匹配的发布规则。探针尚未在备用 T1 上运行。证据 `EV-20261203-030`。[只读诊断脚本](../../../tools/execution_packages/n3w/t1_ota_s1_06/diagnose_spare_manager_ha_button.py)
