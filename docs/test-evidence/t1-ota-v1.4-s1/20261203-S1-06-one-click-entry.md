@@ -334,3 +334,7 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 ### 备用 T1 Broker 2.1.2 候选实机验签通过
 
 操作员上传已校验的完整 ZIP 后，在备用 T1 执行只检查候选的入口，回传 `SIGNED_BROKER_RELEASE_VERIFIED`。组件为 `broker`，目标 `local/n3w-mosquitto:2.1.2-3184566d`，发布 ID `bd68bbf0d165d5f995d019d66448a19a6d1b03f7c85c8d581a2ccc82d6468075`、清单 SHA-256 `7f322c2451a6b048dce933a6e0c22d9b6ed568f1854a252e3e52e5f9d81cc229` 和到期时间均与已归档的签名 ZIP 相符。现场沿用备用 T1 已安装的测试信任与 Broker 候选校验。本次只检查候选，没有发布 HA offer 或触发组件安装。证据 `EV-20261203-047`。
+
+### 备用 T1 Broker 一键候选发布且 HA 按钮已出现
+
+操作员授权发布已验签的 Broker 按钮，执行后回传 `READY_FOR_HA_UPGRADE`、`next_action=UPGRADE`，并确认 HA 的 N3-W T1 设备页出现升级按钮。新 offer ID 为 `f3ade8ef310826f7c73cffac5085bf8addfc08bd0b132ada0891be377b63c649`，目标镜像、清单、发布 ID 和有效期与已验签候选一致。发布授权已消费。当前已验证本地离线候选向 HA 的发现链，等待操作员点击与发布组合终态核验。证据 `EV-20261203-048`。
