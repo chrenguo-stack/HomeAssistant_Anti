@@ -388,3 +388,11 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 操作员回传事务 `7763780392ab709cc4e8de912ca22193c4dfee428a61226f00f7fc5d1784990f` 的 `B10B_ROLLED_BACK`、`COMPLETED`、`predecessor_health=PASS`，应用系统状态为 `running / HEALTHY`。Broker 恢复到 `2.1.4-5d96ab48`，运行 ID `sha256:77c0c69f40d3e57b7f4d964188e4fa8b280af80a7894fbdb3cfeb4b5e7f5657b`。Manager `fresh-592bdeb15b49` 和 HA `2026.10.4-5881590f` 的两个精确运行 ID 与实机基线一致。Manager 与 HA 的 MQTT 认证均通过，HA 本机未认证 HTTP 探测为 `401`，已接受发布仍为验收前的 `e7099fd45db5e7cb646ecf454dc1a572517ccea7c26fcb2326984675a8b9d775`。证据 `EV-20261203-059`。
 
 结论范围为已授权安装 R2 后，现有系统从本轮 B9 阻断点完成回退并恢复应用服务。首次 Broker `2.1.2` 定向升级结果为未提交，目标端使用独立启动许可的正常一键路径仍需实机重测。源码处于评审分支，后续产品整合和该整合提交的 CI 待验证。
+
+### R2 后备用 T1 的 Broker 一键升级复测通过
+
+PR #12 整合提交 `0a70f10298f5ed333744d45dabfc0615bba74db7` 的 29 个工作流均成功。原生 ARM64 三组件构建及回下载验证通过，整合提交构建的恢复 PYZ 与备用 T1 已安装的 R2 逐字节相同。独立 HA 重建作业按冻结工件策略跳过，HA 绑定作业验证了冻结归档。证据 `EV-20261203-060`、`EV-20261203-063`。[ARM64 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47103204560) · [恢复包 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47103204194)
+
+从健康的 Broker `2.1.4-5d96ab48` 基线开始，备用 T1 通过序号 4 的离线签名包验包与候选发布。云端交付的 Broker ARM64 TAR 与原生 CI 导出一致。操作员通过 HA 对本轮新 offer `8fb8918047912702f9eee0b1a83add458839b6ae8db7891e3a2713ea0c2f19c8` 发起一次 `UPGRADE`。事务 `52d5f3ebd7872df8ed1975326e9fc7bbaa17d167930ee9be9e6a6dd6745e7706` 到达 `B10A_COMMITTED / COMMITTED`，第 2 次验收为 `PASS`，无失败检查项。备用机接受发布 `5b045ecae6f783a6b7d5271d03bd1796e008fe6beb5653668ab90e0958887457`，与实际尝试发布一致。证据 `EV-20261203-064`、`EV-20261203-070` 至 `EV-20261203-073`。[固定提交的完整签名 OTA ZIP](https://raw.githubusercontent.com/chrenguo-stack/HomeAssistant_Anti/96792b64aa1ae68107d51e1461e1492dc37961a4/tools/execution_packages/n3w/t1_ota_s1_06/N3W-T1-Broker-2.1.2-retest-seq4-compressed.zip)
+
+原测试信任已恢复，公钥 SPKI SHA-256 回读为 `587590500cfcc04f16ba8e72b02fdcbd225a8af6cfbe3fbfb07555d3f08d4352`。恢复后复查仍是同一笔 `COMMITTED`，Broker 运行 `2.1.2-3184566d`，运行 ID 为 `sha256:df265f1e2b2e3dc35d5eb194e698c598e01c5ebca370da307b34332f9bf0a563`。Manager 和 HA 的镜像身份与预检一致，两项 MQTT 认证为 `true`，HA 本机未认证 HTTP 为 `401`。证据 `EV-20261203-074`。实机结论适用于本次备用 T1、R2 和该签名候选；生产发布与其他设备验收保持各自的授权和验证范围。
