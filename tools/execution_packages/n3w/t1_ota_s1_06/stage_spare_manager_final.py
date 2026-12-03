@@ -46,7 +46,7 @@ def exchange_directories(left: Path, right: Path) -> None:
         raise OSError(ctypes.get_errno(), "atomic_directory_exchange_failed")
 
 
-def write_candidate(root: Path, files: dict[str, bytes], archive: Path) -> None:
+def write_candidate(root: Path, files: dict[str, bytes], archive: Path, *, component: str = "manager") -> None:
     from n3w_t1_core_updater_product_intent import _sync_directory
 
     for relative, raw in files.items():
@@ -55,11 +55,11 @@ def write_candidate(root: Path, files: dict[str, bytes], archive: Path) -> None:
             out.flush()
             os.fsync(out.fileno())
     verified_input = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(verified_input, "rb") as source, (root / "manager/archive.tar").open("xb") as out:
+    with os.fdopen(verified_input, "rb") as source, (root / component / "archive.tar").open("xb") as out:
         shutil.copyfileobj(source, out, 1024 * 1024)
         out.flush()
         os.fsync(out.fileno())
-    _sync_directory(root / "manager")
+    _sync_directory(root / component)
     _sync_directory(root)
 
 

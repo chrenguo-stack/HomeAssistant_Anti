@@ -318,3 +318,9 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 ### 备用 T1 已补齐 Broker 按钮发现权限
 
 操作员按授权执行后回传 `MQTT_PERMISSIONS_REPAIRED`。只新增一条 `publishClientSend` 权限，作用于 `homeassistant/button/n3w_t1_broker_upgrade/config`。工具回读变更并通过 MQTT 和三组件运行身份检查。命令订阅无需重新建立。原 DynSec 配置的私有备份 SHA-256 为 `dc558422269242f74e3c33a4c1df2fa7237250266a20328a4cbfe2cdba614732`。授权已消费。后续待签名候选交付、实机就绪和 HA 一键验证。证据 `EV-20261203-044`。
+
+### Broker 签名交付和单组件候选发布隔离验证
+
+已准备打包入口、备用 T1 签名候选核验和经授权发布工具。打包入口绑定已接受 Manager 组合、唯一的 Broker 2.1.2 CI TAR、索引序号 3 和实验室短时效。候选校验复用设备上的 Broker 引擎，调用原 `check_candidate`，对发布包进行验签、镜像内容与空间校验，并确认现有组件和 Broker 前置条件。队列保持空闲。发布模式在原 OTA 锁内原子切换完整发布目录，保留此前的已接受发布、信任和 Manager 候选；若新 offer 不能显示为 `UPGRADE`，恢复原目录。
+
+以独立临时夹具密钥对精确 CI TAR 验证核验、损坏拒绝、发布失败时还原及成功后重复调用。产品接口读取正确的 Broker offer，Manager 原制品逐字节保留。Manager 发布工具和产品发布契约的 98 项现有测试全过。待操作员确认已有备用 T1 测试密钥可用于这一个 Broker 包，届时再生成可实机验签的 ZIP。证据 `EV-20261203-045`。[打包入口](../../../tools/execution_packages/n3w/t1_ota_s1_06/build_spare_broker_bundle.py) · [实机候选工具](../../../tools/execution_packages/n3w/t1_ota_s1_06/stage_spare_broker_offer.py) · [隔离验证](../../../tools/execution_packages/n3w/t1_ota_s1_06/verify_spare_broker_offer_fixture.py)
