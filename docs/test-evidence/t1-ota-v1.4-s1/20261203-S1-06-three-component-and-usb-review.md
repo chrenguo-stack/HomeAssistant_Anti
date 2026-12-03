@@ -17,3 +17,9 @@
 1. 从获准的备用机通道读取 R2 哈希、HA 事务、恢复责任、活动 OTA、原绑定 USB 是否在场、整盘可见挂载及拔除状态。保留事务摘要，私有设备值留在本机。
 2. 仅在同一终态无恢复责任、唯一原绑定盘与文件系统匹配、无外部挂载时，使用精确事务摘要调用 `product-update homeassistant eject`。现有宿主入口负责内核整盘独占、刷盘、USB 移除和解绑取证。
 3. 回读 `SAFE_TO_REMOVE`、同一终态和凭据，并核对 HA 状态页提示。与实测不一致时保留工具错误与只读样本，依原门禁诊断。物理拔盘由现场操作员在系统确认后处理。
+
+## 修补提交的 CI 复核
+
+`051ee767a901b52131386470ed8d5fa96a82d2f7` 最后一轮核对为 27 个工作流成功、2 个运行中。HA 恢复包 `source`、`exact-binding`，Manager A-to-B 四项，原生 ARM64 三组件构建和工件回下载，以及隔离 MQTT 均通过。复核从 GitHub 独立下载 HA 恢复工件 `15734243362`，验证外层 ZIP、源 SHA、13 个文件和与云端构建逐字节相同的恢复 PYZ。Fresh bootstrap deployable payload `47130926112`、M2 node auth board lab `47130925929` 在该快照仍运行。证据 `EV-20261203-076`。[HA 恢复包 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47130926045) · [ARM64 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47130926214) · [Manager CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47130925799)
+
+备用 T1 的原盘和 HA 终态须用只读输出重新绑定，当前尚无实机拔除结果。该现场操作使用已装 R2 的验收入口；新提交的试验包尚未部署。
