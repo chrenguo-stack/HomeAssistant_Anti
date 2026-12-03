@@ -22,8 +22,14 @@
 
 `051ee767a901b52131386470ed8d5fa96a82d2f7` 最后一轮核对为 27 个工作流成功、2 个运行中。HA 恢复包 `source`、`exact-binding`，Manager A-to-B 四项，原生 ARM64 三组件构建和工件回下载，以及隔离 MQTT 均通过。复核从 GitHub 独立下载 HA 恢复工件 `15734243362`，验证外层 ZIP、源 SHA、13 个文件和与云端构建逐字节相同的恢复 PYZ。Fresh bootstrap deployable payload `47130926112`、M2 node auth board lab `47130925929` 在该快照仍运行。证据 `EV-20261203-076`。[HA 恢复包 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47130926045) · [ARM64 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47130926214) · [Manager CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47130925799)
 
-备用 T1 的原盘和 HA 终态须用只读输出重新绑定，当前尚无实机拔除结果。该现场操作使用已装 R2 的验收入口；新提交的试验包尚未部署。
+实机验收先通过只读输出重新绑定备用 T1 的原盘和 HA 终态。现场拔除使用已装 R2 的验收入口，新提交的试验包未部署。
 
 ### 备用 T1 绑定 USB 拔除前预检
 
 操作员回传的 R2 恢复包哈希匹配。当前 HA 事务 `6d0f36d1dfa8584477f2046bad5cb3ccf5458fea75b27da34a49c71e3758f102` 已到 `U13B_ROLLED_BACK / ROLLED_BACK`，恢复责任为 false，HA 正运行 `2026.10.4-5881590f`。既有 `U13A_COMMITTED` 是归档终态。T1 无活动账本或待处理意图，现行事务的绑定 USB 为 `OBSERVED`、`NO_MOUNT_SEEN`，拔除状态为 `EJECT_NOT_VERIFIED`。可进入绑定当前事务的宿主拔除入口，由入口独立核实整盘独占、刷盘和移除。证据 `EV-20261203-077`。
+
+### 备用 T1 宿主安全弹出通过
+
+2026-12-04（新加坡时间），操作员回传当前 HA 事务的弹出结果和随后执行的独立状态查询。弹出返回 `SAFE_TO_REMOVE`。只读状态确认 `usb_eject_state` 与 `media_state` 均为 `SAFE_TO_REMOVE`，绑定介质为 `NOT_OBSERVED`。设备解除后，挂载观测字段返回 `UNKNOWN`。当前账本仍为 `U13B_ROLLED_BACK / ROLLED_BACK`，`active_component=null`、`recovery_required=false`，HA 继续运行 `2026.10.4-5881590f`。独立归档终态仍为 `U13A_COMMITTED / COMMITTED`。
+
+宿主整盘安全弹出通过，授权操作已执行。HA 页面「USB 可安全拔除」及操作员物理拔除仍待回报。证据 `EV-20261204-001`。
