@@ -205,3 +205,17 @@ python3 -I ./spare_recovery_replacement.py check --recovery-dir "$PWD/payload/re
 ### 中间 Manager 的签名预检
 
 下载 [中间 Manager 签名 ZIP](../../../tools/execution_packages/n3w/t1_ota_s1_06/s1-06-manager-offline-025556e355aa.zip)，校验完整 SHA-256 为 `68dc21a9c4a59e4089a865ddedaab3bfec75238c96f211f6b683dfd1248a96ad`。在前次上传的 TAR 所在备用 T1 上，将 ZIP 解到 root 独占的暂存目录。若文件系统不保留 ZIP 权限，设定解包文件为 0600。以 root 运行 `python3 -I signed/verify_spare_manager_release.py "$ota_archive"`，变量 `ota_archive` 指向已上传的 `manager-predecessor-arm64.tar`。预期回显 `SIGNED_RELEASE_VERIFIED` 及发布 ID。此步校验有效签名、现有恢复入口、现场基线、确切归档和容量，文件保留在暂存目录。持久信任配置与安装分别受后续现场授权约束。[签名证据](20261203-S1-06-one-click-entry.md#中间-manager-离线测试签名包)
+
+### 授权后安装中间 Manager
+
+此步适用于已回传 `SIGNED_RELEASE_VERIFIED` 的备用 T1。候选只更换 Manager `fresh-1cae18039eee` 为 `fresh-025556e355aa`。必须先取得这台备用 T1 的测试信任写入、一次受控安装及必要回滚授权。将 [固定安装脚本](../../../tools/execution_packages/n3w/t1_ota_s1_06/install_spare_manager_bridge.py) 上传至先前验签的私有目录。脚本 SHA-256 为 `14d916da18032a709761577cd6d644d946b95ab96950ebbc8e56522445351d14`。
+
+在备用 T1 以 root 从该目录执行以下命令。将 `ota_archive` 设为已上传和验签的 `manager-predecessor-arm64.tar` 的完整路径。
+
+```sh
+set -e
+printf '%s  %s\n' '14d916da18032a709761577cd6d644d946b95ab96950ebbc8e56522445351d14' install_spare_manager_bridge.py | sha256sum --check --strict -
+python3 -I install_spare_manager_bridge.py --bundle s1-06-manager-offline-025556e355aa.zip --archive "$ota_archive" --confirm S1_06_INSTALL_SPARE_MANAGER_025556E355AA
+```
+
+`COMMITTED` 回显须包含新的 Manager Docker 运行 ID、两个同伴运行 ID、事务 ID 及已接受发布 ID。结合 HA 状态及 MQTT 数据确认现场健康。`ROLLED_BACK` 应回显原 Manager 与原接受组合。出现 `STOP`、`RECOVERY_PENDING` 或 SSH 断开时，保留现场输出和临时目录，先读原事务状态并等待恢复接管。终态确认后才根据已接受组合和新 Manager 实测运行 ID 签署最终版候选。
