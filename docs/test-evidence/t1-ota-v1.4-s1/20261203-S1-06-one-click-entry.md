@@ -360,3 +360,7 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 ### Broker 目标准入用尽三次预算，自动回退进行中
 
 备用 T1 返回同一事务 `7763780392ab709cc4e8de912ca22193c4dfee428a61226f00f7fc5d1784990f` 的 `B9_ROLLING_BACK`、`VERIFYING_PREDECESSOR` 和 `RECOVERING`。目标 `2.1.2` 三次预算耗尽，最后一份验收报告是 `EVIDENCE_UNAVAILABLE`，检查码为 `broker_target_runtime_unavailable`，主故障码为 `broker_target_evidence_budget_exhausted`。HA 在本机 `127.0.0.1:8123` 也无 HTTP 响应。现场已进入旧版本健康验证阶段，尚无 `B10B_ROLLED_BACK` 终态证据。下一次只读采集回退账本的 `predecessor_health`、systemd 单元状态、实际容器及本机 HTTP。证据 `EV-20261203-053`。
+
+### Broker 已恢复旧镜像，应用启动门禁阻断回退收尾
+
+备用 T1 本轮事务仍为 `B9_ROLLING_BACK / VERIFYING_PREDECESSOR`。旧版 Broker `2.1.4-5d96ab48` 已运行，Broker activation unit 为 `active/running`。Manager 和 HA 容器仍为 `Exited (137)`，应用 activation unit 为 `inactive`、`Result=exec-condition`。HA 本机无 HTTP 响应。回退账本报告 `PROVEN_FAIL: broker_predecessor_stopped_after_start`。OTA 重试定时器仍为 `active/waiting`。证据 `EV-20261203-054`。
