@@ -2,13 +2,13 @@
 
 `STAGE_EXECUTION_PLAN_TEMPLATE_VERSION=1.0`
 
-日期：2026-11-30（V1.41 归档修订：2026-12-03）
+日期：2026-11-30（V1.42 归档修订：2026-12-03）
 
 ## 1. 计划身份与权威
 
 ~~~text
 PLAN_ID=N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE
-PLAN_VERSION=1.41
+PLAN_VERSION=1.42
 PLAN_STATUS=ACTIVE
 LONG_TERM_GOAL=N3W_T1_OTA_PRODUCTIZATION
 STAGE_GOAL=V1_4_1_SINGLE_COMPONENT_OTA_CONVERGENCE
@@ -441,8 +441,9 @@ STOP_BOUNDARY=真实 USB、重启、断电、部署需要单独授权
 
 ~~~text
 TASK_ID=S1-06
-TASK_STATUS=SOFTWARE_REMEDIATION_REQUIRED
-CURRENT_SUBSTEP=ONE_CLICK_SOFTWARE_REMEDIATION
+TASK_STATUS=ACTIVE
+CURRENT_SUBSTEP=THREE_COMPONENT_REVIEW_AND_HA_BOUND_USB_EJECT
+TRUSTED_HTTPS_DISTRIBUTION=PAUSED_BY_OPERATOR
 ENTRY_EVIDENCE=EV-20261202-012
 HOST_READ_ONLY_STATUS_EVIDENCE=EV-20261202-015,EV-20261202-016
 MANAGER_HA_READ_ONLY_STATUS_EVIDENCE=EV-20261202-017,EV-20261202-018
@@ -486,6 +487,10 @@ HA 安装预检、容量重测和验收重试已在访问介质前取得事务�
 原分步控制和整盘拔除凭据两项缺口已完成隔离及 CI 验证。普通用户可在 HA 中对宿主批准的 Manager 或 Broker 候选分步推进单组件更新，原有宿主定时器继续负责执行和恢复。整盘独占、刷盘、USB 移除并复核设备消失后，宿主才保存绑定凭据并允许前端显示可拔。当时按分步操作口径归档软件出口，停止于实机验收前，S1-07 尚未进入。[软件出口与停止证据](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-software-exit.md)
 
 按用户明确的一次点击验收口径重新打开 S1-06 软件出口。先补齐可信候选自动获取和准备，以及一次确认触发整笔升级。`EV-20261203-001` 已定位两处缺口。入口修复及隔离闭环通过后，对照 V1.3 已验收框架和 V1.4.1 合同，整体复核三组件 OTA 及 S1-01 至 S1-06 的复用、必要适配和证据。整体复核通过并归档后才安排获准的实机验收。[新会话交接](N3W_T1_OTA_V1_4_1_S1_06_ONE_CLICK_NEW_CHAT_HANDOFF_20261203.md)
+
+#### 2026-12-03 收口执行顺序
+
+按操作员指示，先推进三组件整体复核与 HA 绑定 USB 安全拔除实机验收。可信 HTTPS 渠道自动分发暂挂起，恢复时沿用真实可信来源、宿主自动获取与准备的原验收条件。S1-06 保持进行中，S1-07 等待阶段出口。Manager 和 Broker 在备用 T1 上的一键提交已归档，修复后 Broker 复测及原测试公钥恢复见 `EV-20261203-073` 和 `EV-20261203-074`。[一键实机证据](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-one-click-entry.md)
 
 ### S1-07 — 精确候选与实验室回归
 
@@ -587,6 +592,7 @@ S1 源码/实验室闭环与生产发布就绪分开。源级安全、自动恢�
 | 1.39 | 2026-12-02 S1-06 软件出口 | 绑定普通用户双组件操作、整盘拔除凭据与精确 CI | 停在实机前 | yes |
 | 1.40 | 2026-12-03 S1-06 一次点击复核 | 按用户确认的产品口径补齐自动分发与一次点击 | 保持 S1-06，停在软件闭环前 | yes |
 | 1.41 | 2026-12-03 新会话交接 | 明确复用 V1.3 框架和实机前整体复核 | 入口修复 → 整体复核 → 实机验证 | yes |
+| 1.42 | 2026-12-03 S1-06 收口顺序 | 先复核三组件并验收绑定 USB 拔除，可信渠道自动分发暂挂起 | 操作员调整本步执行顺序，退出条件继续适用 | yes |
 
 ## 8. Current State / Handoff 绑定
 
@@ -599,8 +605,8 @@ ARCHITECTURE_HEAD=efd9865e34d16a748b079d99735e72054912a9e0
 IMPLEMENTATION_BRANCH=integrate/n3w-t1-ota-v1-4-s1-clean-successor-20261130
 IMPLEMENTATION_PR=12
 IMPLEMENTATION_BRANCH_HEAD=FRESH_REBIND_REQUIRED
-ACTIVE_EXECUTION_SOURCE_HEAD=b5b9c76726bf80bf71a559ec69ea500c07b9a3bd
-ACTIVE_EXECUTION_SOURCE_TREE=17f0f3b52730a02e968fc6189aaf6b20460201f2
+ACTIVE_EXECUTION_SOURCE_HEAD=0a70f10298f5ed333744d45dabfc0615bba74db7
+ACTIVE_EXECUTION_SOURCE_TREE=0274ea33cf795a7b8201430d09003ca50d3c42ea
 S1_01_VALIDATED_SOURCE_HEAD=8e6690c5cb55a866925dcc9c0297e7da1d8e9883
 S1_01_VALIDATED_SOURCE_TREE=9dc22f2d2f30e53a5175258a4517a8d5a7166eeb
 S1_01_ARCHIVE_VERIFICATION_BASE_HEAD=b0a2c17ea914053f30ef87ae5e75a49f0a4be997
