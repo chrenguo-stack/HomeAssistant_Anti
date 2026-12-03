@@ -798,6 +798,8 @@ def test_product_intent_never_executes_interrupted_or_replaced_offer(signer, tmp
     ("manager", "predecessor_drift"), ("manager", "approval_revoked"), ("manager", "active_transaction"),
     ("broker", "commit"), ("broker", "rollback"), ("broker", "interrupted_after_prepare"),
     ("broker", "revoked_after_prepare"),
+    ("manager", "local_commit"), ("manager", "local_rollback"),
+    ("manager", "local_approval_revoked"),
 ])
 def test_product_one_click_from_signed_distribution(component, scenario, tmp_path, monkeypatch, signer, capsys):
     from contextlib import contextmanager
@@ -823,7 +825,7 @@ def test_product_one_click_from_signed_distribution(component, scenario, tmp_pat
         baseline_doc = baseline()
         proposal = target(component, sha256_bytes(image_archive(NEW[component])))
         root = tmp_path / "state"
-        if scenario == "rollback":
+        if scenario in {"rollback", "local_rollback"}:
             host.fail_activate_count = 1
         monkeypatch.setattr(core, "LocalA1Policy", FakePolicy)
         monkeypatch.setattr(product, "MultiComponentCoreUpdater",
@@ -910,14 +912,33 @@ def test_product_one_click_from_signed_distribution(component, scenario, tmp_pat
     accepted_before = accepted_path.read_bytes()
     assert panel()["offers"] == {} and requests == []
     assert not (signed / component).exists()
-    if scenario in {"bad_signature", "bad_archive", "predecessor_drift"}:
-        assert worker.dispatch(host) == "NO_PENDING_RECOVERY"
-        assert requests and not (signed / component).exists()
-        assert not worker.path.exists() and quiesce_count() == 0
-        return
+    if scenario.startswith("local_"):
+        # Stage the same authenticated files as the network path, with the same
+        # protected host approval. Failure on fetch also covers idle timer ticks.
+        monkeypatch.setattr(distribution, "_https_response",
+                            lambda *_: pytest.fail("unexpected network access"))
+        local = signed / component
+        local.mkdir(mode=0o700)
+        for filename in ("index.json", "index.json.sig", "release.json", "release.json.sig",
+                         "compatibility.json", "prepared.json", "archive.tar"):
+            write_private(local / filename, (published / filename).read_bytes())
+        offer_id = sha256_bytes(approval)
+        write_private(local / "frontend.json", canonical({
+            "schema": product.OFFER_SCHEMA, "offer_id": offer_id, "approval_sha256": offer_id,
+            "expires_at_unix": EXPIRY, "release_id": release.pin.release_id,
+            "target": proposal.public(), "baseline": baseline_doc.public(),
+        }))
+        assert startup.main(pending_only=True) == 0
+        assert capsys.readouterr().out == "" and requests == []
+    else:
+        if scenario in {"bad_signature", "bad_archive", "predecessor_drift"}:
+            assert worker.dispatch(host) == "NO_PENDING_RECOVERY"
+            assert requests and not (signed / component).exists()
+            assert not worker.path.exists() and quiesce_count() == 0
+            return
 
-    tick("CANDIDATE_READY")
-    assert requests[-1] == "/ota/fixture/image.tar"
+        tick("CANDIDATE_READY")
+        assert requests[-1] == "/ota/fixture/image.tar"
     assert not (signed / component / "install-authorization.json").exists()
     available = panel()["offers"][component]
     assert available["next_action"] == "UPGRADE"
@@ -939,7 +960,7 @@ def test_product_one_click_from_signed_distribution(component, scenario, tmp_pat
     assert json.loads(server.handle(payload))["accepted"] is True
     assert json.loads(server.handle(payload))["accepted"] is True
     assert panel()["offers"][component]["next_action"] is None
-    if scenario == "approval_revoked":
+    if scenario in {"approval_revoked", "local_approval_revoked"}:
         approval_path.unlink()
 
     def interrupt(*_args, **_kwargs):
@@ -977,8 +998,8 @@ def test_product_one_click_from_signed_distribution(component, scenario, tmp_pat
             approval_path.unlink()
 
     expected = (
-        "REJECTED" if scenario in {"approval_revoked", "revoked_after_prepare"}
-        else "ROLLED_BACK" if scenario in {"rollback", "interrupted_during_install"} else "COMMITTED"
+        "REJECTED" if scenario in {"approval_revoked", "revoked_after_prepare", "local_approval_revoked"}
+        else "ROLLED_BACK" if scenario in {"rollback", "interrupted_during_install", "local_rollback"} else "COMMITTED"
     )
     tick(expected)
     before_status = worker.path.read_bytes()

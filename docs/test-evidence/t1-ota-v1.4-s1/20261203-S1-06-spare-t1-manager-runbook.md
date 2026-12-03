@@ -174,3 +174,30 @@ python3 -I ./spare_recovery_replacement.py check --recovery-dir "$PWD/payload/re
 四个恢复文件已更换，目标摘要一致，OTA IPC socket 和重试 timer 均为 active。操作员回传的成功结果与原件备份位置见 [EV-20261203-018](20261203-S1-06-one-click-entry.md#备用-t1-宿主恢复组件替换完成)。本设备已完成第 2 节和 BOTA09.2 替换步骤。
 
 下一次设备操作待中间 Manager 的测试签名与安装授权齐备。中间版本 `fresh-025556e355aa` 提供一键升级入口。先通过宿主维护入口安装中间版本并核验已接受组合，再在 HA 发起一次 `fresh-592bdeb15b49` 升级。两次操作分别只更换 Manager 镜像。中间镜像已由 CI 校验并打包。[中间 Manager ZIP](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47008340676/artifacts/15672692977) · [备用下载入口](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47008340676)
+
+## 本地交付验证
+
+操作员选定沿用 V1.3 的本地交付方式。当前先验证备用 T1 上的安装与一键事务。以下流程以本地运入并验签的材料准备两次独立的 Manager 迁移。恢复组件已经就绪。
+
+1. 复核备用 T1 正在运行的三个镜像、OTA 账本、Manager 数据使用权和容量。首次只读检查可以使用下方命令。
+2. 用测试签名的本地包从现行 Manager 升到中间 Manager `fresh-025556e355aa`。从宿主维护入口运行 `check`、`prepare` 和一次授权的 `install`。检查事务 `COMMITTED`、实际镜像身份、两个同伴组件和已接受组合。
+3. 以中间 Manager 的实际运行身份绑定最终 Manager `fresh-592bdeb15b49`。在受保护的本地缓存准备签名索引、签名清单、归档、兼容性、基线和当次批准。批准绑定后，在 HA 点一次「升级」，由原产品执行器完成并核对终态。成功时记录目标运行 ID、事务和未迁移的 HA、Broker 身份。失败时按原事务核对自动回滚和健康。此轮实机结果覆盖本地交付与一键事务，后续 HTTPS 自动发现与拉取单独验收。
+
+### 中间 Manager 只读预检
+
+从 GitHub 下载中间 Manager ZIP。文件名为 `n3w-t1-manager-ota-predecessor-025556e355aa.zip`，完整 ZIP SHA-256 为 `77b99ec4343bfc941b3783f7f0723860cbc509907846db76a06dfcf6d44833d4`。使用验证过的 SSH 主机身份把 ZIP 和预检脚本上传至备用 T1 暂存目录。[下载 ZIP](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47008340676/artifacts/15672692977) · [Actions 下载备用入口](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47008340676) · [预检脚本](../../../tools/execution_packages/n3w/t1_ota_s1_06/spare_manager_preflight.py)
+
+在备用 T1 的暂存目录用 root 执行，完整命令如下。
+
+```sh
+(
+  set -e
+  printf '%s  %s\n' '77b99ec4343bfc941b3783f7f0723860cbc509907846db76a06dfcf6d44833d4' n3w-t1-manager-ota-predecessor-025556e355aa.zip | sha256sum --check --strict -
+  printf '%s  %s\n' 'f8f1c960c7e2effddbb59d8a972e219fbdc9190dc96e0d61753a0200ce57e6ab' spare_manager_preflight.py | sha256sum --check --strict -
+  ota_extract_dir=$(mktemp -d "$PWD/manager-preflight.XXXXXXXX")
+  unzip -q n3w-t1-manager-ota-predecessor-025556e355aa.zip -d "$ota_extract_dir"
+  python3 -I spare_manager_preflight.py "$ota_extract_dir/manager-predecessor-arm64.tar"
+)
+```
+
+预期回显 `PREFLIGHT_PASS`、镜像归档摘要、基线摘要和可用空间。脚本使用 T1 已安装的精确恢复程序与现有事务锁读取状态。现场基线原始内容留在设备。压缩包解到暂存目录。候选的签名、备用 T1 的信任配置和一次安装授权需在实机安装前绑定。遇到 `STOP` 时保留状态与原因。
