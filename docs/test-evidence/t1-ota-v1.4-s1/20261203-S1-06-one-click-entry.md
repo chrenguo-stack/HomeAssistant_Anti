@@ -244,3 +244,7 @@ HA 和 Broker 运行 ID 与原基线一致。Manager 的现场 Docker ID 和中�
 已准备只读探针。它核对宿主候选和该次按钮请求状态，在 Manager 容器内通过现有 Unix 套接字读取产品候选，并用实际中间 Manager 代码推导发现按钮。它还核对 Broker 当前日志中的同主题拒绝记录、持久 DynSec 匹配的发布规则和 HA 设备实体注册状态。输出省去 MQTT 身份、凭据和日志原文。
 
 精确中间 Manager 源码上确认探针正确区分目标按钮与 IPC 不可用。合成 DynSec 数据确认输出只保留匹配的发布规则。探针尚未在备用 T1 上运行。证据 `EV-20261203-030`。[只读诊断脚本](../../../tools/execution_packages/n3w/t1_ota_s1_06/diagnose_spare_manager_ha_button.py)
+
+### 实机确认 Manager 按钮发现的 ACL 缺项
+
+操作员返回只读探针结果。宿主在同一 offer ID 上返回 `next_action=UPGRADE`，意图账本尚无该请求。运行的中间 Manager 容器使用 UID 999，通过原 IPC 得到同一候选，能生成「升级 Manager fresh-592bdeb15b49」，发现前缀和 OTA 均启用。但备用 T1 Broker 持久 DynSec 上该 Manager 的默认发布权限为拒绝，且 `homeassistant/button/n3w_t1_manager_upgrade/config` 没有匹配规则。HA 实体注册中无该按钮。Broker 最近 15 行没有记录该主题的拒绝，根因判定依据为已匹配现场账户的权限缺项及读数对应的发现链，实机修复后还要验证按钮实际出现。一键升级尚未触发。下一步核对同一 OTA 控制主题的两个角色，只补实际缺失的权限。证据 `EV-20261203-031`。
