@@ -16,6 +16,15 @@ import tempfile
 import time
 
 CONFIRMATION = "S1_06_REPAIR_SPARE_OTA_MQTT_PERMISSIONS"
+ALLOWED_REPAIR = {
+    "manager_button_publish": "homeassistant/button/n3w_t1_manager_upgrade/config",
+    "manager_status_publish": "homeassistant/sensor/n3w_t1_system_ota/config",
+}
+EXPECTED_RUNNING_IMAGES = {
+    "manager": "sha256:3c05969fa85ea138e9e6abc1e4bebb23616b98d68005d23780e397b9c73ab98a",
+    "homeassistant": "sha256:31bc185bfa185ed3dddce2f5bab867eb7d4ae96302bfd8b7f839fb0a9d5b7365",
+    "broker": "sha256:77c0c69f40d3e57b7f4d964188e4fa8b280af80a7894fbdb3cfeb4b5e7f5657b",
+}
 CONTROLLER = r"""
 import json, os, threading
 from pathlib import Path
@@ -76,7 +85,8 @@ def commands_to_add(context: dict) -> list[dict]:
         state = context["permissions"][name]
         if state == "ALLOWED":
             continue
-        if state != "MISSING" or not context["dedicated"][service] or "+" in topic or "#" in topic:
+        if (state != "MISSING" or service != "manager" or acltype != "publishClientSend"
+                or ALLOWED_REPAIR.get(name) != topic or not context["dedicated"][service]):
             raise RuntimeError("mqtt_rule_needs_operator_review")
         if len(context["dedicated"][service]) > 160:
             raise RuntimeError("mqtt_role_name_invalid")
@@ -145,6 +155,23 @@ def wait_config(path: Path, matched):
     raise RuntimeError("mqtt_live_rules_mismatch")
 
 
+def wait_healthy_runtime(host) -> None:
+    from n3w_t1_core_updater_common import UpdaterError
+
+    for attempt in range(13):
+        try:
+            healthy = host.inspect_v2()
+        except UpdaterError:
+            if attempt == 12:
+                raise RuntimeError("mqtt_service_did_not_reconnect")
+            time.sleep(2)
+            continue
+        if all(healthy["runtime"][name]["image_id"] == identity
+               for name, identity in EXPECTED_RUNNING_IMAGES.items()):
+            return
+        raise RuntimeError("running_images_changed_during_mqtt_repair")
+
+
 def apply_permissions() -> dict:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from check_spare_ota_mqtt_permissions import read_permission_context, require
@@ -176,14 +203,7 @@ def apply_permissions() -> dict:
         try:
             call_controller(context["manager_id"], commands)
             wait_config(path, lambda value: difference_is_exact(original, value, commands))
-            healthy = host.inspect_v2()
-            expected = {
-                "manager": "sha256:3c05969fa85ea138e9e6abc1e4bebb23616b98d68005d23780e397b9c73ab98a",
-                "homeassistant": "sha256:31bc185bfa185ed3dddce2f5bab867eb7d4ae96302bfd8b7f839fb0a9d5b7365",
-                "broker": "sha256:77c0c69f40d3e57b7f4d964188e4fa8b280af80a7894fbdb3cfeb4b5e7f5657b",
-            }
-            require(all(healthy["runtime"][name]["image_id"] == identity for name, identity in expected.items()),
-                    "running_images_changed_during_mqtt_repair")
+            wait_healthy_runtime(host)
         except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
             try:
                 present = json.loads(path.read_bytes())
@@ -191,6 +211,7 @@ def apply_permissions() -> dict:
                 if removals:
                     call_controller(context["manager_id"], removals)
                 wait_config(path, lambda value: policy_config(value) == policy_config(original))
+                wait_healthy_runtime(host)
             except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
                 return {"status": "RECOVERY_REVIEW_REQUIRED", "backup": str(backup)}
             return {"status": "ROLLED_BACK", "backup": str(backup)}

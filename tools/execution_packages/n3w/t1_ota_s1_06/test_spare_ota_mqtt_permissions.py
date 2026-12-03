@@ -52,6 +52,15 @@ def test_role_match_and_narrow_rule(tmp_path):
         repair.commands_to_add(context)
 
 
+def test_discovery_repair_stops_if_a_control_permission_changes(tmp_path):
+    context = fixture_context(tmp_path / "dynsec.json")
+    context["checks"].append(("manager_control_receive", "manager", "publishClientReceive",
+                              "gh/v1/test/control/t1/homeassistant/ota"))
+    context["permissions"]["manager_control_receive"] = "MISSING"
+    with pytest.raises(RuntimeError, match="mqtt_rule_needs_operator_review"):
+        repair.commands_to_add(context)
+
+
 @pytest.mark.parametrize("response", ("accepted", "uncertain", "unrelated_change"))
 def test_repair_and_exact_rollback(tmp_path, monkeypatch, response):
     path = tmp_path / "dynsec.json"
@@ -102,3 +111,19 @@ def test_repair_and_exact_rollback(tmp_path, monkeypatch, response):
         assert repair.role_rules(on_disk, ROLE) == repair.role_rules(context["config"], ROLE)
         if response == "unrelated_change":
             assert on_disk["defaultACLAccess"]["subscribe"]
+
+
+def test_health_allows_short_dynsec_client_reconnect(monkeypatch):
+    from n3w_t1_core_updater_common import UpdaterError
+
+    attempts = []
+    def inspect():
+        attempts.append(True)
+        if len(attempts) < 3:
+            raise UpdaterError("transient_mqtt_disconnect")
+        return {"runtime": {name: {"image_id": identity}
+                            for name, identity in repair.EXPECTED_RUNNING_IMAGES.items()}}
+
+    monkeypatch.setattr(repair.time, "sleep", lambda _: None)
+    repair.wait_healthy_runtime(SimpleNamespace(inspect_v2=inspect))
+    assert len(attempts) == 3
