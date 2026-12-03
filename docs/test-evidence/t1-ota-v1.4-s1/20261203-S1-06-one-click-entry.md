@@ -356,3 +356,7 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 ### Mac 下载诊断脚本超时
 
 操作员报告 Mac 的 `curl (56)` 接收超时。命令在 SSH 前退出，本次没有取得实机新样本。独立环境从同一固定源码地址成功重取并核对 SHA-256，Mac 侧超时原因未定。改用通过 SSH 标准输入运行的 Python 诊断，复用 T1 的精确恢复 PYZ，固定本轮 Broker 事务摘要，直接读取账本、最近验收检查、本机 HA HTTP 和终态运行情况。无需新的网络下载。证据 `EV-20261203-052`。
+
+### Broker 目标准入用尽三次预算，自动回退进行中
+
+备用 T1 返回同一事务 `7763780392ab709cc4e8de912ca22193c4dfee428a61226f00f7fc5d1784990f` 的 `B9_ROLLING_BACK`、`VERIFYING_PREDECESSOR` 和 `RECOVERING`。目标 `2.1.2` 三次预算耗尽，最后一份验收报告是 `EVIDENCE_UNAVAILABLE`，检查码为 `broker_target_runtime_unavailable`，主故障码为 `broker_target_evidence_budget_exhausted`。HA 在本机 `127.0.0.1:8123` 也无 HTTP 响应。现场已进入旧版本健康验证阶段，尚无 `B10B_ROLLED_BACK` 终态证据。下一次只读采集回退账本的 `predecessor_health`、systemd 单元状态、实际容器及本机 HTTP。证据 `EV-20261203-053`。
