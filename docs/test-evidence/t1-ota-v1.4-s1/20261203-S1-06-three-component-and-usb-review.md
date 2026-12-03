@@ -32,4 +32,8 @@
 
 2026-12-04（新加坡时间），操作员回传当前 HA 事务的弹出结果和随后执行的独立状态查询。弹出返回 `SAFE_TO_REMOVE`。只读状态确认 `usb_eject_state` 与 `media_state` 均为 `SAFE_TO_REMOVE`，绑定介质为 `NOT_OBSERVED`。设备解除后，挂载观测字段返回 `UNKNOWN`。当前账本仍为 `U13B_ROLLED_BACK / ROLLED_BACK`，`active_component=null`、`recovery_required=false`，HA 继续运行 `2026.10.4-5881590f`。独立归档终态仍为 `U13A_COMMITTED / COMMITTED`。
 
-宿主整盘安全弹出通过，授权操作已执行。HA 页面「USB 可安全拔除」及操作员物理拔除仍待回报。证据 `EV-20261204-001`。
+宿主整盘安全弹出通过，授权操作已执行。证据 `EV-20261204-001`。
+
+### HA 页面与物理拔除通过
+
+操作员确认在 HA「系统更新状态」看到「USB 可安全拔除」，随后从备用 T1 实际拔下绑定 USB。证据 `EV-20261204-002`。三组件源码复核与 HA 绑定 USB 实机验收均已收口。真实可信 HTTPS 渠道自动分发仍按操作员指示挂起，S1-06 整体出口待完成。

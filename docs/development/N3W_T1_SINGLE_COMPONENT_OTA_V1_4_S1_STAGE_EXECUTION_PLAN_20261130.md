@@ -2,13 +2,13 @@
 
 `STAGE_EXECUTION_PLAN_TEMPLATE_VERSION=1.0`
 
-日期：2026-11-30（V1.42 归档修订：2026-12-03）
+日期：2026-11-30（V1.43 归档修订：2026-12-04）
 
 ## 1. 计划身份与权威
 
 ~~~text
 PLAN_ID=N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE
-PLAN_VERSION=1.42
+PLAN_VERSION=1.43
 PLAN_STATUS=ACTIVE
 LONG_TERM_GOAL=N3W_T1_OTA_PRODUCTIZATION
 STAGE_GOAL=V1_4_1_SINGLE_COMPONENT_OTA_CONVERGENCE
@@ -442,7 +442,11 @@ STOP_BOUNDARY=真实 USB、重启、断电、部署需要单独授权
 ~~~text
 TASK_ID=S1-06
 TASK_STATUS=ACTIVE
-CURRENT_SUBSTEP=THREE_COMPONENT_REVIEW_AND_HA_BOUND_USB_EJECT
+CURRENT_SUBSTEP=TRUSTED_HTTPS_DISTRIBUTION_PAUSED
+THREE_COMPONENT_REVIEW=PASS
+THREE_COMPONENT_REVIEW_EVIDENCE=EV-20261203-075,EV-20261203-076
+HA_BOUND_USB_EJECT=PASS_SPARE_T1
+HA_BOUND_USB_EJECT_EVIDENCE=EV-20261203-077,EV-20261204-001,EV-20261204-002
 TRUSTED_HTTPS_DISTRIBUTION=PAUSED_BY_OPERATOR
 ENTRY_EVIDENCE=EV-20261202-012
 HOST_READ_ONLY_STATUS_EVIDENCE=EV-20261202-015,EV-20261202-016
@@ -491,6 +495,8 @@ HA 安装预检、容量重测和验收重试已在访问介质前取得事务�
 #### 2026-12-03 收口执行顺序
 
 按操作员指示，先推进三组件整体复核与 HA 绑定 USB 安全拔除实机验收。可信 HTTPS 渠道自动分发暂挂起，恢复时沿用真实可信来源、宿主自动获取与准备的原验收条件。S1-06 保持进行中，S1-07 等待阶段出口。Manager 和 Broker 在备用 T1 上的一键提交已归档，修复后 Broker 复测及原测试公钥恢复见 `EV-20261203-073` 和 `EV-20261203-074`。[一键实机证据](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-one-click-entry.md)
+
+2026-12-04 完成三组件源码复核及适用 CI 核对。备用 T1 的 HA 绑定 USB 在宿主确认安全弹出后，HA 页面显示「USB 可安全拔除」，操作员确认实际拔下。实际可信 HTTPS 自动获取、准备和一键升级链路继续挂起。S1-06 整体留在原出口，S1-07 未启动。[复核与实机验收](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-three-component-and-usb-review.md)
 
 ### S1-07 — 精确候选与实验室回归
 
@@ -593,6 +599,7 @@ S1 源码/实验室闭环与生产发布就绪分开。源级安全、自动恢�
 | 1.40 | 2026-12-03 S1-06 一次点击复核 | 按用户确认的产品口径补齐自动分发与一次点击 | 保持 S1-06，停在软件闭环前 | yes |
 | 1.41 | 2026-12-03 新会话交接 | 明确复用 V1.3 框架和实机前整体复核 | 入口修复 → 整体复核 → 实机验证 | yes |
 | 1.42 | 2026-12-03 S1-06 收口顺序 | 先复核三组件并验收绑定 USB 拔除，可信渠道自动分发暂挂起 | 操作员调整本步执行顺序，退出条件继续适用 | yes |
+| 1.43 | 2026-12-04 S1-06 两项验收 | 归档三组件复核和 HA 绑定 USB 实机验收 | 可信 HTTPS 自动分发继续挂起，等待 S1-06 出口 | yes |
 
 ## 8. Current State / Handoff 绑定
 
