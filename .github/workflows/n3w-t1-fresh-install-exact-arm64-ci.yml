@@ -1,4 +1,4 @@
-name: N3W S1-06 spare T1 Manager predecessor export
+name: N3W S1-06 spare T1 Broker candidate export
 
 on:
   workflow_dispatch:
@@ -8,17 +8,17 @@ permissions:
   contents: read
 
 jobs:
-  export-verified-predecessor:
+  export-verified-broker:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      PREDECESSOR_RUN: "46995665215"
-      PREDECESSOR_SOURCE: 025556e355aa025eb5de7a4f4b63ccbf1724af17
-      PREDECESSOR_ARTIFACT: "15667144423"
-      PREDECESSOR_IMAGE: local/greenhouse-manager:fresh-025556e355aa
-      PREDECESSOR_IMAGE_ID: sha256:bc6d365ba11df8958c19f2b4b053c575b2fe3066bbea7d1f8c708317fd51bfad
-      PREDECESSOR_TAR_SHA256: 51bbd6367f5b9266036ffda6b3936d9f329c866f8058aad64f4775b0e98e9de2
-      PREDECESSOR_TAR_BYTES: "62977536"
+      BROKER_SOURCE_RUN: "46995665215"
+      BROKER_SOURCE_HEAD: 025556e355aa025eb5de7a4f4b63ccbf1724af17
+      BROKER_SOURCE_ARTIFACT: "15667144423"
+      BROKER_SOURCE_IMAGE: local/n3w-mosquitto:2.1.2-3184566d
+      BROKER_SOURCE_IMAGE_ID: sha256:4c199d7c9d377d018313a2199f6839978f6fd2219c405ad664d0a830c14b9c7b
+      BROKER_SOURCE_MANIFEST: sha256:3184566df484a083411a0e70e92c87a264b8f0648df632f10eb23d54d99f4549
+      BROKER_SOURCE_ARTIFACT_DIGEST: sha256:5899f09237951e6aabedb02e97636839654bfa76c504c7a45254773e13f335e0
     steps:
       - uses: actions/checkout@v4
 
@@ -27,10 +27,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          actual=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$PREDECESSOR_ARTIFACT" --jq '.workflow_run.head_sha + ":" + .name')
-          expected="$PREDECESSOR_SOURCE:n3w-t1-fresh-exact-arm64-$PREDECESSOR_SOURCE"
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$BROKER_SOURCE_ARTIFACT" --jq '.workflow_run.head_sha + ":" + .name + ":" + .digest')
+          expected="$BROKER_SOURCE_HEAD:n3w-t1-fresh-exact-arm64-$BROKER_SOURCE_HEAD:$BROKER_SOURCE_ARTIFACT_DIGEST"
           test "$actual" = "$expected"
-          gh run download "$PREDECESSOR_RUN" --name "n3w-t1-fresh-exact-arm64-$PREDECESSOR_SOURCE" --dir "$RUNNER_TEMP/original"
+          gh run download "$BROKER_SOURCE_RUN" --name "n3w-t1-fresh-exact-arm64-$BROKER_SOURCE_HEAD" --dir "$RUNNER_TEMP/original"
 
       - name: Verify source, archive and portable ARM64 image identity
         env:
@@ -46,55 +46,52 @@ jobs:
           from n3w_t1_portable_image_identity import parse_verified_load_archive
 
           original = Path(os.environ["RUNNER_TEMP"]) / "original"
-          destination = original.parent / "manager-predecessor"
+          destination = original.parent / "broker-candidate"
           destination.mkdir()
           binding = json.loads((original / "binding.json").read_bytes())
-          manager = {
-              "image": os.environ["PREDECESSOR_IMAGE"],
-              "image_id": os.environ["PREDECESSOR_IMAGE_ID"],
-              "tar_sha256": os.environ["PREDECESSOR_TAR_SHA256"],
-              "tar_size_bytes": int(os.environ["PREDECESSOR_TAR_BYTES"]),
-              "platform": "linux/arm64",
-          }
-          assert binding["source_head"] == os.environ["PREDECESSOR_SOURCE"]
-          assert binding["manager"] == manager
-          archive = original / "greenhouse-manager-arm64.tar"
-          assert archive.stat().st_size == manager["tar_size_bytes"]
+          assert binding["source_head"] == os.environ["BROKER_SOURCE_HEAD"]
+          broker = binding["broker"]
+          assert broker["image"] == os.environ["BROKER_SOURCE_IMAGE"]
+          assert broker["image_id"] == os.environ["BROKER_SOURCE_IMAGE_ID"]
+          assert broker["manifest_digest"] == os.environ["BROKER_SOURCE_MANIFEST"]
+          assert broker["platform"] == "linux/arm64"
+          archive = original / "broker-arm64.tar"
+          assert archive.stat().st_size == broker["tar_size_bytes"]
           with archive.open("rb") as stream:
-              assert hashlib.file_digest(stream, "sha256").hexdigest() == manager["tar_sha256"]
+              assert hashlib.file_digest(stream, "sha256").hexdigest() == broker["tar_sha256"]
               stream.seek(0)
               identity = parse_verified_load_archive(
                   stream,
-                  archive_sha256=manager["tar_sha256"],
-                  archive_size_bytes=manager["tar_size_bytes"],
-                  expected_tag=manager["image"],
+                  archive_sha256=broker["tar_sha256"],
+                  archive_size_bytes=broker["tar_size_bytes"],
+                  expected_tag=broker["image"],
               )
           assert (identity.os, identity.architecture) == ("linux", "arm64")
-          assert identity.config_digest == manager["image_id"]
-          archive.rename(destination / "manager-predecessor-arm64.tar")
+          assert identity.config_digest == broker["image_id"]
+          archive.rename(destination / "broker-arm64.tar")
           info = {
               "source_head": binding["source_head"],
-              "manager": manager,
-              "original_run": int(os.environ["PREDECESSOR_RUN"]),
-              "original_artifact_id": int(os.environ["PREDECESSOR_ARTIFACT"]),
-              "scope": "spare_t1_lab_predecessor",
+              "broker": broker,
+              "original_run": int(os.environ["BROKER_SOURCE_RUN"]),
+              "original_artifact_id": int(os.environ["BROKER_SOURCE_ARTIFACT"]),
+              "scope": "spare_t1_broker_lab_candidate",
           }
           metadata = destination / "binding.json"
           metadata.write_text(json.dumps(info, indent=2, sort_keys=True) + "\n", encoding="utf-8")
           (destination / "SHA256SUMS").write_text(
-              f"{manager['tar_sha256']}  manager-predecessor-arm64.tar\n"
+              f"{broker['tar_sha256']}  broker-arm64.tar\n"
               f"{hashlib.sha256(metadata.read_bytes()).hexdigest()}  binding.json\n",
               encoding="utf-8",
           )
           print(json.dumps(info, sort_keys=True))
           PY
 
-      - name: Upload compact Manager predecessor verification files
+      - name: Upload compact Broker candidate verification files
         id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: n3w-t1-manager-ota-predecessor-025556e355aa
-          path: ${{ runner.temp }}/manager-predecessor/
+          name: n3w-t1-broker-ota-candidate-2.1.2-3184566d
+          path: ${{ runner.temp }}/broker-candidate/
           if-no-files-found: error
           retention-days: 30
 
@@ -110,4 +107,3 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --strict -c SHA256SUMS
-          printf '%s  %s\n' "$PREDECESSOR_TAR_SHA256" manager-predecessor-arm64.tar | sha256sum --strict -c -
