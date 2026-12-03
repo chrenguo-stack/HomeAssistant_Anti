@@ -53,7 +53,6 @@ jobs:
           printf '%s  %s\n' "$OTA_SHA" "$OTA_ZIP" > "$OTA_ZIP.sha256"
           sha256sum --strict -c "$OTA_ZIP.sha256"
       - uses: actions/upload-artifact@v4
-        id: upload
         with:
           name: spare-t1-broker-2.1.2-retest-seq4
           path: delivery/
@@ -62,7 +61,7 @@ jobs:
       - name: Re-download the delivered ZIP
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ steps.upload.outputs.artifact-id }}
+          name: spare-t1-broker-2.1.2-retest-seq4
           path: receipt
       - name: Verify uploaded delivery bytes
         working-directory: receipt
