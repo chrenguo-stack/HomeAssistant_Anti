@@ -260,3 +260,7 @@ HA 和 Broker 运行 ID 与原基线一致。Manager 的现场 Docker ID 和中�
 现场只读确认 HA 能接收按钮和状态的发现消息、能向当前 OTA 命令主题发布，Manager 能订阅并接收当前 OTA 命令。现有 Manager 与 HA 各自有独占角色，容器内有现有预配账号配置。缺项仅为 Manager 对 `homeassistant/button/n3w_t1_manager_upgrade/config` 和 `homeassistant/sensor/n3w_t1_system_ota/config` 的精确发布权限。证据 `EV-20261203-033`。
 
 修复工具已将写入范围收紧为上述两条 `publishClientSend`。命令权限出现新缺项时停止。隔离 Mosquitto 2.1.4 测试观察到 DynSec 更新会短暂断开角色所属的 MQTT 客户端；工具等待原服务重新连通，并核对三组件运行身份。六项工具测试含范围拒绝和暂时性断连恢复。已打包两份工具，待设备 MQTT 权限的独立授权后执行。证据 `EV-20261203-034`。[下载修复工具包](../../../tools/execution_packages/n3w/t1_ota_s1_06/s1-06-spare-ota-mqtt-discovery-repair.zip)
+
+### 备用 T1 两条发现权限已修复
+
+操作员明确授权补齐两条确切发布权限。实机返回 `MQTT_PERMISSIONS_REPAIRED`。添加的两条均为 `publishClientSend`，主题精确等于 Manager 升级按钮与系统更新状态的发现主题。无新增命令订阅权限。修复工具回读原有默认权限、账户与无关规则，并确认三个服务的运行镜像身份和健康。原配置以 root 私有权限备份在备用 T1 的 OTA 状态目录。备份 SHA-256 为 `b319d0027f67b9d5cf4c06fc4aed3eec45df6a1e11f286f724027cedcfa889cb`。此次权限修改授权已消费。下一步确认 HA 注册按钮并由用户发起一次已单独授权的一键升级。证据 `EV-20261203-035`。
