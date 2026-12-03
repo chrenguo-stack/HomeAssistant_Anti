@@ -219,3 +219,9 @@ python3 -I install_spare_manager_bridge.py --bundle s1-06-manager-offline-025556
 ```
 
 `COMMITTED` 回显须包含新的 Manager Docker 运行 ID、两个同伴运行 ID、事务 ID 及已接受发布 ID。结合 HA 状态及 MQTT 数据确认现场健康。`ROLLED_BACK` 应回显原 Manager 与原接受组合。出现 `STOP`、`RECOVERY_PENDING` 或 SSH 断开时，保留现场输出和临时目录，先读原事务状态并等待恢复接管。终态确认后才根据已接受组合和新 Manager 实测运行 ID 签署最终版候选。
+
+### 最终 Manager 离线一键验证
+
+已提交中间 Manager 的备用 T1 使用 [最终签名 ZIP](../../../tools/execution_packages/n3w/t1_ota_s1_06/s1-06-manager-offline-592bdeb15b49.zip)。ZIP 的 SHA-256 为 `5c9547c4e2ffcd81e38005cb04b8df16ef8c9ef52e7ee51316b104bca1218dc9`。它复用前次上传的最终 `manager-arm64.tar`，归档 SHA-256 为 `bdce6ec84e1e81d3ba48d9d34445712fc125d9c6ee6c663188be98a10ec0294e`。
+
+获准后把最终 ZIP 解到 root 独占的暂存目录。从该目录以 root 运行 `python3 -I stage_spare_manager_final.py --archive "$ota_archive" --confirm S1_06_STAGE_SPARE_MANAGER_592BDEB15B49`，其中 `ota_archive` 为已上传的最终 `manager-arm64.tar` 的完整路径。回显 `READY_FOR_HA_UPGRADE` 后，在 HA **系统更新**中寻找 Manager `fresh-592bdeb15b49`，仅点一次「升级」。保留电源，按第五节核对终态、三个运行镜像身份、MQTT 采样和 HA 状态。最终签名发布 ID 为 `e7099fd45db5e7cb646ecf454dc1a572517ccea7c26fcb2326984675a8b9d775`。[最终候选证据](20261203-S1-06-one-click-entry.md#最终-manager-离线一键候选)
