@@ -234,3 +234,7 @@ HA 和 Broker 运行 ID 与原基线一致。Manager 的现场 Docker ID 和中�
 ### 最终 Manager 候选在备用 T1 就绪
 
 操作员明确授权备用 T1 最终 Manager 一键测试，执行签名候选暂存，回传 `READY_FOR_HA_UPGRADE` 和 `next_action=UPGRADE`。目标镜像、清单摘要、签名发布 ID 和到期时间均与已归档候选绑定一致。宿主 offer ID 为 `04035b40c46886db1e3593c8c60c42ce6adbd7b7921abbf5811f5656f6296938`。已完成实机候选验签、镜像 TAR 校验和产品入口候选发布。下一步在该备用 T1 的 HA 设备页点一次「升级 Manager fresh-592bdeb15b49」，以现场终态闭环。证据 `EV-20261203-028`。
+
+### 最终 Manager 按钮现场未显示
+
+在宿主返回绑定的 `READY_FOR_HA_UPGRADE` 后，操作员在 HA 的 N3-W T1 设备页未看到「升级 Manager fresh-592bdeb15b49」。MQTT Info 显示原有实体 `update.n3_w_t1_home_assistant` 的发现主题和状态、属性订阅。已知现场读数尚无法定位 Manager 的候选读取、MQTT 发现或 HA 实体注册哪一步受阻。操作员未报告点击升级或新事务。保留现场候选，下一步只读核对当前宿主和 HA 的发现链。证据 `EV-20261203-029`。
