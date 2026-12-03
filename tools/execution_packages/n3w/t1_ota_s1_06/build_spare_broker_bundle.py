@@ -22,7 +22,8 @@ from n3w_t1_core_updater_release_contract import (
 from n3w_t1_core_updater_v2_common import A1_CLASSIFICATION_SHA256, TARGET_SCHEMA_V2, ComponentTarget
 from check_spare_broker_upgrade_baseline import EXPECTED
 from stage_spare_broker_offer import (
-    PREDECESSOR, PREDECESSOR_RUNTIME, RETEST_RECOVERY_SHA, TARGET, TARGET_ARCHIVE_SHA, require,
+    LAB_KEY_FILE, PREDECESSOR, PREDECESSOR_RUNTIME, RETEST_RECOVERY_SHA, TARGET, TARGET_ARCHIVE_SHA,
+    lab_public_key, require,
 )
 from stage_spare_manager_final import PUBLIC_KEY_SHA
 
@@ -155,7 +156,11 @@ def prepare(directory, expires, *, ci_directory, manager_manifest, baseline=None
 
 
 def validate_package(directory, public_key, expected_key_sha):
-    require({path.name for path in directory.iterdir()} == PACKAGE_MEMBERS
+    binding = json.loads((directory / "binding.json").read_bytes())
+    lab_key = lab_public_key(directory, binding)
+    members = PACKAGE_MEMBERS | ({LAB_KEY_FILE} if lab_key is not None else set())
+    require(lab_key is None or lab_key == public_key, "temporary_signer_binding_mismatch")
+    require({path.name for path in directory.iterdir()} == members
             and all(path.is_file() and not path.is_symlink() for path in directory.iterdir()),
             "unexpected_package_members")
     require(all((directory / name).read_bytes() == (tools / name).read_bytes() for name in EXECUTORS),
@@ -168,7 +173,6 @@ def validate_package(directory, public_key, expected_key_sha):
     release = verify_component_release(metadata, key=public_key, minimum_sequence=2,
                                        updater_version=CHECKER_VERSION, updater_capabilities=CHECKER_CAPABILITIES)
     require(release.predecessor_runtime_sha256 == PREDECESSOR_RUNTIME, "accepted_runtime_binding_mismatch")
-    binding = json.loads((directory / "binding.json").read_bytes())
     require(release.pin.release_id == binding["release_id"]
             and release.pin.manifest_sha256 == binding["manifest_sha256"]
             and release.expires_at_unix == binding["expires_at_unix"], "candidate_manifest_binding_mismatch")
@@ -211,18 +215,42 @@ def build(directory, key_path, expires, expected_key_sha, *, ci_directory, manag
     return validate_package(directory, public_key, expected_key_sha)
 
 
+def sign_temporary_package(directory):
+    binding = json.loads((directory / "binding.json").read_bytes())
+    require(binding["scope"] == RETEST_SCOPE and binding["index_sequence"] == 4
+            and not any((directory / name).exists() for name in ("index.json.sig", "release.json.sig", LAB_KEY_FILE)),
+            "temporary_signing_requires_unsigned_retest_sequence_four")
+    with tempfile.TemporaryDirectory(prefix="spare-broker-test-key-") as key_directory:
+        key_path = Path(key_directory) / "key.pem"
+        subprocess.run(["/usr/bin/openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key_path)], check=True)
+        require(key_path.stat().st_mode & 0o077 == 0, "signing_key_file_insecure")
+        public = subprocess.check_output(["/usr/bin/openssl", "pkey", "-in", str(key_path), "-pubout", "-outform", "DER"])
+        signer = digest(public)
+        require(signer != PUBLIC_KEY_SHA, "temporary_signer_matches_prior_key")
+        emit(directory, LAB_KEY_FILE, {"public_key_der_base64": base64.b64encode(public).decode()})
+        emit(directory, "binding.json", {**binding, "temporary_signer_sha256": signer})
+        for name in ("index.json", "release.json"):
+            item = directory / name
+            subprocess.run(["/usr/bin/openssl", "pkeyutl", "-sign", "-rawin", "-inkey", str(key_path),
+                            "-in", str(item), "-out", str(item) + ".sig"], check=True)
+        return validate_package(directory, public, signer)
+
+
 def zip_package(directory, destination):
+    temporary_signer = (directory / LAB_KEY_FILE).is_file()
+    members = PACKAGE_MEMBERS | ({LAB_KEY_FILE} if temporary_signer else set())
+    compression = zipfile.ZIP_STORED if temporary_signer else zipfile.ZIP_DEFLATED
     with tempfile.TemporaryDirectory(prefix=".broker-ota-", dir=destination.parent) as scratch:
         staging = Path(scratch) / "broker-ota.zip"
-        with zipfile.ZipFile(staging, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+        with zipfile.ZipFile(staging, "x", compression=compression, compresslevel=9) as bundle:
             for path in sorted(directory.iterdir()):
                 info = zipfile.ZipInfo(path.name)
-                info.compress_type = zipfile.ZIP_DEFLATED
+                info.compress_type = compression
                 info.external_attr = 0o100600 << 16
                 bundle.writestr(info, path.read_bytes(), compresslevel=9)
         with zipfile.ZipFile(staging) as bundle:
             names = bundle.namelist()
-            require(len(names) == len(PACKAGE_MEMBERS) and set(names) == PACKAGE_MEMBERS
+            require(len(names) == len(members) and set(names) == members
                     and bundle.testzip() is None, "packaged_zip_invalid")
             require(all(digest(bundle.read(name)) == digest((directory / name).read_bytes()) for name in names),
                     "packaged_zip_member_drift")
@@ -239,16 +267,29 @@ if __name__ == "__main__":
     mode.add_argument("--signing-key", type=Path)
     mode.add_argument("--prepare", action="store_true")
     mode.add_argument("--signed-directory", type=Path)
-    parser.add_argument("--public-trust", type=Path)
+    mode.add_argument("--temporary-signing-directory", type=Path)
+    trust_input = parser.add_mutually_exclusive_group()
+    trust_input.add_argument("--public-trust", type=Path)
+    trust_input.add_argument("--temporary-signer-sha")
     parser.add_argument("--expires", help="ISO 8601 date and time with UTC offset.")
     args = parser.parse_args()
     os.umask(0o077)
-    if args.signed_directory:
-        if args.public_trust is None:
-            parser.error("--signed-directory requires --public-trust")
-        trust = json.loads(args.public_trust.read_bytes())
-        key = base64.b64decode(trust["public_key_der_base64"], validate=True)
-        binding = validate_package(args.signed_directory, key, PUBLIC_KEY_SHA)
+    if args.temporary_signing_directory:
+        binding = sign_temporary_package(args.temporary_signing_directory)
+        zip_package(args.temporary_signing_directory, args.destination)
+    elif args.signed_directory:
+        if args.public_trust is not None:
+            trust = json.loads(args.public_trust.read_bytes())
+            key = base64.b64decode(trust["public_key_der_base64"], validate=True)
+            expected_key = PUBLIC_KEY_SHA
+        elif args.temporary_signer_sha:
+            candidate_binding = json.loads((args.signed_directory / "binding.json").read_bytes())
+            key = lab_public_key(args.signed_directory, candidate_binding)
+            require(key is not None, "temporary_signer_required")
+            expected_key = args.temporary_signer_sha
+        else:
+            parser.error("--signed-directory requires a public trust policy or a pinned temporary signer SHA-256")
+        binding = validate_package(args.signed_directory, key, expected_key)
         zip_package(args.signed_directory, args.destination)
     else:
         if not (args.ci_directory and args.manager_manifest and args.expires):

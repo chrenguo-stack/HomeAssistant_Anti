@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as temporary:
     store = state_module.V2StateStore(state)
     authority = state / "signed-releases"
     (authority / "manager").mkdir(parents=True)
-    secrets = {"schema": TRUST_SCHEMA, "base_url": "https://fixture.invalid", "minimum_index_sequence": 2,
+    secrets = {"schema": TRUST_SCHEMA, "base_url": broker.LAB_ORIGIN, "minimum_index_sequence": 2,
                "public_key_der_base64": base64.b64encode(public).decode()}
     accepted = json.loads(manager_manifest.read_bytes())["target"]
     original_files = {
@@ -198,7 +198,60 @@ with tempfile.TemporaryDirectory() as temporary:
             assert product._journal() == journal
             assert product._offer("broker").pin.release_id == new_binding["release_id"]
             assert broker.check_or_stage(retest_package, publish=True, retest=True) == published
-            assert any(path.read_bytes() == old_frontend
-                       for path in state.glob(".s1-06-broker-*/signed-releases/broker/frontend.json"))
+            backups = [path for path in state.glob(".s1-06-broker-*/signed-releases/broker/frontend.json")
+                       if path.read_bytes() == old_frontend]
+            assert len(backups) == 1
             bundle.zip_package(retest_package, root / "retest.zip")
+            manager.exchange_directories(backups[0].parents[1], authority)
+            temporary_package = root / "temporary-package"
+            bundle.prepare(temporary_package, int(time.time()) + 3600, ci_directory=args.ci_directory,
+                           manager_manifest=manager_manifest, baseline=root_baseline)
+            temporary_binding = bundle.sign_temporary_package(temporary_package)
+            assert temporary_binding["temporary_signer_sha256"] != fingerprint
+            assert broker.check_or_stage(temporary_package, publish=False, retest=True)["status"] == (
+                "SIGNED_BROKER_RELEASE_VERIFIED"
+            )
+            trust_path = authority / "trust.json"
+            assert trust_path.read_bytes() == original_files["trust.json"]
+            with patch.object(ProductIntents, "_next", return_value=None):
+                try:
+                    broker.check_or_stage(temporary_package, publish=True, retest=True)
+                except RuntimeError as error:
+                    assert str(error) == "broker_offer_not_ready"
+                else:
+                    raise AssertionError("published temporary trust without a ready offer")
+            assert trust_path.read_bytes() == original_files["trust.json"]
+            lab = broker.check_or_stage(temporary_package, publish=True, retest=True)
+            assert lab["status"] == "READY_FOR_HA_UPGRADE" and lab == broker.check_or_stage(
+                temporary_package, publish=True, retest=True
+            )
+            previous = state / lab["prior_trust_backup"] / "signed-releases/trust.json"
+            assert previous.read_bytes() == original_files["trust.json"] != trust_path.read_bytes()
+            assert product._journal() == journal
+            scoped_key = f"broker:{lab['offer_id']}"
+            lab_journal = product._journal()
+            lab_journal["active"] = scoped_key
+            lab_journal["offers"][scoped_key] = {
+                "digest": product._offer("broker").digest, "action": "UPGRADE", "state": "RUNNING",
+                "transaction": "c" * 64,
+            }
+            product._write(lab_journal)
+            try:
+                broker.restore_lab_trust(temporary_package, lab["offer_id"])
+            except RuntimeError as error:
+                assert str(error) == "product_intent_pending"
+            else:
+                raise AssertionError("restored trust while the retest was running")
+            assert trust_path.read_bytes() != original_files["trust.json"]
+            lab_journal["active"] = None
+            lab_journal["offers"][scoped_key]["state"] = "COMMITTED"
+            product._write(lab_journal)
+            with patch("verify_spare_manager_one_click.inspect_broker_upgrade", return_value={"status": "COMMITTED"}):
+                restored = broker.restore_lab_trust(temporary_package, lab["offer_id"])
+                assert restored["status"] == "ORIGINAL_TEST_TRUST_RESTORED"
+                assert broker.restore_lab_trust(temporary_package, lab["offer_id"]) == restored
+            assert trust_path.read_bytes() == original_files["trust.json"]
+            assert product._journal() == lab_journal
+            bundle.zip_package(temporary_package, root / "temporary.zip")
         print("RETEST: exact ZIP, newer signed offer, preserved consumed history and prior cache, idempotent publication")
+        print("TEMPORARY TRUST: read-only check, atomic publish and failure reversion, running-state refusal, verified restore")

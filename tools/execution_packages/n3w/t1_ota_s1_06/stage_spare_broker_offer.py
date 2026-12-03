@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from dataclasses import asdict
 from hashlib import sha256
 import json
@@ -19,6 +20,11 @@ import tempfile
 
 CONFIRMATION = "S1_06_STAGE_SPARE_BROKER_2_1_2"
 RETEST_CONFIRMATION = "S1_06_STAGE_SPARE_BROKER_2_1_2_RETEST"
+LAB_CONFIRMATION = "S1_06_STAGE_BROKER_RETEST_WITH_TEMPORARY_TRUST"
+LAB_RESTORE = "S1_06_RESTORE_BROKER_RETEST_TRUST"
+LAB_KEY_FILE = "spare-broker-retest-public-key.json"
+LAB_ORIGIN = "https://ota.s1-06.invalid/offline"
+RETEST_SCOPE = "s1-06-spare-t1-broker-local-ota-retest"
 RETEST_RECOVERY_SHA = "5be82d4e9868fbcfc7ef63c991c06152c43ae6e227b4ce9dc036d25f3e756c28"
 OLD_OFFER = "f3ade8ef310826f7c73cffac5085bf8addfc08bd0b132ada0891be377b63c649"
 OLD_TRANSACTION = "7763780392ab709cc4e8de912ca22193c4dfee428a61226f00f7fc5d1784990f"
@@ -90,20 +96,43 @@ def read_retest_history(store, product, broker_record: dict | None) -> dict:
     return {"trust": trust, "highest_index_sequence": max(sequences)}
 
 
-def check_or_stage(package: Path, publish: bool, *, retest: bool = False) -> dict:
+def lab_public_key(package: Path, binding: dict) -> bytes | None:
+    if "temporary_signer_sha256" not in binding:
+        return None
+    from n3w_t1_core_updater_release_contract import trust_key
+
+    policy = json.loads((package / LAB_KEY_FILE).read_bytes())
+    require(set(policy) == {"public_key_der_base64"} and binding.get("scope") == RETEST_SCOPE,
+            "unexpected_temporary_signer_policy")
+    public = trust_key(policy["public_key_der_base64"])
+    require(sha256(public).hexdigest() == binding["temporary_signer_sha256"], "temporary_signer_binding_mismatch")
+    return public
+
+
+def verify_spare_host(retest: bool) -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import spare_manager_preflight as preflight
-    from stage_spare_manager_final import PUBLIC_KEY_SHA, SIGNED_FILES, exchange_directories, write_candidate
 
+    fingerprint = subprocess.check_output(
+        ("/usr/bin/ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub", "-E", "sha256"),
+        text=True, timeout=10,
+    ).split()[1]
+    require(fingerprint == preflight.HOST_FINGERPRINT, "spare_t1_fingerprint_mismatch")
     if retest:
         preflight.UPDATER_SHA = RETEST_RECOVERY_SHA
     preflight.load_updater()
+
+
+def check_or_stage(package: Path, publish: bool, *, retest: bool = False) -> dict:
+    verify_spare_host(retest)
+    from stage_spare_manager_final import PUBLIC_KEY_SHA, SIGNED_FILES, exchange_directories, write_candidate
+
     from n3w_t1_core_updater_broker import BrokerOtaEngine
     from n3w_t1_core_updater_broker_state import BrokerStateStore
     from n3w_t1_core_updater_host import LocalHost
     from n3w_t1_core_updater_product_intent import APPROVAL_SCHEMA, OFFER_SCHEMA, ProductIntents, _sync_directory
     from n3w_t1_core_updater_release_contract import (
-        CHECKER_CAPABILITIES, CHECKER_VERSION, PREPARED_SCHEMA, SignedMetadata,
+        CHECKER_CAPABILITIES, CHECKER_VERSION, PREPARED_SCHEMA, TRUST_SCHEMA, SignedMetadata,
         read_accepted_release, release_runtime_sha256, require_private_release_directory,
         trust_key, verify_component_release,
     )
@@ -111,14 +140,10 @@ def check_or_stage(package: Path, publish: bool, *, retest: bool = False) -> dic
     from n3w_t1_core_updater_v2_common import ComponentTarget, UpgradeBaseline, canonical, sha256_bytes
     from n3w_t1_core_updater_v2_state import V2StateStore
 
-    fingerprint = subprocess.check_output(
-        ("/usr/bin/ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub", "-E", "sha256"),
-        text=True, timeout=10,
-    ).split()[1]
-    require(fingerprint == preflight.HOST_FINGERPRINT, "spare_t1_fingerprint_mismatch")
     target = ComponentTarget.load(package / "target.json")
     archive = package / "broker-arm64.tar"
     binding = json.loads((package / "binding.json").read_bytes())
+    lab_key = lab_public_key(package, binding)
     metadata = {name: (package / name).read_bytes() for name in SIGNED_FILES}
     host, store = LocalHost(), V2StateStore()
     product = ProductIntents(store)
@@ -139,7 +164,16 @@ def check_or_stage(package: Path, publish: bool, *, retest: bool = False) -> dic
         trust_raw = protected_file(authority / "trust.json").read_bytes()
         trust = json.loads(trust_raw)
         key = trust_key(trust["public_key_der_base64"])
-        require(sha256_bytes(key) == PUBLIC_KEY_SHA, "dedicated_test_signer_mismatch")
+        signer = sha256_bytes(key)
+        if lab_key is not None:
+            require(retest and set(trust) == {"schema", "base_url", "minimum_index_sequence", "public_key_der_base64"}
+                    and trust["schema"] == TRUST_SCHEMA and trust["base_url"] == LAB_ORIGIN,
+                    "temporary_signer_requires_offline_spare_trust")
+            require(signer in (PUBLIC_KEY_SHA, binding["temporary_signer_sha256"]), "dedicated_test_signer_mismatch")
+            trust_raw = canonical({**trust, "public_key_der_base64": base64.b64encode(lab_key).decode()})
+            key = lab_key
+        else:
+            require(signer == PUBLIC_KEY_SHA, "dedicated_test_signer_mismatch")
         release = verify_component_release(
             SignedMetadata(*(metadata[name] for name in SIGNED_FILES[:4])),
             key=key, minimum_sequence=trust["minimum_index_sequence"], updater_version=CHECKER_VERSION,
@@ -170,6 +204,8 @@ def check_or_stage(package: Path, publish: bool, *, retest: bool = False) -> dic
         report = {"status": "SIGNED_BROKER_RELEASE_VERIFIED", "component": "broker", "target_image": TARGET,
                   "release_id": release.pin.release_id, "manifest_sha256": release.pin.manifest_sha256,
                   "expires_at_unix": release.expires_at_unix}
+        if lab_key is not None:
+            report["temporary_signer_sha256"] = binding["temporary_signer_sha256"]
         if publish:
             report.update(status="READY_FOR_HA_UPGRADE", next_action="UPGRADE", offer_id=approval_id)
         approval_path = authority / APPROVAL_FILE
@@ -182,7 +218,13 @@ def check_or_stage(package: Path, publish: bool, *, retest: bool = False) -> dic
             require(BrokerOtaEngine(host, BrokerStateStore(store.root)).check_candidate(
                 target, baseline, offer.directory / "archive.tar",
             ) == release.pin.release_id, "existing_broker_candidate_mismatch")
+            if lab_key is not None:
+                report["prior_trust_backup"] = json.loads(
+                    protected_file(offer.directory / "prior-trust-backup.json").read_bytes()
+                )["directory"]
             return report
+        if lab_key is not None:
+            require(signer == PUBLIC_KEY_SHA, "temporary_signer_already_in_use")
         if retest:
             history = read_retest_history(store, product, records["broker"])
             require(release.pin.index_sequence > history["highest_index_sequence"], "retest_index_not_new")
@@ -226,6 +268,8 @@ def check_or_stage(package: Path, publish: bool, *, retest: bool = False) -> dic
                     "target": target.public(), "baseline": baseline_doc,
                 }),
             })
+            if lab_key is not None and publish:
+                files["broker/prior-trust-backup.json"] = canonical({"directory": staging.name})
             write_candidate(proposed, files, archive, component="broker")
             require(BrokerOtaEngine(host, BrokerStateStore(staging)).check_candidate(
                 target, baseline, proposed / "broker/archive.tar",
@@ -240,6 +284,8 @@ def check_or_stage(package: Path, publish: bool, *, retest: bool = False) -> dic
                 require(offer.pin == release.pin and offer.offer_id == approval_id
                         and product._next(offer, product._journal(), None) == "UPGRADE",
                         "broker_offer_not_ready")
+                if lab_key is not None:
+                    report["prior_trust_backup"] = staging.name
         except Exception:
             if exchanged:
                 exchange_directories(proposed, authority)
@@ -252,21 +298,106 @@ def check_or_stage(package: Path, publish: bool, *, retest: bool = False) -> dic
         return report
 
 
+def restore_lab_trust(package: Path, offer_id: str) -> dict:
+    verify_spare_host(retest=True)
+    from stage_spare_manager_final import PUBLIC_KEY_SHA
+    from verify_spare_manager_one_click import inspect_broker_upgrade
+    from n3w_t1_core_updater_host import LocalHost
+    from n3w_t1_core_updater_product_intent import ProductIntents, _sync_directory
+    from n3w_t1_core_updater_release_contract import (
+        read_accepted_release, release_runtime_sha256, require_private_release_directory, trust_key,
+    )
+    from n3w_t1_core_updater_v2_state import V2StateStore
+
+    require(re.fullmatch(r"[a-f0-9]{64}", offer_id) is not None and offer_id != OLD_OFFER,
+            "new_broker_offer_id_required")
+    binding = json.loads((package / "binding.json").read_bytes())
+    lab_key = lab_public_key(package, binding)
+    require(lab_key is not None, "temporary_signer_required")
+    host, store = LocalHost(), V2StateStore()
+    authority = store.root / "signed-releases"
+    for path in (store.root, authority, authority / "broker"):
+        require_private_release_directory(path)
+    with store.lock():
+        records = store.require_idle()
+        product = ProductIntents(store)
+        journal = product._journal()
+        require(journal["active"] is None, "product_intent_pending")
+        frontend = json.loads(protected_file(authority / "broker/frontend.json").read_bytes())
+        require(frontend["offer_id"] == offer_id and frontend["release_id"] == binding["release_id"]
+                and sha256(protected_file(authority / APPROVAL_FILE).read_bytes()).hexdigest() == offer_id,
+                "unexpected_retest_offer")
+        entry = journal["offers"].get(f"broker:{offer_id}")
+        if entry is not None and entry["state"] == "REJECTED":
+            record = records["broker"]
+            require(record is None or record["transaction_id_sha256"] != entry["transaction"]
+                    or not record["authorization_consumed"], "rejected_retest_consumed_authorization")
+            snapshot = host.inspect_v2()
+            accepted = read_accepted_release(authority)
+            require(accepted["release_id"] == PREDECESSOR and
+                    release_runtime_sha256(accepted, snapshot) == PREDECESSOR_RUNTIME,
+                    "rejected_retest_baseline_changed")
+        elif entry is not None:
+            receipt = inspect_broker_upgrade(store, product, host, offer_id=offer_id,
+                                             release_id=binding["release_id"], manifest_sha=binding["manifest_sha256"])
+            require(receipt["status"] in ("COMMITTED", "ROLLED_BACK"), "retest_not_terminal")
+        backup = json.loads(protected_file(authority / "broker/prior-trust-backup.json").read_bytes())["directory"]
+        require(re.fullmatch(r"\.s1-06-broker-[a-z0-9_]{8}", backup) is not None, "invalid_trust_backup_path")
+        baseline_authority = store.root / backup / "signed-releases"
+        for path in (baseline_authority.parent, baseline_authority):
+            require_private_release_directory(path)
+        require(sha256(protected_file(baseline_authority / APPROVAL_FILE).read_bytes()).hexdigest() == OLD_OFFER,
+                "trust_backup_broker_offer_mismatch")
+        original = protected_file(baseline_authority / "trust.json").read_bytes()
+        saved = json.loads(original)
+        require(sha256(trust_key(saved["public_key_der_base64"])).hexdigest() == PUBLIC_KEY_SHA
+                and saved["base_url"] == LAB_ORIGIN, "trust_backup_signer_mismatch")
+        active = protected_file(authority / "trust.json").read_bytes()
+        if active != original:
+            current = json.loads(active)
+            require(trust_key(current["public_key_der_base64"]) == lab_key
+                    and {**current, "public_key_der_base64": saved["public_key_der_base64"]} == saved,
+                    "temporary_trust_changed")
+            fd, name = tempfile.mkstemp(prefix=".restore-trust-", dir=authority)
+            temporary = Path(name)
+            try:
+                with os.fdopen(fd, "wb") as out:
+                    out.write(original)
+                    out.flush()
+                    os.fsync(out.fileno())
+                temporary.replace(authority / "trust.json")
+                _sync_directory(authority)
+            finally:
+                temporary.unlink(missing_ok=True)
+        require(protected_file(authority / "trust.json").read_bytes() == original, "trust_restore_readback_failed")
+        return {"status": "ORIGINAL_TEST_TRUST_RESTORED", "offer_id": offer_id,
+                "trusted_signer_sha256": PUBLIC_KEY_SHA}
+
+
 def main() -> int:
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--check", action="store_true")
-    modes.add_argument("--confirm", choices=[CONFIRMATION, RETEST_CONFIRMATION])
+    modes.add_argument("--confirm", choices=[CONFIRMATION, RETEST_CONFIRMATION, LAB_CONFIRMATION])
+    modes.add_argument("--restore-trust", nargs=2, metavar=("CONFIRMATION", "OFFER_ID"))
     args = parser.parse_args()
     try:
         require(os.geteuid() == 0 and platform.machine() == "aarch64", "root_arm64_required")
         package = Path(__file__).resolve().parent
         binding = json.loads((package / "binding.json").read_bytes())
-        retest = binding.get("scope") == "s1-06-spare-t1-broker-local-ota-retest"
+        retest = binding.get("scope") == RETEST_SCOPE
         if args.confirm:
-            require(args.confirm == (RETEST_CONFIRMATION if retest else CONFIRMATION), "confirmation_scope_mismatch")
-        result = check_or_stage(package, publish=bool(args.confirm), retest=retest)
+            expected = LAB_CONFIRMATION if "temporary_signer_sha256" in binding else (
+                RETEST_CONFIRMATION if retest else CONFIRMATION
+            )
+            require(args.confirm == expected, "confirmation_scope_mismatch")
+        if args.restore_trust:
+            confirmation, offer_id = args.restore_trust
+            require(confirmation == LAB_RESTORE and retest, "confirmation_scope_mismatch")
+            result = restore_lab_trust(package, offer_id)
+        else:
+            result = check_or_stage(package, publish=bool(args.confirm), retest=retest)
     except (RuntimeError, OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as error:
         reason = str(error)
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", reason) is None:
