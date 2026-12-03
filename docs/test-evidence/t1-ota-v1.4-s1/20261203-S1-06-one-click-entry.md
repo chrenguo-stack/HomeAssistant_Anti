@@ -314,3 +314,7 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 ### 备用 T1 Broker 按钮权限修复工具准备
 
 操作员授权只补 Broker 按钮发现权限。修复入口使用独立的确认值，检查当前已接受组合、缓存镜像、宿主 OTA 锁和 Broker 证书任务是否空闲。备用 T1 上实际记录的缺项才可通过预配权限写入，先备份 DynSec 原配置，回读确认唯一变更，等待 MQTT 恢复及核对三组件运行镜像。若回读或健康检查失败，尝试只撤销本次新增规则。11 项隔离测试通过，覆盖 Manager 原路径、Broker 精确范围、响应不确定后的撤销及保留并发修改。工具包已校验，现场权限尚待操作员执行。证据 `EV-20261203-043`。[修复工具包](../../../tools/execution_packages/n3w/t1_ota_s1_06/s1-06-spare-broker-mqtt-discovery-repair.zip)
+
+### 备用 T1 已补齐 Broker 按钮发现权限
+
+操作员按授权执行后回传 `MQTT_PERMISSIONS_REPAIRED`。只新增一条 `publishClientSend` 权限，作用于 `homeassistant/button/n3w_t1_broker_upgrade/config`。工具回读变更并通过 MQTT 和三组件运行身份检查。命令订阅无需重新建立。原 DynSec 配置的私有备份 SHA-256 为 `dc558422269242f74e3c33a4c1df2fa7237250266a20328a4cbfe2cdba614732`。授权已消费。后续待签名候选交付、实机就绪和 HA 一键验证。证据 `EV-20261203-044`。
