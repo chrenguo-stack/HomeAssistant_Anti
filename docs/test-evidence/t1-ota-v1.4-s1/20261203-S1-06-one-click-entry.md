@@ -306,3 +306,7 @@ CI 从原生 ARM64 运行 `46995665215` 的已验证制品 `15667144423` 中导�
 ### Broker 按钮和缓存候选只读核对准备
 
 MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要，验证机内历史 TAR 与缓存镜像内容，并只读取 Broker 按钮、状态与共享命令主题的权限。七项隔离测试覆盖原 Manager 行为和一个针对 Broker 的回归场景，其中 Manager 自身升级按钮获准发布，Broker 按钮仍可被准确识别为缺项。Broker 模式输出省去现场 MQTT 主题的系统 ID。本步骤没有在备用 T1 执行；现场诊断若确认缺少权限，按结果限定下一步操作。证据 `EV-20261203-041`。[诊断脚本](../../../tools/execution_packages/n3w/t1_ota_s1_06/check_spare_ota_mqtt_permissions.py)
+
+### 实机确认 Broker 按钮仅缺一条发布权限
+
+操作员在备用 T1 回传 `BROKER_READ_ONLY`。历史 TAR 与缓存的 `2.1.2-3184566d` 镜像身份验证通过。Manager 与 Home Assistant 各自使用独占 DynSec 角色，预配账号配置存在。HA 可接收 Broker 按钮和系统状态发现消息，可以发布 OTA 命令；Manager 能订阅并接收 OTA 命令，已能发布系统状态发现消息。唯一缺项是 Manager 通过 `publishClientSend` 发布 `homeassistant/button/n3w_t1_broker_upgrade/config`。本步只读，权限修复与 Broker 候选发布尚未执行。证据 `EV-20261203-042`。
