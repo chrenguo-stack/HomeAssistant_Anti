@@ -103,3 +103,22 @@ PR #12 的精确提交 `592bdeb15b49d45c8181e84972dae7587dad2a75` 的 29 个工�
 当前 `ha-recovery.pyz`、启动服务、重试服务及定时器与目标包存在差异。其余九项匹配。现有安装器会拒绝覆盖不同文件，因此需以四个实测前代摘要绑定受控替换和回退。宿主的信任策略、已接受组合和 Manager 产品批准文件均缺失。
 
 精确前代 Manager 源码 `1cae18039eee` 无 `UPGRADE` 入口，直接从此版本无法验证 HA 的一次点击。已找到包含 `UPGRADE` 的中间 Manager `local/greenhouse-manager:fresh-025556e355aa`。它与最终目标的 HA 状态显示源码和镜像 ID均有差异。原生产品入口验证仍应由该中间 Manager 对最终目标发起。原始精确构建的两项作业均通过，工件 15667144423 中 Manager tar SHA-256 为 `51bbd6367f5b9266036ffda6b3936d9f329c866f8058aad64f4775b0e98e9de2`，大小 62,977,536 字节，镜像 ID 为 `sha256:bc6d365ba11df8958c19f2b4b053c575b2fe3066bbea7d1f8c708317fd51bfad`。证据 `EV-20261203-013`。[原工件 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46995665215)
+
+### 中间 Manager 下载包
+
+[下载中间 Manager ZIP](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47008340676/artifacts/15672692977) · [Actions 备选下载入口](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47008340676)。ZIP 大小 62,497,672 字节，SHA-256 `77b99ec4343bfc941b3783f7f0723860cbc509907846db76a06dfcf6d44833d4`，保留至新加坡时间 2027-01-02 09:04。
+
+打包工作流重用 025556e3 已有精确工件。原始 Manager tar 的 62,977,536 字节、SHA-256、单一镜像标签、ARM64 平台和配置摘要全部通过校验。压缩包上传后回下载校验成功，另一次通过 GitHub 连接器获取成功。该压缩包是备用 T1 的中间镜像材料，安装前仍需具体设备的包和授权绑定。证据 `EV-20261203-014`。
+
+### V1.3 测试方式与恢复程序受控替换
+
+按操作员提出的 V1.3 测试方式组织。沿用 R8/BOTA 的本地交付、实机前代复核、分阶段批准、原件备份、确切范围替换和终态取证。R8 的本地物化记录证明了该实验室交付方式。V1.4.1 的 Manager 一键验收继续使用自身的可信 HTTPS 和签名准入，旧版物化与授权记录仅作参考。实机流程先在授权后替换宿主恢复程序并用受控维护入口引入中间 Manager，核对健康提交及已接受组合。随后使用绑定到中间 Manager 的新签名候选，由 HA 对最终目标发起一次「升级」。测试发布方、有效期、实际前代和单次写入授权须独立核定。[V1.3 R8 准备证据](../../development/N3W_T1_OTA_V1_3_R8V13_07_NEW_FRESH_TRANSACTION_A_PREPARE_PREEXECUTION_20261124.md) · [BOTA 受控替换](../../development/N3W_T1_BOTA092_S5_DEPLOYMENT_CLOSURE_20261129.md)
+
+从历史 BOTA09.2 精确源码 `dc644250` 重建的恢复包复现归档 manifest SHA-256 `5617fdc1cf4a9ee7d14968b07a82a0a86da8dce686e16398e2120407d5d99801`。目标 `592bdeb1` 重建复现 `4d8241d71c1b5637c84b19425d001d61a42dffdca6f58b78183b4e27f805e6e8`。两包相差的四项与本次预检报告的文件名一致，前代的实际字节仍需以备用 T1 四行摘要确认。证据 `EV-20261203-015`。
+
+| 文件 | BOTA09.2 历史参考 SHA-256 | 目标 SHA-256 |
+| --- | --- | --- |
+| `ha-recovery.pyz` | `b314e96c91742e3524ed5fe322722bab0014ef0fdbbc691fb1287c81ecd42733` | `8de14e2e5a63ce382dfa340e6c3d2196e36a16a64604a50a05dd6301aa50eb99` |
+| `n3w-t1-ha-recovery-startup.service` | `523369521961bdd392c9f0f4c08633967a1ef0c3d99c149c3f332af1db4e6be3` | `228ed9e8d5dea24f2a8b22e2be3f23b348156cded5ae78402ce362f9ee1957c1` |
+| `n3w-t1-ha-recovery-retry.service` | `8d71ec96b0b25a0236830d1bc14a10ba1d8aa433ea146aa9f365a46f35f6112c` | `9dfc2f62e243eac5406c1ed9832b6c511ec397340030b4638c4678472f5a017a` |
+| `n3w-t1-ha-recovery-retry.timer` | `98aa71efe365c5ca87cbe52a587a2e156bb53d41ae9bc9162744028149650b41` | `28463790f935361a0b53935a2ef68620178c2b90cfbfafa209bbea1024660f8f` |
