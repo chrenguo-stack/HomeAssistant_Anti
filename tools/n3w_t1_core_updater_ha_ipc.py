@@ -397,7 +397,11 @@ class HaUsbIpcExecutor:
                 raise UpdaterV2Error("product_intent_pending")
             admission = self.check_release(release_identity)
             if action == "PREPARE":
+                from n3w_t1_core_updater_release_contract import unprojected_ha_commit
+
                 current = self.store.read()
+                if unprojected_ha_commit(self.store.root / "signed-releases", current) is not None:
+                    raise UpdaterV2Error("ha_ota_committed_release_projection_pending")
                 created_at = None
                 if current is not None and replaceable_capacity_blocked_preparation(current):
                     created_at = max(int(time.time()), current["created_at_unix"] + 1)

@@ -538,7 +538,23 @@ def release_runtime_sha256(installed: dict[str, Any], snapshot: dict[str, Any]) 
     })
 
 
-def committed_component_release(directory: Path, record: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
+def unprojected_ha_commit(directory: Path, record: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return the predecessor projection when a signed HA terminal still owns the update."""
+    if record is None or record["status"] != "COMMITTED" or "signed_release" not in record:
+        return None
+    require_private_release_directory(directory)
+    accepted = read_accepted_release(directory)
+    accepted_ha = accepted["components"]["homeassistant"]["image"]
+    if accepted_ha == record["target_image_ref"]:
+        return None
+    if accepted_ha != record["current_image_ref"]:
+        raise UpdaterV2Error("signed_release_committed_predecessor_drift")
+    return accepted
+
+
+def committed_component_release(
+    directory: Path, record: dict[str, Any], snapshot: dict[str, Any], *, predecessor_release_id: str | None = None,
+) -> dict[str, Any]:
     """Project a committed engine ledger onto the accepted release used for the next migration."""
     pin = _release_pin(record["signed_release"])
     raw = _read_local_file(directory / "release.json", RELEASE_LIMIT, protected=True)
@@ -550,6 +566,8 @@ def committed_component_release(directory: Path, record: dict[str, Any], snapsho
     })
     component = record["component"]
     target = manifest["target"]
+    if predecessor_release_id is not None and manifest["predecessor"]["release_id"] != predecessor_release_id:
+        raise UpdaterV2Error("signed_release_committed_predecessor_drift")
     if (record["status"] != "COMMITTED" or manifest["component"] != component
             or target["release_id"] != pin.release_id or not record["authorization_consumed"]):
         raise UpdaterV2Error("signed_release_committed_transaction_drift")

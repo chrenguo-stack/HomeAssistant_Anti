@@ -22,7 +22,7 @@ from n3w_t1_core_updater_ha_ipc import read_local_release_input, reject_duplicat
 from n3w_t1_core_updater_release_contract import (
     AUTHORIZATION_SCHEMA, PREPARED_SCHEMA, LocalComponentInstall, ReleasePin, require_private_release_directory,
     committed_component_release, frontend_install_authority, installed_runtime_sha256,
-    local_compatibility_sha256, read_accepted_release, verified_local_component_offer,
+    local_compatibility_sha256, read_accepted_release, unprojected_ha_commit, verified_local_component_offer,
 )
 from n3w_t1_core_updater_signed_release import fetch_component_release, open_release_archive
 from n3w_t1_core_updater_v2 import MultiComponentCoreUpdater
@@ -477,6 +477,31 @@ class ProductIntents:
         if record is not None and record["status"] in ("COMMITTED", "ROLLED_BACK"):
             return record["status"]
         return "RUNNING" if record is not None and record["authorization_consumed"] else "REJECTED"
+
+    def reconcile_committed_ha(self, host: Any) -> None:
+        """Publish the verified HA terminal before it can be replaced by a new migration."""
+        guard = self.store.read_ha_usb_guard()
+        if guard is None or guard["status"] != "COMMITTED" or "signed_release" not in guard:
+            return
+        with self.store.lock():
+            records, owner = self.store.read_transaction_snapshot()
+            if owner is not None:
+                return
+            record = records["ha"]
+            root = self.store.root / "signed-releases"
+            predecessor = unprojected_ha_commit(root, record)
+            if predecessor is None:
+                return
+            pin = record["signed_release"]
+            if not isinstance(pin, dict) or pin.get("release_id") != record["target_manifest_identity"]["release_identity"]:
+                raise UpdaterV2Error("signed_release_committed_transaction_drift")
+            directory = root / "homeassistant"
+            require_private_release_directory(directory)
+            release = committed_component_release(
+                directory, {**record, "target_runtime_image_id": record["target_loaded_image_id"]}, host.inspect_v2(),
+                predecessor_release_id=predecessor["release_id"],
+            )
+            self._write_document(root / "accepted-release.json", release)
 
     def _project_commit(self, key: str, entry: dict[str, Any], host: Any) -> None:
         component = key.split(":", 1)[0]

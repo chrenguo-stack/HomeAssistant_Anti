@@ -1007,3 +1007,90 @@ def test_product_one_click_from_signed_distribution(component, scenario, tmp_pat
         assert record["transaction_id_sha256"] == next(iter(journal["offers"].values()))["transaction"]
     assert json.loads(server.handle(payload))["accepted"] is True
     assert worker.dispatch(host) == "NO_PENDING_RECOVERY"
+
+
+@pytest.mark.parametrize("scenario", ["timer_retry", "prepare_pending", "peer_drift", "superseded", "legacy"])
+def test_signed_ha_commit_reconciles_the_next_install_baseline(tmp_path, signer, monkeypatch, capsys, scenario):
+    from dataclasses import asdict
+    from types import SimpleNamespace
+
+    import n3w_t1_core_updater_ha_recovery_startup as startup
+    from n3w_t1_core_updater_common import COMPOSE
+    from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+    from n3w_t1_core_updater_release_contract import installed_runtime_sha256
+    from n3w_t1_core_updater_v2_state import V2StateStore
+
+    manifest, _ = make_manifest("homeassistant")
+    for key in ("predecessor", "target"):
+        material = release_material(manifest[key])
+        material["runtime_contract"]["live_compose_path"] = str(COMPOSE)
+        manifest[key] = make_release(material)
+    metadata, policy = signed_metadata(manifest, signer)
+    pin = verify_component_release(metadata, **policy).pin
+    running = dict(manifest["predecessor_runtime_image_ids"], homeassistant="sha256:" + "b" * 64)
+    terminal = {
+        "status": "COMMITTED", "phase": "U13A_COMMITTED", "component": "homeassistant",
+        "current_image_ref": manifest["predecessor"]["components"]["homeassistant"]["image"],
+        "target_image_ref": manifest["target"]["components"]["homeassistant"]["image"],
+        "target_loaded_image_id": running["homeassistant"], "authorization_consumed": True,
+        "target_manifest_identity": {"release_identity": pin.release_id},
+    }
+    if scenario != "legacy":
+        terminal["signed_release"] = asdict(pin)
+    intact = copy.deepcopy(terminal)
+    store = HaUsbStateStore(tmp_path / "state")
+    store.root.mkdir(mode=0o700)
+    monkeypatch.setattr(HaUsbStateStore, "read", lambda _: terminal)
+    monkeypatch.setattr(V2StateStore, "read_ha_usb_guard", lambda _: terminal)
+    root = store.root / "signed-releases"
+    archive = root / "homeassistant"
+    root.mkdir(mode=0o700)
+    accepted = root / "accepted-release.json"
+    after = manifest["target"]
+    if scenario == "superseded":
+        newer = release_material(after)
+        newer["stack_version"] = "1.0.2"
+        newer["components"]["broker"]["image"] += "-successor"
+        after = make_release(newer)
+    else:
+        archive.mkdir(mode=0o700)
+        (archive / "release.json").write_bytes(metadata.manifest)
+        (archive / "release.json").chmod(0o600)
+    accepted.write_bytes(canonical(after if scenario == "superseded" else manifest["predecessor"]))
+    accepted.chmod(0o600)
+    before = accepted.read_bytes()
+    snapshot = {
+        "image_binding_modes": after["runtime_contract"]["image_binding_modes"],
+        "image_bindings": {name: image["image"] for name, image in after["components"].items()},
+        "runtime": {name: {"image_ref": image["image"], "image_id": running[name], "platform": image["platform"]}
+                    for name, image in after["components"].items()},
+    }
+    if scenario == "peer_drift":
+        snapshot["runtime"]["broker"]["image_id"] = "sha256:" + "f" * 64
+    runtime = SimpleNamespace(inspect_v2=lambda: snapshot)
+    monkeypatch.setattr(startup, "HaUsbStateStore", lambda: store)
+    monkeypatch.setattr(startup, "LocalHaPredecessorRuntime", lambda: runtime)
+    recovery_status = "NO_PENDING_RECOVERY" if scenario == "timer_retry" else "COMMITTED"
+    monkeypatch.setattr(startup, "resume_host_recovery", lambda *_args, **_kwargs: recovery_status)
+
+    if scenario == "prepare_pending":
+        from n3w_t1_core_updater_ha_ipc import HaUsbIpcExecutor
+
+        executor = HaUsbIpcExecutor(store=store, admission_resolver=None)
+        monkeypatch.setattr(executor, "check_release", lambda _: None)
+        with pytest.raises(UpdaterV2Error, match="ha_ota_committed_release_projection_pending"):
+            executor.submit("PREPARE", "another-release")
+        assert accepted.read_bytes() == before
+    elif scenario == "timer_retry":
+        with pytest.raises(UpdaterV2Error, match="signed_release_accepted_predecessor_drift"):
+            installed_runtime_sha256(root, snapshot)
+        assert startup.main(pending_only=True) == 0
+        assert capsys.readouterr().out == ""
+        assert accepted.read_bytes() == canonical(after)
+        assert installed_runtime_sha256(root, snapshot)
+        assert startup.main(pending_only=True) == 0
+        assert accepted.read_bytes() == canonical(after)
+    else:
+        assert startup.main(pending_only=True) == (1 if scenario == "peer_drift" else 0)
+        assert accepted.read_bytes() == before
+    assert terminal == intact

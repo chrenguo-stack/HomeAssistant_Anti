@@ -624,6 +624,11 @@ class LocalHaPredecessorRuntime(LocalHost):
             return self._install_worker_inputs(store, current)
 
         result = HaPredecessorRecovery(store, self, self).install_requested(configure)
+        if result["status"] == "COMMITTED":
+            from n3w_t1_core_updater_product_intent import ProductIntents
+            from n3w_t1_core_updater_v2_state import V2StateStore
+
+            ProductIntents(V2StateStore(store.root)).reconcile_committed_ha(self)
         return result["status"]
 
     def _install_worker_inputs(
@@ -1749,6 +1754,10 @@ def main(
         )
         if pending_only and status == "NO_PENDING_RECOVERY":
             status = _dispatch_pending_candidate(store, runtime)
+        if pending_only and status in ("COMMITTED", "NO_PENDING_RECOVERY"):
+            from n3w_t1_core_updater_product_intent import ProductIntents
+
+            ProductIntents(manager_store).reconcile_committed_ha(runtime)
         startup_broker_idle = False
         if not pending_only and status == "NO_PRE_CUTOVER_RECOVERY":
             # The default boot entrypoint uses a different HA no-work status.
