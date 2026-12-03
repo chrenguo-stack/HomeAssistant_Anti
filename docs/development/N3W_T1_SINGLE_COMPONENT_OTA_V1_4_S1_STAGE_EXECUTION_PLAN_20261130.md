@@ -735,3 +735,9 @@ PRODUCT_SOURCE_MUTATION=true
 MERGE=false
 RELEASE=false
 ~~~
+
+### S1-06 Broker 启动许可设计约束与后续源码整合
+
+备用 T1 的定向实机验收发现，Broker 单元与应用单元顺序消费同一张一次性许可时，Broker 会先用掉这张许可，导致 Manager 和 Home Assistant 的联合启动被 `ExecCondition` 拒绝。后续产品源码应按独立启动、独立验收的 systemd 单元划分许可。当前设计为两张，由恢复程序发放并绑定事务、阶段、镜像与启动角色。一张仅供 Broker 消费，另一张仅供当前联合启动的 Manager 和 Home Assistant 消费。只有将这两个应用拆成独立启动和独立恢复的单元时，再分别定义应用侧许可。操作员批准仍绑定同一次 Broker OTA。恢复时，如果旧 Broker 与数据绑定已通过核对且 Broker 正常运行，只补发应用启动许可，应用启动后再据实完成回退验证。
+
+修复已在 [Broker 启动许可评审分支](https://github.com/chrenguo-stack/HomeAssistant_Anti/tree/review/n3w-t1-ota-broker-activation-gate-20261203) 完成隔离验证。纳入 PR #12 产品源码前，在备用 T1 分别验证旧版回退收尾和修复后目标端的一键升级，并运行整合后精确提交的 CI。安装器须以实际前代 PYZ 的方法集合完成预检，覆盖前代、替换及新版启动之间的过渡。实机证据见 [S1-06 Broker 回退记录](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-one-click-entry.md)。

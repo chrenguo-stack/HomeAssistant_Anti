@@ -370,3 +370,7 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 原恢复程序把 Broker 与应用服务的 `ExecCondition` 都交给同一会消费启动许可的函数。顺序启动时 Broker 首先消费并移除该许可，导致 Manager/HA 的条件检查返回拒绝。隔离测试通过真实恢复 CLI 分支复现先后顺序并验证分开的许可。修复将许可与同一事务、镜像和对应启动角色绑定，保留 Manager、HA 和 Broker 原有检查。已经回退到旧 Broker、同一引导中由 `ExecCondition` 拒绝应用启动的 B9 事务，允许恢复器在核对数据、绑定及同伴镜像后只补启动一次应用服务。无需重启 Broker，也无需人工改事务账本。
 
 评审源码 `0a70f10298f5ed333744d45dabfc0615bba74db7`，230 项 Broker、IPC 与签名契约测试通过。新 PYZ 仅有四个预期模块变化，其他恢复工件字节一致。安装器经过精确文件的隔离验证，会拒绝错误状态、备份原 PYZ 并原子替换。修复包已经通过 Raw 和 GitHub API 两条路径的下载 SHA-256 回验。操作员明确授权此次备用 T1 恢复程序替换与仅恢复应用服务，等待操作员执行与实机终态。证据 `EV-20261203-055`。[源码修复](https://github.com/chrenguo-stack/HomeAssistant_Anti/commit/0a70f10298f5ed333744d45dabfc0615bba74db7) · [恢复包](https://raw.githubusercontent.com/chrenguo-stack/HomeAssistant_Anti/d75d4020b8c2c014f7108e1b7c7a30a65f11aabd/tools/execution_packages/n3w/t1_ota_s1_06/n3w-t1-spare-broker-rollback-recovery.zip)
+
+### 首版恢复包安装器在前代兼容预检停止
+
+备用 T1 已通过 ZIP SHA-256 并解包。安装器在前代恢复 PYZ 中加载 `LocalHost` 后调用了仅在新 PYZ 存在的 `broker_peer_start_condition_failed`，产生 `AttributeError`。停止位置在恢复文件备份和替换之前。原因是先前的安装测试为夹具补了这项方法，未验证真实前代的接口。应直接从 systemd 读取相同的 `Result` 值，以实际前代 PYZ 阶段验证更正后的安装与拒绝路径。证据 `EV-20261203-056`。
