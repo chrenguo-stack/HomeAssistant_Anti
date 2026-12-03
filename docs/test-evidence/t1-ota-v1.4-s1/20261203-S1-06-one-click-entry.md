@@ -291,4 +291,4 @@ HA 同时显示「Broker 升级失败，已恢复升级前的版本」。初次�
 
 操作员要求按步骤启动 Broker 独立实机验收。当前设备上一笔已接受发布来自 Manager 一键升级。第一步只核对三组件现场身份、Broker 升级保护、宿主空闲及剩余容量。检查备用 T1 历史 `2.1.2-3184566d` 镜像和对应 TAR 能否作为本地候选输入。V1.3 BOTA-08 已分别验收同一备用 T1 上的 `2.1.4` 到 `2.1.2` 和反向迁移。该记录约束当时执行器和同伴组合。正式选定本次实验室候选前仍需复核当前已接受组合、精确归档及 V1.4.1 准入。现有原生 ARM64 CI 工件 15667144423 还包含绑定源码的 Broker `2.1.2` TAR，作为历史归档不可用时的制品来源。
 
-只读脚本通过隔离测试，覆盖归档缺失、匹配、变化以及拒绝现场 Manager 身份变化，依赖从备用 T1 同版恢复 PYZ 导入。尚未在备用 T1 执行此次 Broker 预检或写入。证据 `EV-20261203-038`。[V1.3 双向现场记录](../../development/N3W_T1_BROKER_OTA_V1_3_BOTA08_BATCH3_SIGKILL_AND_REBOOT_CLOSURE_20261127.md#32-test-4a4b--symmetric-downgrade-re-upgrade--real-reboot-2) · [只读脚本](../../../tools/execution_packages/n3w/t1_ota_s1_06/check_spare_broker_upgrade_baseline.py)
+只读脚本通过隔离测试，覆盖归档缺失、匹配、变化以及拒绝现场 Manager 身份变化，依赖从备用 T1 同版恢复 PYZ 导入。尚未在备用 T1 执行此次 Broker 预检或写入。证据 `EV-20261203-038`。[V1.3 双向现场记录](../../development/N3W_T1_BROKER_OTA_V1_3_BOTA08_BATCH3_SIGKILL_AND_REBOOT_CLOSURE_20261127.md#L78-L87) · [只读脚本](../../../tools/execution_packages/n3w/t1_ota_s1_06/check_spare_broker_upgrade_baseline.py)
