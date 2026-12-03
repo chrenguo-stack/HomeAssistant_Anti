@@ -298,3 +298,11 @@ HA 同时显示「Broker 升级失败，已恢复升级前的版本」。初次�
 操作员返回 `BROKER_PREFLIGHT_PASS`。当前 Broker 为 `2.1.4-5d96ab48`，Broker 上一笔仍为历史 `ROLLED_BACK`。最终 Manager 和 Home Assistant 的运行身份与上次已接受组合相符，两个服务的 MQTT 会话均通过认证，HA HTTP 健康探测返回 `401`。Docker 与状态目录各报告 3,763,613,696 字节可用。当前组合摘要为 `04fd66671b29988729997c968c1b06676a1913aa9a07d91e1479e04fa31b2e39`，基线摘要为 `071c486049961870e4637c552f3e428aa0798bd2bc1ebed0619ae3ba4a621224`。
 
 机内留存的 `2.1.2-3184566d` TAR 长 27,549,696 字节，SHA-256 为 `7ff611dfa337e156b5f9e9818b4572f1f6a7dc3a1e766ec628be6cc24160fb96`，与历史记录相符。目标标签仍可解析到 Docker 运行 ID `sha256:df265f1e2b2e3dc35d5eb194e698c598e01c5ebca370da307b34332f9bf0a563`。本次采样只读，下一步核对候选镜像内容和 Broker 发现权限。证据 `EV-20261203-039`。
+
+### Broker 2.1.2 原生 ARM64 候选制品回验
+
+CI 从原生 ARM64 运行 `46995665215` 的已验证制品 `15667144423` 中导出 Broker 单组件 TAR。导出任务依据原工件、源提交、Broker 上游清单、架构和配置身份核对输入，发布后重新下载并校验。运行 `47063575480` 通过。导出 ZIP 工件 ID 为 `15698835812`，SHA-256 为 `9533148f10aa150585df9aafef6db1a29f88e5b637adeadddfff61e41bc4be0b`。另行取回交付 ZIP 并校验外层和所有成员。TAR SHA-256 为 `5992cfb4105f31eb80c9f220bc1ae2c6ab6506b8f4b685ccfb74df17865879b6`，大小为 27,556,352 字节；其 OCI 布局清单摘要与实机已缓存镜像报告的身份 `sha256:df265f1e2b2e3dc35d5eb194e698c598e01c5ebca370da307b34332f9bf0a563` 一致。测试签名使用此 CI TAR 的确切字节。范围是备用 T1 上为验证 Broker V1.4.1 一键事务，执行 `2.1.4` 到已知较早镜像 `2.1.2` 的受控切换。证据 `EV-20261203-040`。[CI 导出与回验](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47063575480)
+
+### Broker 按钮和缓存候选只读核对准备
+
+MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要，验证机内历史 TAR 与缓存镜像内容，并只读取 Broker 按钮、状态与共享命令主题的权限。七项隔离测试覆盖原 Manager 行为和一个针对 Broker 的回归场景，其中 Manager 自身升级按钮获准发布，Broker 按钮仍可被准确识别为缺项。Broker 模式输出省去现场 MQTT 主题的系统 ID。本步骤没有在备用 T1 执行；现场诊断若确认缺少权限，按结果限定下一步操作。证据 `EV-20261203-041`。[诊断脚本](../../../tools/execution_packages/n3w/t1_ota_s1_06/check_spare_ota_mqtt_permissions.py)

@@ -52,6 +52,68 @@ def test_role_match_and_narrow_rule(tmp_path):
         repair.commands_to_add(context)
 
 
+def test_broker_read_only_checks_broker_discovery_and_cached_archive(tmp_path, monkeypatch):
+    from hashlib import sha256
+    import n3w_t1_core_updater_a1_policy as policy
+    import n3w_t1_core_updater_host as host_module
+    import n3w_t1_core_updater_product_intent as intents
+    import n3w_t1_core_updater_release_contract as releases
+    import n3w_t1_core_updater_v2_state as state
+
+    updater = tmp_path / "recovery.pyz"
+    updater.write_bytes(b"recovery")
+    archive = tmp_path / "bota08-staging" / "broker-2.1.2-arm64.tar"
+    archive.parent.mkdir()
+    archive.write_bytes(b"archive fixture")
+    config = fixture_config()
+    config["roles"][0]["acls"].append({
+        "acltype": "publishClientSend", "topic": BUTTON, "allow": True, "priority": 100,
+    })
+    config["clients"].append({
+        "username": "test-ha", "clientid": "test-ha-client", "roles": [{"rolename": "ha"}],
+    })
+    config["roles"].append({"rolename": "ha", "acls": [
+        {"acltype": "publishClientReceive", "topic": checks.BROKER_TOPIC, "allow": True, "priority": 100},
+    ]})
+    dynsec = tmp_path / "dynsec.json"
+    dynsec.write_text(json.dumps(config))
+    ha_identity = tmp_path / "ha.json"
+    ha_identity.write_text(json.dumps({"username": "test-ha", "client_id": "test-ha-client"}))
+    monkeypatch.setattr(checks, "UPDATER", updater)
+    monkeypatch.setattr(checks, "UPDATER_SHA", sha256(updater.read_bytes()).hexdigest())
+    monkeypatch.setattr(checks.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(checks.sys, "path", checks.sys.path.copy())
+    monkeypatch.setattr(policy, "DYNSEC", dynsec)
+    monkeypatch.setattr(policy, "MQTT_IDENTITIES", {"homeassistant": ha_identity})
+    monkeypatch.setattr(state, "V2StateStore", lambda: SimpleNamespace(root=tmp_path, require_idle=lambda: None))
+    monkeypatch.setattr(intents, "ProductIntents", lambda _: SimpleNamespace(pending=lambda: False))
+    monkeypatch.setattr(releases, "read_accepted_release", lambda _: {"release_id": checks.ACCEPTED_RELEASE})
+    monkeypatch.setattr(releases, "release_runtime_sha256", lambda *_: checks.ACCEPTED_RUNTIME_SHA)
+
+    def verify_archive(reference, path, digest):
+        assert (reference, path, digest) == (checks.BROKER_CANDIDATE, archive, checks.BROKER_ARCHIVE_SHA)
+        return checks.BROKER_CANDIDATE_ID
+
+    monkeypatch.setattr(host_module, "LocalHost", lambda: SimpleNamespace(
+        _container_id=lambda _: "fixture-manager", inspect_v2=lambda: {}, verify_image_archive=verify_archive,
+    ))
+    identity = {"username": "test-manager", "clientid": "test-client",
+                "control_topic": "gh/v1/test/control/t1/homeassistant/ota", "provisioning_config_present": True}
+    replies = {"ssh-keygen": f"256 {checks.HOST_FINGERPRINT} fixture",
+               "inspect": checks.FINAL_MANAGER, "exec": json.dumps(identity)}
+    monkeypatch.setattr(checks, "run", lambda command, **_: replies[
+        command[0] if command[0] == "ssh-keygen" else command[1]
+    ])
+
+    report = checks.inspect_broker_permissions()
+    assert report["status"] == "BROKER_READ_ONLY"
+    assert report["broker_candidate_runtime_id"] == checks.BROKER_CANDIDATE_ID
+    assert report["broker_button_topic"] == checks.BROKER_TOPIC
+    assert report["permissions"]["manager_button_publish"] == "MISSING"
+    assert report["permissions"]["ha_button_receive"] == "ALLOWED"
+    assert "control_topic" not in report
+
+
 def test_discovery_repair_stops_if_a_control_permission_changes(tmp_path):
     context = fixture_context(tmp_path / "dynsec.json")
     context["checks"].append(("manager_control_receive", "manager", "publishClientReceive",

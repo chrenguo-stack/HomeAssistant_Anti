@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read only the MQTT permissions for the staged spare T1 Manager OTA."""
+"""Read MQTT permissions for the staged Manager or planned Broker OTA on spare T1."""
 
 from __future__ import annotations
 
@@ -20,6 +20,13 @@ TOPICS = {
     "status_discovery": "homeassistant/sensor/n3w_t1_system_ota/config",
 }
 MANAGER_RUNNING = "local/greenhouse-manager:fresh-025556e355aa"
+FINAL_MANAGER = "local/greenhouse-manager:fresh-592bdeb15b49"
+ACCEPTED_RELEASE = "e7099fd45db5e7cb646ecf454dc1a572517ccea7c26fcb2326984675a8b9d775"
+ACCEPTED_RUNTIME_SHA = "04fd66671b29988729997c968c1b06676a1913aa9a07d91e1479e04fa31b2e39"
+BROKER_TOPIC = "homeassistant/button/n3w_t1_broker_upgrade/config"
+BROKER_CANDIDATE = "local/n3w-mosquitto:2.1.2-3184566d"
+BROKER_CANDIDATE_ID = "sha256:df265f1e2b2e3dc35d5eb194e698c598e01c5ebca370da307b34332f9bf0a563"
+BROKER_ARCHIVE_SHA = "7ff611dfa337e156b5f9e9818b4572f1f6a7dc3a1e766ec628be6cc24160fb96"
 CONTROL_PROBE = """
 import json, os
 from pathlib import Path
@@ -94,7 +101,7 @@ def permission(config: dict, roles: set[str], acltype: str, topic: str) -> str:
     return "ALLOWED_BY_DEFAULT" if config["defaultACLAccess"].get(default) else "MISSING"
 
 
-def read_permission_context() -> dict:
+def read_permission_context(*, broker: bool = False) -> dict:
     require(os.geteuid() == 0, "root_required")
     fingerprint = run(["ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub", "-E", "sha256"]).split()[1]
     require(fingerprint == HOST_FINGERPRINT and sha256(UPDATER.read_bytes()).hexdigest() == UPDATER_SHA,
@@ -107,12 +114,32 @@ def read_permission_context() -> dict:
 
     store = V2StateStore()
     product = ProductIntents(store)
-    offer = product.panel()["offers"].get("manager")
-    require(offer is not None and offer["offer_id"] == OFFER and offer["next_action"] == "UPGRADE"
-            and not product.pending(), "staged_offer_not_ready")
-    manager_id = LocalHost()._container_id("manager")
+    host = LocalHost()
+    candidate_id = None
+    manager_image_expected = MANAGER_RUNNING
+    button = TOPICS["button_discovery"]
+    if broker:
+        from n3w_t1_core_updater_release_contract import read_accepted_release, release_runtime_sha256
+
+        store.require_idle()
+        require(not product.pending(), "product_intent_pending")
+        accepted = read_accepted_release(store.root / "signed-releases")
+        require(accepted["release_id"] == ACCEPTED_RELEASE, "accepted_release_drift")
+        require(release_runtime_sha256(accepted, host.inspect_v2()) == ACCEPTED_RUNTIME_SHA,
+                "accepted_runtime_drift")
+        archive = store.root / "bota08-staging" / "broker-2.1.2-arm64.tar"
+        require(archive.is_file() and not archive.is_symlink(), "historical_broker_archive_missing")
+        candidate_id = host.verify_image_archive(BROKER_CANDIDATE, archive, BROKER_ARCHIVE_SHA)
+        require(candidate_id == BROKER_CANDIDATE_ID, "historical_broker_runtime_identity_drift")
+        manager_image_expected = FINAL_MANAGER
+        button = BROKER_TOPIC
+    else:
+        offer = product.panel()["offers"].get("manager")
+        require(offer is not None and offer["offer_id"] == OFFER and offer["next_action"] == "UPGRADE"
+                and not product.pending(), "staged_offer_not_ready")
+    manager_id = host._container_id("manager")
     manager_image = run(["docker", "inspect", "--format", "{{.Config.Image}}", manager_id]).strip()
-    require(manager_image == MANAGER_RUNNING, "unexpected_manager_image")
+    require(manager_image == manager_image_expected, "unexpected_manager_image")
     manager = json.loads(run(["docker", "exec", "-i", manager_id, "python3", "-I", "-"], code=CONTROL_PROBE))
     control = manager["control_topic"]
     require(re.fullmatch(r"gh/v1/[A-Za-z0-9_-]{3,64}/control/t1/homeassistant/ota", control) is not None,
@@ -126,9 +153,9 @@ def read_permission_context() -> dict:
     roles = {"manager": manager_roles, "homeassistant": ha_roles}
     dedicated = {"manager": manager_exclusive, "homeassistant": ha_exclusive}
     checks = (
-        ("manager_button_publish", "manager", "publishClientSend", TOPICS["button_discovery"]),
+        ("manager_button_publish", "manager", "publishClientSend", button),
         ("manager_status_publish", "manager", "publishClientSend", TOPICS["status_discovery"]),
-        ("ha_button_receive", "homeassistant", "publishClientReceive", TOPICS["button_discovery"]),
+        ("ha_button_receive", "homeassistant", "publishClientReceive", button),
         ("ha_status_receive", "homeassistant", "publishClientReceive", TOPICS["status_discovery"]),
         ("ha_control_publish", "homeassistant", "publishClientSend", control),
         ("manager_control_subscribe", "manager", "subscribePattern", control),
@@ -140,6 +167,7 @@ def read_permission_context() -> dict:
         "store": store, "manager_id": manager_id, "config_path": DYNSEC, "raw_config": original,
         "config": config, "checks": checks, "dedicated": dedicated, "permissions": observed,
         "provisioning_config_present": manager["provisioning_config_present"], "control_topic": control,
+        "candidate_id": candidate_id,
     }
 
 
@@ -155,13 +183,28 @@ def inspect_permissions() -> dict:
     }
 
 
+def inspect_broker_permissions() -> dict:
+    context = read_permission_context(broker=True)
+    return {
+        "status": "BROKER_READ_ONLY",
+        "broker_candidate_image": BROKER_CANDIDATE,
+        "broker_candidate_runtime_id": context["candidate_id"],
+        "broker_button_topic": BROKER_TOPIC,
+        "permissions": context["permissions"],
+        "manager_dedicated_role": context["dedicated"]["manager"] is not None,
+        "ha_dedicated_role": context["dedicated"]["homeassistant"] is not None,
+        "provisioning_config_present": context["provisioning_config_present"],
+    }
+
+
 if __name__ == "__main__":
     try:
-        report = inspect_permissions()
+        require(sys.argv[1:] in ([], ["--broker"]), "unexpected_arguments")
+        report = inspect_broker_permissions() if sys.argv[1:] else inspect_permissions()
     except (OSError, KeyError, IndexError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         reason = str(error)
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", reason) is None:
             reason = type(error).__name__
         report = {"status": "STOP", "reason": reason}
     print(json.dumps(report, sort_keys=True, indent=2))
-    raise SystemExit(0 if report["status"] == "READ_ONLY" else 1)
+    raise SystemExit(1 if report["status"] == "STOP" else 0)
