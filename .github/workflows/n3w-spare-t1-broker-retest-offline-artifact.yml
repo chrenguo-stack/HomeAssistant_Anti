@@ -1,0 +1,72 @@
+name: N3W spare T1 Broker offline retest artifact
+
+on:
+  push:
+    branches:
+      - archive/n3w-t1-ota-s1-06-592bdeb1-20261203
+    paths:
+      - .github/workflows/n3w-spare-t1-broker-retest-offline-artifact.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      OTA_ZIP: N3W-T1-Broker-2.1.2-retest-seq4.zip
+      OTA_SHA: 20af9f164ec900a742ac65a73fa67c65966c6aa5ebdfca725bbfc8bcc3c2cf8b
+      TEST_SIGNER_SHA: a6052497a5547d7269e7061fd9c7a3ce6758ea9e2f0038b6f5dad373736cb094
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a70f10298f5ed333744d45dabfc0615bba74db7
+          path: exact-source
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: n3w-t1-broker-ota-candidate-2.1.2-3184566d
+          repository: ${{ github.repository }}
+          run-id: 47063575480
+          github-token: ${{ github.token }}
+          path: verified-broker
+      - name: Verify signed members and reproduce the exact cloud ZIP
+        shell: bash
+        run: |
+          umask 077
+          package=tools/execution_packages/n3w/t1_ota_s1_06
+          release="$package/broker-retest-signing-sequence-4"
+          candidate=$(mktemp -d)
+          mkdir delivery
+          export PYTHONPATH="$PWD/exact-source/tools"
+          cp "$release"/{binding.json,compatibility.json,index.json,index.json.sig,release.json,release.json.sig,spare-broker-retest-public-key.json,target.json} "$candidate/"
+          cp "$package"/{stage_spare_broker_offer,stage_spare_manager_final,spare_manager_preflight,verify_spare_manager_one_click}.py "$candidate/"
+          cp verified-broker/broker-arm64.tar "$candidate/"
+          python3 "$package/build_spare_broker_bundle.py" --signed-directory "$candidate" \
+            --temporary-signer-sha "$TEST_SIGNER_SHA" --destination "delivery/$OTA_ZIP"
+          cd delivery
+          printf '%s  %s\n' "$OTA_SHA" "$OTA_ZIP" > "$OTA_ZIP.sha256"
+          sha256sum --strict -c "$OTA_ZIP.sha256"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: spare-t1-broker-2.1.2-retest-seq4
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Re-download the delivered ZIP
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.upload.outputs.artifact-id }}
+          path: receipt
+      - name: Verify uploaded delivery bytes
+        working-directory: receipt
+        shell: bash
+        run: |
+          printf '%s  %s\n' "$OTA_SHA" "$OTA_ZIP" | sha256sum --strict -c -
+          python3 -m zipfile -t "$OTA_ZIP"
