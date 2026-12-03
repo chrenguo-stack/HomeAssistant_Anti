@@ -86,6 +86,7 @@ from n3w_t1_core_updater_v2_common import (
 
 DEFAULT_VOLATILE_RUN_DIR = Path("/run/n3w-t1-core-updater")
 START_TOKEN_FILENAME = "allow-broker-start.token"
+APPLICATION_START_TOKEN_FILENAME = "allow-broker-application-start.token"
 BROKER_STATUS_SCHEMA = "gh.n3w-t1-core-updater-broker-status/1"
 # Preserve the existing ten-minute readiness window across three default attempts.
 ACCEPTANCE_RETRY_SECONDS = 300
@@ -163,10 +164,13 @@ class BrokerOtaEngine:
         return self.volatile_run_dir / START_TOKEN_FILENAME
 
     @staticmethod
-    def _start_binding(tx: dict[str, Any]) -> dict[str, str] | None:
+    def _start_binding(tx: dict[str, Any], *, application: bool = False) -> dict[str, str] | None:
         if tx["phase"] == B7 and tx["target_writes_possible"]:
             reference, image_id = tx["target_image"], tx["target_runtime_image_id"]
-        elif tx["phase"] == B9 and tx.get("rollback_step") == STARTING_PREDECESSOR:
+        elif tx["phase"] == B9 and (
+            tx.get("rollback_step") == STARTING_PREDECESSOR
+            or application and tx.get("rollback_step") == VERIFYING_PREDECESSOR
+        ):
             reference, image_id = tx["predecessor_image"], tx["predecessor_image_id"]
         else:
             return None
@@ -174,18 +178,18 @@ class BrokerOtaEngine:
             return None
         return {
             "transaction_id": tx["transaction_id_sha256"], "phase": tx["phase"],
-            "reference": reference, "image_id": image_id,
+            "reference": reference, "image_id": image_id, "scope": "application" if application else "broker",
         }
 
     @contextmanager
-    def _start_permit_descriptor(self, flags: int) -> Iterator[int]:
+    def _start_permit_descriptor(self, path: Path, flags: int) -> Iterator[int]:
         directory = self.volatile_run_dir.lstat()
         if (
             not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid()
             or directory.st_mode & 0o077
         ):
             raise UpdaterV2Error("broker_start_permit_directory_invalid")
-        fd = os.open(self._start_token_path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         try:
             entry = os.fstat(fd)
             if (
@@ -198,12 +202,13 @@ class BrokerOtaEngine:
             os.close(fd)
 
     @contextmanager
-    def _controlled_broker_start_window(self, tx: dict[str, Any]) -> Iterator[None]:
-        binding = self._start_binding(tx)
+    def _controlled_broker_start_window(self, tx: dict[str, Any], *, application: bool = False) -> Iterator[None]:
+        binding = self._start_binding(tx, application=application)
         if binding is None:
             raise UpdaterV2Error("broker_start_permit_not_admitted")
         self.volatile_run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with self._start_permit_descriptor(os.O_RDWR | os.O_CREAT) as fd:
+        path = self.volatile_run_dir / APPLICATION_START_TOKEN_FILENAME if application else self._start_token_path
+        with self._start_permit_descriptor(path, os.O_RDWR | os.O_CREAT) as fd:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             payload = canonical(binding)
             os.ftruncate(fd, 0)
@@ -212,31 +217,31 @@ class BrokerOtaEngine:
             try:
                 yield
             finally:
-                self._start_token_path.unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
 
-    def _take_live_start_permit(self, binding: dict[str, str]) -> bool:
+    def _take_live_start_permit(self, path: Path, binding: dict[str, str]) -> bool:
         try:
-            with self._start_permit_descriptor(os.O_RDONLY) as fd:
+            with self._start_permit_descriptor(path, os.O_RDONLY) as fd:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 except BlockingIOError:
                     expected = canonical(binding)
                     if os.pread(fd, len(expected) + 1, 0) != expected:
                         return False
-                    if not os.path.samestat(os.fstat(fd), self._start_token_path.lstat()):
+                    if not os.path.samestat(os.fstat(fd), path.lstat()):
                         return False
-                    self._start_token_path.unlink()
+                    path.unlink()
                     return True
         except (OSError, UpdaterV2Error):
             return False
         return False
 
-    def check_broker_start(self) -> bool:
+    def check_broker_start(self, *, application: bool = False) -> bool:
         """Allow a guarded start only while its controlling process is active."""
         tx = self.store.read()
         if tx is None or tx["status"] in BROKER_TERMINAL_STATUSES or tx["phase"] not in BOOT_GUARD_PHASES:
             return True
-        binding = self._start_binding(tx)
+        binding = self._start_binding(tx, application=application)
         if binding is None:
             return False
         if (
@@ -244,7 +249,10 @@ class BrokerOtaEngine:
             or self.host.image_id(binding["reference"]) != binding["image_id"]
         ):
             return False
-        return self._take_live_start_permit(binding)
+        if application and tx.get("rollback_step") == VERIFYING_PREDECESSOR:
+            self.host.broker_continuity({"image_ref": binding["reference"], "image_id": binding["image_id"]})
+        path = self.volatile_run_dir / APPLICATION_START_TOKEN_FILENAME if application else self._start_token_path
+        return self._take_live_start_permit(path, binding)
 
     def check_cert_lifecycle_allowed(self) -> bool:
         """Systemd ExecCondition mutual-exclusion guard for broker-certificate-lifecycle."""
@@ -658,7 +666,7 @@ class BrokerOtaEngine:
             tx["phase"] = B7
             tx = self.store.write(tx)
 
-            with self._controlled_broker_start_window(tx):
+            with self._controlled_broker_start_window(tx), self._controlled_broker_start_window(tx, application=True):
                 self.host.start_broker_services()
 
             # B8: Run V1.3 Section 6 Broker acceptance & negative security boundary checks
@@ -968,6 +976,26 @@ class BrokerOtaEngine:
 
         if observed["application_state"] in {"stopped", "broker_and_services_stopped"}:
             if tx.get("predecessor_start_boot") == boot:
+                if (tx.get("predecessor_health") == {
+                        "verdict": PROVEN_FAIL, "reason": "broker_predecessor_stopped_after_start",
+                    } and tx.get("predecessor_application_retry_boot") != boot
+                        and tx.get("rollback_step") == VERIFYING_PREDECESSOR
+                        and observed["application_state"] == "stopped"
+                        and self.host.broker_peer_start_condition_failed()):
+                    try:
+                        self.host.broker_continuity({
+                            "image_ref": tx["predecessor_image"], "image_id": tx["predecessor_image_id"],
+                        })
+                        if any(self.host.image_id(peer["image_ref"]) != peer["image_id"]
+                               for peer in tx["pre_peer_runtime"].values()):
+                            return self._predecessor_result(tx, PROVEN_FAIL, "broker_predecessor_peer_runtime_drift")
+                        tx["predecessor_application_retry_boot"] = boot
+                        tx = self.store.write(tx)
+                        with self._controlled_broker_start_window(tx, application=True):
+                            self.host.start_broker_peer_services()
+                    except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError):
+                        return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_start_unproven")
+                    return self._resume_predecessor(tx)
                 return self._predecessor_result(tx, PROVEN_FAIL, "broker_predecessor_stopped_after_start")
             try:
                 image_id = self.host.image_id(tx["predecessor_image"])
@@ -986,7 +1014,7 @@ class BrokerOtaEngine:
             tx["rollback_step"] = STARTING_PREDECESSOR
             tx = self.store.write(tx)
             try:
-                with self._controlled_broker_start_window(tx):
+                with self._controlled_broker_start_window(tx), self._controlled_broker_start_window(tx, application=True):
                     self.host.start_broker_services()
             except (UpdaterV2Error, UpdaterError, OSError, subprocess.SubprocessError):
                 return self._predecessor_result(tx, EVIDENCE_UNAVAILABLE, "broker_predecessor_start_unproven")

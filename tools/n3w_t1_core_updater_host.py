@@ -1748,7 +1748,14 @@ class LocalHost:
 
     def start_broker_services(self) -> None:
         self._run(("systemctl", "start", BROKER_UNIT), timeout=120)
+        self.start_broker_peer_services()
+
+    def start_broker_peer_services(self) -> None:
         self._run(("systemctl", "start", SERVICES_UNIT), timeout=180)
+
+    def broker_peer_start_condition_failed(self) -> bool:
+        result = self._run(("systemctl", "show", "--property=Result", "--value", SERVICES_UNIT))
+        return result.stdout.strip() == b"exec-condition"
 
     def activate_component(self, component: str) -> None:
         if component not in COMPONENTS:

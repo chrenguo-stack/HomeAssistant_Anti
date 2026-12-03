@@ -1701,7 +1701,8 @@ def main(
                 return rc
             from n3w_t1_core_updater_broker import BrokerOtaEngine
             from n3w_t1_core_updater_broker_state import BrokerStateStore
-            return 0 if BrokerOtaEngine(host=runtime, store=BrokerStateStore(store.root)).check_broker_start() else 1
+            engine = BrokerOtaEngine(host=runtime, store=BrokerStateStore(store.root))
+            return 0 if engine.check_broker_start(application=True) else 1
         if serve_ipc:
             serve_activated_ha_ipc(store, lambda: runtime._runtime("homeassistant"))
             return 0

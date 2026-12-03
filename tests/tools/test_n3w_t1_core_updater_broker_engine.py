@@ -168,9 +168,9 @@ class _FakeBrokerHost:
         return "5" * 64
 
     def observe_state_v2(self) -> dict[str, Any]:
-        if not self.running and not self.broker_running:
+        if not self.running:
             return {
-                "application_state": "broker_and_services_stopped",
+                "application_state": "stopped" if self.broker_running else "broker_and_services_stopped",
                 "health_state": "NOT_RUNNING",
                 "image_bindings": {
                     "broker": self.binding, "manager": self.manager_runtime()[0], "homeassistant": HA_IMAGE,
@@ -226,6 +226,13 @@ class _FakeBrokerHost:
 
     def start_broker_services(self) -> None:
         self.activate_component("broker")
+
+    def broker_peer_start_condition_failed(self) -> bool:
+        return False
+
+    def broker_continuity(self, baseline) -> None:
+        assert self.broker_running
+        assert baseline == {"image_ref": self.binding, "image_id": self.images[self.binding]}
 
     def activate_component(self, component: str) -> None:
         assert component == "broker"
@@ -894,6 +901,39 @@ def test_broker_b9_new_boot_starts_only_the_restored_predecessor(
     assert fixture.engine().advance_or_recover()["phase"] == B10B
     assert fixture.host.quiesce_calls == 2
     assert fixture.host.activate_calls == 3
+    assert fixture.restore_calls == [True]
+
+
+@pytest.mark.parametrize("start_succeeds", (True, False))
+def test_broker_b9_same_boot_retries_only_peers_after_condition_failure(
+    broker_rollback_fixture, monkeypatch, start_succeeds,
+):
+    fixture = broker_rollback_fixture
+    assert fixture.install()["phase"] == B9
+    fixture.host.running = False
+    engine = fixture.engine()
+    assert engine.advance_or_recover()["predecessor_health"]["reason"] == "broker_predecessor_stopped_after_start"
+    fixture.observations["health"] = "HEALTHY"
+    monkeypatch.setattr(fixture.host, "broker_peer_start_condition_failed", lambda: True)
+    fixture.host.images.update({
+        peer["image_ref"]: peer["image_id"] for peer in fixture.store.read()["pre_peer_runtime"].values()
+    })
+    starts = []
+
+    def start_peers():
+        assert fixture.host.binding == PRED_IMAGE and fixture.host.broker_running
+        assert not engine.check_broker_start()
+        assert engine.check_broker_start(application=True)
+        assert not engine.check_broker_start(application=True)
+        starts.append(True)
+        fixture.host.running = start_succeeds
+
+    monkeypatch.setattr(fixture.host, "start_broker_peer_services", start_peers, raising=False)
+    result = engine.advance_or_recover()
+    assert result["phase"] == (B10B if start_succeeds else B9)
+    engine.advance_or_recover()
+    assert starts == [True]
+    assert fixture.host.activate_calls == 2
     assert fixture.restore_calls == [True]
 
 
@@ -1859,6 +1899,38 @@ def test_broker_live_permit_requires_matching_binding_image_and_transaction(guar
         host.images[TARGET_IMAGE] = TARGET_ID
         assert engine.check_broker_start() is True
         assert engine.check_broker_start() is False
+
+
+def test_broker_and_application_have_independent_one_shot_permits(guarded_broker_start):
+    _, engine, document = guarded_broker_start
+    with engine._controlled_broker_start_window(document):
+        assert not engine.check_broker_start(application=True)
+        with engine._controlled_broker_start_window(document, application=True):
+            assert engine.check_broker_start()
+            assert not engine.check_broker_start()
+            assert engine.check_broker_start(application=True)
+            assert not engine.check_broker_start(application=True)
+    assert not engine.check_broker_start(application=True)
+
+
+def test_broker_and_application_exec_conditions_consume_separate_permits(guarded_broker_start, monkeypatch):
+    import n3w_t1_core_updater_broker as broker
+    import n3w_t1_core_updater_manager_data as manager
+    from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+
+    host, engine, document = guarded_broker_start
+    monkeypatch.setattr(recovery_startup, "HaUsbStateStore", lambda: HaUsbStateStore(engine.store.root))
+    monkeypatch.setattr(recovery_startup, "LocalHaPredecessorRuntime", lambda: host)
+    monkeypatch.setattr(broker, "BrokerOtaEngine", lambda **_: engine)
+    monkeypatch.setattr(manager, "check_manager_start", lambda *_: True)
+    monkeypatch.setattr(recovery_startup, "check_application_start", lambda *_: 0)
+
+    with engine._controlled_broker_start_window(document), engine._controlled_broker_start_window(
+        document, application=True
+    ):
+        assert recovery_startup.main(broker_condition=True) == 0
+        assert recovery_startup.main(application_condition=True) == 0
+        assert recovery_startup.main(application_condition=True) == 1
 
 
 def test_broker_sigkill_leaves_a_file_without_start_authority(guarded_broker_start):
