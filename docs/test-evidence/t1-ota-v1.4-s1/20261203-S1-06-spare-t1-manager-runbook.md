@@ -201,3 +201,7 @@ python3 -I ./spare_recovery_replacement.py check --recovery-dir "$PWD/payload/re
 ```
 
 预期回显 `PREFLIGHT_PASS`、镜像归档摘要、基线摘要和可用空间。脚本使用 T1 已安装的精确恢复程序与现有事务锁读取状态。现场基线原始内容留在设备。压缩包解到暂存目录。候选的签名、备用 T1 的信任配置和一次安装授权需在实机安装前绑定。遇到 `STOP` 时保留状态与原因。
+
+### 中间 Manager 的签名预检
+
+下载 [中间 Manager 签名 ZIP](../../../tools/execution_packages/n3w/t1_ota_s1_06/s1-06-manager-offline-025556e355aa.zip)，校验完整 SHA-256 为 `68dc21a9c4a59e4089a865ddedaab3bfec75238c96f211f6b683dfd1248a96ad`。在前次上传的 TAR 所在备用 T1 上，将 ZIP 解到 root 独占的暂存目录。若文件系统不保留 ZIP 权限，设定解包文件为 0600。以 root 运行 `python3 -I signed/verify_spare_manager_release.py "$ota_archive"`，变量 `ota_archive` 指向已上传的 `manager-predecessor-arm64.tar`。预期回显 `SIGNED_RELEASE_VERIFIED` 及发布 ID。此步校验有效签名、现有恢复入口、现场基线、确切归档和容量，文件保留在暂存目录。持久信任配置与安装分别受后续现场授权约束。[签名证据](20261203-S1-06-one-click-entry.md#中间-manager-离线测试签名包)
