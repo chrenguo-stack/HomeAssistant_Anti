@@ -248,3 +248,9 @@ HA 和 Broker 运行 ID 与原基线一致。Manager 的现场 Docker ID 和中�
 ### 实机确认 Manager 按钮发现的 ACL 缺项
 
 操作员返回只读探针结果。宿主在同一 offer ID 上返回 `next_action=UPGRADE`，意图账本尚无该请求。运行的中间 Manager 容器使用 UID 999，通过原 IPC 得到同一候选，能生成「升级 Manager fresh-592bdeb15b49」，发现前缀和 OTA 均启用。但备用 T1 Broker 持久 DynSec 上该 Manager 的默认发布权限为拒绝，且 `homeassistant/button/n3w_t1_manager_upgrade/config` 没有匹配规则。HA 实体注册中无该按钮。Broker 最近 15 行没有记录该主题的拒绝，根因判定依据为已匹配现场账户的权限缺项及读数对应的发现链，实机修复后还要验证按钮实际出现。一键升级尚未触发。下一步核对同一 OTA 控制主题的两个角色，只补实际缺失的权限。证据 `EV-20261203-031`。
+
+### 备用 T1 MQTT 权限核对和修复准备
+
+已准备两份工具。只读工具核对这次候选、Manager 和 HA 的精确身份、两个发现主题和当前 OTA 命令主题的发布、接收和订阅权限。它只回显规则状态与独占角色检查结果。修复工具拟通过部署已有的预配账号和 Mosquitto DynSec 管理接口来补缺项。它要求目标角色由各自账号独占，默认拒绝保持有效，明确拒绝或冲突须停止。它在宿主原 OTA 锁内保存受保护的原配置，逐项核对回读，只回退由本次实际新增的规则。若确实补了 Manager 的命令订阅权限，由下一步单独确认连接是否需要重新建立。
+
+四项隔离测试覆盖精确范围、正常补齐、响应不确定后回退和并发规则变化时保留对方修改。Mosquitto 2.1.4 隔离 TLS 环境使用真实 DynSec 控制接口验证精确添加、持久回读及撤销。该版本每次写入自动改变 `changeIndex`，验证保留其他字段的比较。工具尚未在备用 T1 修改 MQTT 权限。证据 `EV-20261203-032`。[只读核对](../../../tools/execution_packages/n3w/t1_ota_s1_06/check_spare_ota_mqtt_permissions.py) · [授权后修复入口](../../../tools/execution_packages/n3w/t1_ota_s1_06/repair_spare_ota_mqtt_permissions.py)
