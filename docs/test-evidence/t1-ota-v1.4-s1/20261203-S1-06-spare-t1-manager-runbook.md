@@ -547,3 +547,16 @@ sudo journalctl -u n3w-t1-ha-ota-ipc.service -n 80 --no-pager
 ```
 
 日志仅在授权渠道回传脱敏片段。后续 Broker 与 HA 验证需要各自的签名候选、前代检查及授权。
+
+## 现有 BOTA09.2 恢复程序的受控替换
+
+操作员预检报告有四个不同的文件。此设备分支应使用受控替换检查。备用 T1 完成第 2 节后，在原 `n3w-ota-592bdeb1.*` 临时目录使用已下载的 `spare_recovery_replacement.py`。工具 SHA-256 为 `94dd4c718c027e11d534ccc1133224c4792af9f67edc6020507f497f4ef58c42`。[固定源码文件](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/06697a37d0d247098e85203a9710fd05d61f1950/tools/execution_packages/n3w/t1_ota_s1_06/spare_recovery_replacement.py)
+
+```sh
+printf '%s  %s\n' '94dd4c718c027e11d534ccc1133224c4792af9f67edc6020507f497f4ef58c42' spare_recovery_replacement.py | sha256sum --strict -c - &&
+python3 -I ./spare_recovery_replacement.py check --recovery-dir "$PWD/payload/recovery"
+```
+
+交回 `PREDECESSOR_MATCH` 或 `PREDECESSOR_DRIFT` 的完整 JSON。该命令核对备用 T1 主机公钥指纹、健康前代、无活动和排队事务及 13 个恢复文件。它会同时输出四个不同文件的现行、历史和目标摘要。用户已上传的目标包可继续使用。
+
+现场检查通过后，单次授权文件才可用于 `apply`。工具在宿主事务锁内重核全部前置条件，保存并回读四个原文件，暂停 OTA 定时器和 IPC，原子发布每个文件，重载 systemd 并恢复 OTA 控制单元。写入中途可捕获的错误会回退至经验证的原件。进程被强制终止或掉电时，使用同一原件备份和另行批准的 `restore`，前提为实机健康、账本仍空和现行文件均可识别。此阶段结束后才配置测试签名材料和中间 Manager 的安装准入。[中间 Manager ZIP](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47008340676/artifacts/15672692977)

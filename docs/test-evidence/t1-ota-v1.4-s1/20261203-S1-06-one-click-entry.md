@@ -122,3 +122,7 @@ PR #12 的精确提交 `592bdeb15b49d45c8181e84972dae7587dad2a75` 的 29 个工�
 | `n3w-t1-ha-recovery-startup.service` | `523369521961bdd392c9f0f4c08633967a1ef0c3d99c149c3f332af1db4e6be3` | `228ed9e8d5dea24f2a8b22e2be3f23b348156cded5ae78402ce362f9ee1957c1` |
 | `n3w-t1-ha-recovery-retry.service` | `8d71ec96b0b25a0236830d1bc14a10ba1d8aa433ea146aa9f365a46f35f6112c` | `9dfc2f62e243eac5406c1ed9832b6c511ec397340030b4638c4678472f5a017a` |
 | `n3w-t1-ha-recovery-retry.timer` | `98aa71efe365c5ca87cbe52a587a2e156bb53d41ae9bc9162744028149650b41` | `28463790f935361a0b53935a2ef68620178c2b90cfbfafa209bbea1024660f8f` |
+
+### 四文件受控替换工具
+
+依据 V1.3 的校验、锁定、备份、暂停 OTA 控制、逐项原子替换和恢复控制的顺序，已准备备用 T1 专用执行器。默认提供 `check` 路径；写入和恢复入口均要求有效、明确作用域的现场授权文件。只读检查固定备用 T1 的 SSH 公钥指纹、三组件运行合约和两份精确恢复清单。5 项隔离测试通过，覆盖完整替换和恢复、前代漂移、写入失败自动回退、禁止未知内容写入以及中断后的新旧混合恢复。解释器加载真实目标恢复包的 13 个文件通过。未在现场运行写入。证据 `EV-20261203-016`。[操作手册](20261203-S1-06-spare-t1-manager-runbook.md)
