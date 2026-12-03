@@ -374,3 +374,7 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 ### 首版恢复包安装器在前代兼容预检停止
 
 备用 T1 已通过 ZIP SHA-256 并解包。安装器在前代恢复 PYZ 中加载 `LocalHost` 后调用了仅在新 PYZ 存在的 `broker_peer_start_condition_failed`，产生 `AttributeError`。停止位置在恢复文件备份和替换之前。原因是先前的安装测试为夹具补了这项方法，未验证真实前代的接口。应直接从 systemd 读取相同的 `Result` 值，以实际前代 PYZ 阶段验证更正后的安装与拒绝路径。证据 `EV-20261203-056`。
+
+### 前代 PYZ 兼容修复包重新交付
+
+新安装器直接查询应用 systemd 单元的 `Result`，以 `exec-condition` 为确切前提。已在隔离环境从备用 T1 实测前代 SHA-256 `8de14e2e5a63ce382dfa340e6c3d2196e36a16a64604a50a05dd6301aa50eb99` 的实际 PYZ 导入 `LocalHost`，验证错误单元状态时拒绝且前代文件仍完整，正确单元状态时备份原件、保持文件模式并原子替换。新版恢复 PYZ 仍为 `5be82d4e9868fbcfc7ef63c991c06152c43ae6e227b4ce9dc036d25f3e756c28`。更新后的 ZIP SHA-256 `a2f6cc7d7417b8a9ebcd60fbffb8d3552746aec7d779ce3a24c630877b8ae95c` 已从固定 Raw 和 API 地址分别回验。操作员此前授予的原恢复操作授权继续适用。证据 `EV-20261203-057`。[更新后的恢复包](https://raw.githubusercontent.com/chrenguo-stack/HomeAssistant_Anti/24e13ee5f04f3e7b70579cef751fd98d0a840ef9/tools/execution_packages/n3w/t1_ota_s1_06/n3w-t1-spare-broker-rollback-recovery-r2.zip)
