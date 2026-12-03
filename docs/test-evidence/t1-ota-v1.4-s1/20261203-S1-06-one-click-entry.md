@@ -382,3 +382,9 @@ MQTT 权限诊断新增 `--broker`，绑定当前已接受组合和运行摘要�
 ### R2 恢复程序已在备用 T1 安装，已排队恢复
 
 操作员回传原授权范围内的 `RECOVERY_PATCH_INSTALLED`、`retry_requested=true`，实装 PYZ SHA-256 为 `5be82d4e9868fbcfc7ef63c991c06152c43ae6e227b4ce9dc036d25f3e756c28`，与 R2 包一致。安装器已在 OTA 私有状态目录备份原恢复文件，并将重试请求提交给已有的恢复 unit。授权已消费。此读数证明修复程序已替换、重试请求已被接受，待用已上传工具的 `--status` 检查 Broker 回退账本、三个运行镜像、HA HTTP 和两个应用的 MQTT 认证。证据 `EV-20261203-058`。
+
+### R2 后备用 T1 的 Broker 回退实机闭环
+
+操作员回传事务 `7763780392ab709cc4e8de912ca22193c4dfee428a61226f00f7fc5d1784990f` 的 `B10B_ROLLED_BACK`、`COMPLETED`、`predecessor_health=PASS`，应用系统状态为 `running / HEALTHY`。Broker 恢复到 `2.1.4-5d96ab48`，运行 ID `sha256:77c0c69f40d3e57b7f4d964188e4fa8b280af80a7894fbdb3cfeb4b5e7f5657b`。Manager `fresh-592bdeb15b49` 和 HA `2026.10.4-5881590f` 的两个精确运行 ID 与实机基线一致。Manager 与 HA 的 MQTT 认证均通过，HA 本机未认证 HTTP 探测为 `401`，已接受发布仍为验收前的 `e7099fd45db5e7cb646ecf454dc1a572517ccea7c26fcb2326984675a8b9d775`。证据 `EV-20261203-059`。
+
+结论范围为已授权安装 R2 后，现有系统从本轮 B9 阻断点完成回退并恢复应用服务。首次 Broker `2.1.2` 定向升级结果为未提交，目标端使用独立启动许可的正常一键路径仍需实机重测。源码处于评审分支，后续产品整合和该整合提交的 CI 待验证。
