@@ -1,6 +1,6 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S1 (2026-11-30)
 
-S1-06（2026-12-04 最新）三组件源码复核与适用 CI 已收口。备用 T1 的 HA 绑定 USB 已完成宿主安全弹出、HA 页面提示和实物拔除验收（`EV-20261204-001`、`EV-20261204-002`）。可信 HTTPS 渠道自动分发按用户指示继续挂起，S1-06 整体仍进行中，S1-07 未启动。 [三组件复核与 USB 实机证据](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-three-component-and-usb-review.md) · [Manager/Broker 一键实机记录](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-one-click-entry.md)
+S1-06（2026-12-04 最新）三组件源码复核与适用 CI 已收口。备用 T1 的 HA 绑定 USB 已完成宿主安全弹出、HA 页面提示和实物拔除验收（`EV-20261204-001`、`EV-20261204-002`）。可信 HTTPS 渠道自动分发按用户指示继续挂起，S1-06 整体仍进行中，S1-07 未启动。 [三组件复核与 USB 实机证据](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-three-component-and-usb-review.md) · [Manager/Broker 一键实机记录](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-one-click-entry.md) 可信 HTTPS 自动分发的最小方案和下一轮只读核对入口见[新会话交接](N3W_T1_OTA_V1_4_1_S1_06_MINIMAL_HTTPS_NEW_CHAT_HANDOFF_20261204.md)。
 
 - Current accepted stack authority: [t1-core-stack-current.json](../../infra/n3w-t1/production/t1-core-stack-current.json), blob 07ceb3b352f21d925127caa71304cc3b29827fdb; product source 5b32e1ae82104a42f9e4e6907fe44d9172e87615; Manager local/greenhouse-manager:fresh-5b32e1ae8210; Home Assistant local/n3w-homeassistant:2026.10.0-0c73235a; Broker local/n3w-mosquitto:2.1.2-3184566d; live state APPLIED_ACCEPTED (Live upgrade accepted), HEALTHY, COMMITTED. Production authority is unchanged and not aligned to V1.4.1.
 - Historical clean reference: source 24382caae4a1f5d459297f86e8d18f10a848ca64; Manager local/greenhouse-manager:fresh-24382caae4a1; immutable history.
