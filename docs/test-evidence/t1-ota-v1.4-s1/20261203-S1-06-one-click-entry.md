@@ -1,0 +1,59 @@
+# S1-06 签名候选自动准备与一次点击
+
+2026-12-03（新加坡时间）。本页归档 [PR #12](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/12) 的软件验证。实施源码为 `1970009891f639d7e6221dcce5809001e2c8acd1`，tree 为 `cbbc20a6994348e6d8d6af2bd92a602ed88c3219`。进场时远端 main 为 `92e90cb2a71e30a7d429538009fce5984a324c4c`，PR 和实施分支均为交接提交 `04ba698476d7c88719fe9d73ee338fc8aae2affd`。
+
+| 项目 | 已验证行为 |
+| --- | --- |
+| 发布到宿主 | 复用 V1.3 HTTPS 传输约束和 S1-02 Ed25519 单组件合同。宿主按独立批准的清单摘要定位发布，核对已接受及实测前代，验证兼容性、容量、包大小、SHA-256 和便携镜像身份，落盘后才发布可用候选。测试从无候选、无事务账本的目录开始。 |
+| 一次点击 | HA 为 Manager 和 Broker 各发布一个「升级」入口，撤去旧分步按钮。从现有 IPC 投递一次，后台获取事务授权并调用原单组件执行器。已缓存的候选断网仍可执行。重复投递返回同一意图的接收结果。 |
+| 拒绝 | 无效签名、包摘要不符和前代不匹配均未发布候选。已存在活动事务时拒绝新意图。批准撤回后拦截安装，Broker 已准备的精确 B3 会被标记为准备拒绝，仍保留前代。 |
+| 中断和结果 | Manager 在授权前、授权消费后及提交后分别模拟中断。宿主自动续办或恢复前代，已提交事务不重放。Broker 在持久 B3 后续办同一事务。两组件分别验证健康提交和自动回滚，其他组件镜像 ID 保持一致。提交后的组合投影来自原账本和实际三组件身份。 |
+| 兼容与打包 | 旧 IPC 分步兼容测试、HA 签名下载、绑定 USB、宿主恢复和只读状态参与回归。恢复包中的定时单元可在只有批准文件时启动。 |
+
+隔离用例使用临时 Ed25519 密钥、合成 ARM64 镜像归档、模拟 HTTPS 响应及宿主适配器。没有访问实机、USB 或生产环境。
+
+## 本地检查
+
+- 宿主定向回归 460 通过、1 跳过。组装测试在实现提交后运行。Cloud VM 的 Docker CLI 位于 `/usr/local/bin/docker`，测试适配到已管理的本机 socket。HA 目录权限测试按 CI 的 `umask 022` 运行。
+- Manager 全量 1563 通过、1 跳过。Ruff、受影响 Python 模块编译、`git diff --check` 和公开仓库扫描通过。
+- 14 个入口场景包含正常、回滚、各阶段中断、权限撤回、并发和拒绝，覆盖 Manager/Broker，并以原执行器账本验证终态。
+
+## HA 系统更新卡
+
+入口复核发现原卡片在事务终止后只显示「空闲」。本次补齐排队、升级、恢复、成功、已回滚和未启动等文案，读取原宿主状态及意图结果。结果待核对有独立文案。已确认的拔盘提示继续按观测时间到期，状态卡无控制主题。
+
+`EV-20261203-003` 绑定显示修复源码 `ca9e3b3bab1f416f4de5a460b01f62daaed2065d`，tree `1b2c8f45fe932f10186b651f1db30d6e9a41841f`。Manager 全量 1571 通过、1 跳过。Ruff 通过。使用 Jinja2 3.1.6 实际渲染八种消息，覆盖接口不可用、终态、排队、恢复、可拔确认及过时确认。
+
+## 源码与工件绑定
+
+| 工件 | 经核对的绑定 |
+| --- | --- |
+| 本地恢复包 | 以上源码提交。manifest SHA-256 `a1fbeabe06f4dca9b9b0ea6f2b53ff6eb18c4f4258595ec7152868f00407d452`，`ha-recovery.pyz` SHA-256 `8de14e2e5a63ce382dfa340e6c3d2196e36a16a64604a50a05dd6301aa50eb99`。隔离 Python 启动检查与定时单元检查通过。 |
+| 修复版 Manager 镜像 | 待当前实现对应的精确 ARM64 CI 产出。历史 Manager A-to-B 的目标仍属于各自的旧输入。 |
+| 测试渠道和设备批准 | GitHub Releases 查询为空。尚缺可信测试发布入口、与实际修复版 Manager 或 Broker 归档绑定的签名清单，以及对应测试 T1 前代和宿主批准记录。合同中规定的宿主本地批准由发布方提供，普通用户仅执行一次「升级」。 |
+
+入口的隔离验证记录为 `EV-20261203-002`。S1-06 软件出口需补齐精确 GitHub CI、工件与渠道绑定，随后按交接要求做三组件整体复核。实机验证需要以整体复核通过和对应测试授权为前提。
+
+## 精确 CI 与测试渠道停点
+
+精确候选提交为 `ea6023e2ca7cfe4ce76bb8fc530a46e0b3ecf897`，tree 为 `70c296d0c645224872d488e6fe62f0a0ae4bfdb6`。草稿 PR 保留在该提交，本节另行归档，避免中断以该提交运行的构建。
+
+| 检查 | 已核对结果 |
+| --- | --- |
+| 回环 HTTPS | 用真实本机 TLS 连接读取受信任 CA 和签名样本，验证精确归档。拒绝不受信任证书及 HTTP 重定向。在同一进程临时设置监听端口。证书、私钥和样本均为隔离试验输入。 |
+| [HA 恢复包](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998682005) | `source` 和 `exact-binding` 成功。独立下载 [工件 15668197273](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998682005/artifacts/15668197273)，复算 ZIP、manifest、PYZ 和 13 个包内文件摘要，核对精确源码与定时器条件。隔离 Python 能报告 Manager 恢复能力。 |
+| [Manager CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998681964) | 当前候选的常规 Manager CI 已通过。公开仓库扫描和 Fast Source / Exact Closure 合同检查通过。 |
+| [Manager A-to-B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998681846) | 源码、旧目标 slice 和 KF-144 工件步骤已通过。最后核对时 `pre-u1-v2-simulation` 正在执行。旧镜像仍按原工件绑定。 |
+| [精确 ARM64 构建](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998769731) | 当前 Manager 镜像构建和镜像内构造器验证已通过。最后核对时在解析外部 ARM64 同伴镜像，三镜像归档上传仍在等待。 |
+
+恢复包 ZIP SHA-256 为 `ea102ac8ea3f91c89db2465b24bb2764d040c5eeea813c3c567069c038e71aff`。manifest SHA-256 为 `0d0fef682a6752d25a026bf55162b8ea6027f50453449c1ffb27cdcc6481be99`。PYZ SHA-256 为 `8de14e2e5a63ce382dfa340e6c3d2196e36a16a64604a50a05dd6301aa50eb99`。
+
+本次停在 S1-06 精确候选与测试渠道绑定。仍需当前 Manager 镜像归档及其身份、用于真实候选的可信测试渠道、签名清单和宿主批准所用的测试前代基线。完成后依交接顺序开展三组件整体复核，再进入对应授权的 T1 验收。S1-07 尚未开始。
+
+`TEST_EVIDENCE_IDS=EV-20261203-002,EV-20261203-003,EV-20261203-004,EV-20261203-005,EV-20261203-006`
+
+## CI 产物交付恢复
+
+上次 [精确 ARM64 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/46998769731) 最终在 HA MQTT 启动测试中失败。HA 容器退出码为 135，未报告 OOM，Manager 构建和镜像内构造器检查已通过。由于全套上传在 HA 测试之后，运行没有可下载工件。Manager A-to-B 的四个作业已通过。详见 `EV-20261203-007`。
+
+修订在原生 ARM64 上执行同一完整三组件检查。Manager 镜像和同一源码生成的恢复包组成独立验证工件，在外部镜像和 HA 检查之前上传。CI 回下载比对镜像大小、摘要、全包 SHA-256、恢复清单源码字段，并执行只读恢复能力探测。工件保留 30 天。单组件资料包为验证准备输入，进入指定 T1 前还需匹配的签名发布与前代批准。工作流与本地合同测试证据为 `EV-20261203-008`。

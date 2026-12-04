@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
+
+import pytest
 
 from greenhouse_manager.runtime.ha_update import HomeAssistantUpdateSurface
 from greenhouse_manager.runtime.t1_ota_manager import (
     OtaRuntimeSnapshot,
+    ProductOtaSnapshot,
     T1OtaManager,
 )
 
@@ -34,14 +38,18 @@ class Provider:
 
 
 class Runtime:
-    def __init__(self, phase: str, progress: int | None = None) -> None:
+    def __init__(
+        self, phase: str, progress: int | None = None, error_code: str | None = None
+    ) -> None:
         self.phase = phase
         self.progress = progress
+        self.error_code = error_code
 
     def get_homeassistant_ota_runtime_state(self) -> OtaRuntimeSnapshot:
         return OtaRuntimeSnapshot(
             phase=self.phase,
             progress_percent=self.progress,
+            error_code=self.error_code,
         )
 
 
@@ -80,6 +88,12 @@ def test_update_and_prepare_discovery_are_separate_before_prepare() -> None:
     assert '"action":"PREPARE"' in prepare.payload["payload_press"]
     assert update.retain is True
     assert prepare.retain is True
+    system = messages["homeassistant/sensor/n3w_t1_system_ota/config"]
+    assert system.payload["state_topic"] == system.payload["json_attributes_topic"] == (
+        "gh/v1/system-001/state/t1/homeassistant/ota/attributes"
+    )
+    assert "command_topic" not in system.payload
+    assert "product_ota_status" in system.payload["json_attributes_template"]
 
 
 def test_install_command_appears_only_when_ready_to_install() -> None:
@@ -139,6 +153,8 @@ def test_state_and_attributes_expose_only_public_projection() -> None:
         "ready_to_install": False,
         "in_progress": True,
         "error_code_or_null": None,
+        "status_message_or_null": None,
+        "product_ota_status": None,
     }
     encoded = repr((state, attributes))
     for forbidden in (
@@ -150,3 +166,130 @@ def test_state_and_attributes_expose_only_public_projection() -> None:
         "target_archive_sha256",
     ):
         assert forbidden not in encoded
+
+
+def test_usb_capacity_failure_exposes_prepare_again_and_plain_language_guidance() -> None:
+    surface = HomeAssistantUpdateSurface(system_id="system-001")
+    runtime = Runtime(
+        "TARGET_DOWNLOADING_VERIFYING",
+        error_code="ha_usb_predecessor_space_insufficient",
+    )
+    ota = T1OtaManager(
+        installed_version="2026.10.0",
+        manifest_provider=Provider(),
+        runtime_state_provider=runtime,
+    )
+    projected = ota.project()
+    assert projected.status.in_progress is False
+
+    messages = by_topic(
+        surface.messages(
+            manifest=projected.manifest,
+            status=projected.status,
+        )
+    )
+    prepare = messages["homeassistant/button/n3w_t1_homeassistant_prepare/config"]
+    attributes = messages[
+        "gh/v1/system-001/state/t1/homeassistant/ota/attributes"
+    ].payload
+
+    assert prepare.payload != b""
+    assert attributes["error_code_or_null"] == "ha_usb_predecessor_space_insufficient"
+    assert "USB 剩余空间不足" in attributes["status_message_or_null"]
+    assert "重新点击“准备 Home Assistant 升级”" in attributes["status_message_or_null"]
+
+
+def test_system_entry_exposes_one_upgrade_button_per_approved_component() -> None:
+    from greenhouse_manager.runtime.t1_ota_manager import (
+        PRODUCT_INTENT_REQUEST_SCHEMA,
+        PRODUCT_INTENT_SCHEMA,
+        ProductIntentPanel,
+    )
+
+    surface = HomeAssistantUpdateSurface(system_id="system-001")
+    projected = projection("READY_TO_INSTALL")
+    panel: ProductIntentPanel = {
+        "schema": PRODUCT_INTENT_SCHEMA,
+        "offers": {
+            "manager": {
+                "offer_id": "a" * 64, "release_id": "b" * 64, "target_tag": "fresh-fixture",
+                "next_action": "UPGRADE", "last_result": None,
+            },
+            "broker": {
+                "offer_id": "c" * 64, "release_id": "d" * 64, "target_tag": "broker-fixture",
+                "next_action": "UPGRADE", "last_result": None,
+            },
+        },
+        "usb_eject_state": "SAFE_TO_REMOVE",
+    }
+    messages = by_topic(surface.messages(
+        manifest=projected.manifest, status=projected.status, product_intents=panel,
+    ))
+    for component in ("manager", "broker"):
+        for action in ("check", "prepare", "install", "upgrade"):
+            button = messages[f"homeassistant/button/n3w_t1_{component}_{action}/config"]
+            assert button.qos == 1 and button.retain is True
+            if action == "upgrade":
+                assert button.payload["name"].startswith("升级 ")
+                assert "entity_category" not in button.payload
+                assert button.payload["command_topic"] == "gh/v1/system-001/control/t1/homeassistant/ota"
+                assert button.payload["retain"] is False
+                assert json.loads(button.payload["payload_press"]) == {
+                    "schema": PRODUCT_INTENT_REQUEST_SCHEMA, "component": component,
+                    "offer_id": panel["offers"][component]["offer_id"], "action": action.upper(),
+                }
+            else:
+                assert button.payload == b""
+    system = messages["homeassistant/sensor/n3w_t1_system_ota/config"]
+    assert system.payload["expire_after"] == 30
+    assert "SAFE_TO_REMOVE" in system.payload["value_template"]
+    attributes = messages["gh/v1/system-001/state/t1/homeassistant/ota/attributes"].payload
+    assert attributes["product_ota_intents"]["usb_eject_state"] == "SAFE_TO_REMOVE"
+    assert attributes["product_ota_intents"]["observed_at"]
+    fresh = by_topic(surface.messages(manifest=projected.manifest, status=projected.status))
+    assert fresh["homeassistant/button/n3w_t1_manager_upgrade/config"].payload == b""
+    assert fresh["homeassistant/button/n3w_t1_broker_upgrade/config"].payload == b""
+
+
+@pytest.mark.parametrize(("active", "status", "intent", "message"), [
+    (None, "IDLE", "QUEUED", "Manager 已排队"),
+    (None, "IDLE", "RUNNING", "Manager 正在处理"),
+    ("manager", "APPLYING", "RUNNING", "Manager 升级进行中"),
+    ("manager", "ROLLING_BACK", "RUNNING", "Manager 正在恢复"),
+    (None, "COMMITTED", None, "Manager 升级成功"),
+    (None, "ROLLED_BACK", None, "Manager 升级失败，已恢复升级前的版本"),
+    (None, "IDLE", "REJECTED", "Manager 升级未开始"),
+    (None, "IDLE", "OUTCOME_UNKNOWN", "Manager 结果待核对"),
+])
+def test_system_entry_displays_observed_upgrade_status(active, status, intent, message) -> None:
+    surface = HomeAssistantUpdateSurface(system_id="system-001")
+    projected = projection("DISCOVERED")
+    snapshot = ProductOtaSnapshot({
+        "schema": "gh.n3w-t1-ota-product-status/4",
+        "active_component": active,
+        "transaction_state_available": True,
+        "components": {
+            component: {
+                "transaction_status": status if component == "manager" else "IDLE", "phase": None,
+                "recovery_required": None, "media_state": "NOT_APPLICABLE", "running": True,
+                "running_image_tag": None,
+            }
+            for component in ("manager", "homeassistant", "broker")
+        },
+    }, datetime.now(UTC))
+    panel = {
+        "schema": "gh.n3w-t1-ota-product-intent/1",
+        "offers": {"manager": {
+            "offer_id": "a" * 64, "release_id": "b" * 64, "target_tag": "candidate",
+            "next_action": None, "last_result": intent,
+        }},
+        "usb_eject_state": "NOT_BOUND",
+    }
+    messages = by_topic(surface.messages(
+        manifest=projected.manifest, status=projected.status, product_status=snapshot, product_intents=panel,
+    ))
+    system = messages["homeassistant/sensor/n3w_t1_system_ota/config"]
+    assert "product_ota_message" in system.payload["value_template"]
+    assert "command_topic" not in system.payload
+    attributes = messages["gh/v1/system-001/state/t1/homeassistant/ota/attributes"].payload
+    assert attributes["product_ota_message"] == message
