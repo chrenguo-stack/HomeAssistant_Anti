@@ -1,5 +1,7 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S2 (2026-12-05)
 
+UOTA-06 已进入只读预检。云实例缺少到备用 T1 的私网和 SSH 路径，采集入口已验证，等待备用机回传实装摘要、能力、服务和事务 JSON。直升写入仍受阻。 [UOTA-06 现场采样](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-readonly-entry.md)
+
 UOTA-05 已完成精确候选构建、源码复核、工件回验及适用组件回归。原 Manager 上游 ZIP 缺失，冻结 Pre-U1 已用复算通过的 S1 Manager 切片补验。UOTA-06 可开始只读预检，直升写入须先确认实装前代能力。 [UOTA-05 验收](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
 
 S1-08 完成源码与限定实验室验收。最终候选 `a8fb3516e555` 的冻结 Pre-U1、HA 目标绑定、恢复 ZIP 独立复算、三服务隔离、全新安装载荷和原生 ARM64 三镜像均通过。新恢复包实机、实际断电、现场签名和部署继续各自验收。 [S1 收口](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-closure-and-S2-handoff.md)
