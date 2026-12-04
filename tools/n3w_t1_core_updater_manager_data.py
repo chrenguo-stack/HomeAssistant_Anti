@@ -23,6 +23,7 @@ from n3w_t1_core_updater_v2_common import SHA256, TERMINAL_TX_V2, UpdaterV2Error
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 DATA_SCHEMA = "gh.n3w-t1-manager-recovery-data/1"
 MANAGER_RECOVERY_GUARD = "MANAGER_RECOVERY_GUARD_V2"
+MANAGER_TARGET_ACCEPTANCE_CAPABILITY = "MANAGER_TARGET_ACCEPTANCE_V1"
 DATA_ROLES = {"manager", "n3w"}
 DATABASE_SUFFIXES = {".db", ".sqlite", ".sqlite3"}
 SIDECARS = ("-wal", "-journal", "-shm")
@@ -66,6 +67,34 @@ def validate_manager_data(tx: dict[str, Any]) -> dict[str, Any]:
             or not _valid_identity(step.get("identity")) or step["identity"][0] != roots[role][0]
             or step["identity"] == roots[role]):
             raise UpdaterV2Error("manager_restore_progress_invalid")
+    if "target_acceptance" in data:
+        target = data["target_acceptance"]
+        if (not isinstance(target, dict)
+            or target.keys() != {"boot", "max_attempts", "retry_seconds", "attempts", "next_attempt_at_unix",
+                                 "verdict", "reason"}
+            or not isinstance(target.get("boot"), str)
+            or SHA256.fullmatch(target["boot"]) is None
+            or not all(type(target.get(key)) is int for key in (
+                "attempts", "max_attempts", "retry_seconds", "next_attempt_at_unix",
+            ))
+            or not 0 <= target["attempts"] <= target["max_attempts"]
+            or not 1 <= target["max_attempts"] <= 10 or not 1 <= target["retry_seconds"] <= 3600
+            or target["next_attempt_at_unix"] < 0
+            or target.get("verdict") not in ("PASS", "PROVEN_FAIL", "EVIDENCE_UNAVAILABLE")
+            or not data["target_writes_possible"]
+            or (target["attempts"] == 0) != (target["next_attempt_at_unix"] == 0)):
+            raise UpdaterV2Error("manager_target_acceptance_progress_invalid")
+        if target["verdict"] == "PASS":
+            if target["reason"] is not None or tx.get("status") != "COMMITTED" or not target["attempts"]:
+                raise UpdaterV2Error("manager_target_acceptance_progress_invalid")
+        elif (not isinstance(target.get("reason"), str)
+              or re.fullmatch(r"[A-Za-z0-9_:]{1,180}", target["reason"]) is None
+              or tx.get("status") == "COMMITTED"):
+            raise UpdaterV2Error("manager_target_acceptance_progress_invalid")
+        if tx.get("phase") == "VERIFYING" and (
+            tx.get("status") != "APPLYING" or steps or target["verdict"] != "EVIDENCE_UNAVAILABLE"
+        ):
+            raise UpdaterV2Error("manager_target_acceptance_progress_invalid")
     if tx.get("phase") == "PREDECESSOR_HEALTH_PENDING":
         start_boot = data.get("predecessor_start_boot")
         if (not isinstance(start_boot, str) or SHA256.fullmatch(start_boot) is None

@@ -1053,6 +1053,7 @@ def test_rolling_back_transaction_is_reentrant(tmp_path: Path, monkeypatch):
     tx = store.read()
     tx["status"] = "ROLLING_BACK"
     tx["phase"] = "ROLLBACK_AUTHORIZED"
+    tx["manager_data"].pop("target_acceptance")
     store.write(tx)
 
     result = updater.rollback(
@@ -1087,6 +1088,7 @@ def test_nonterminal_predecessor_healthy_closes_without_mutation(
     tx["phase"] = "QUIESCING"
     tx["manager_data"]["target_writes_possible"] = False
     tx["manager_data"].pop("backups")
+    tx["manager_data"].pop("target_acceptance")
     store.write(tx)
     host.events.clear()
 

@@ -170,6 +170,115 @@ def test_verified_two_root_backups_are_persisted_before_target_start(install):
         assert row["available_bytes_after"] > 0
 
 
+
+def test_manager_target_evidence_retries_from_the_timer_without_stopping_services(install, monkeypatch, capsys):
+    now = [1000]
+    monkeypatch.setattr(updater_module, "time", SimpleNamespace(time=lambda: now[0]))
+    original_capture = FakePolicy.capture
+    target_samples = []
+
+    def capture(policy):
+        if install.host.bindings["manager"] == NEW["manager"]:
+            target_samples.append(now[0])
+            if len(target_samples) == 1:
+                raise OSError("target observation temporarily unavailable")
+        return original_capture(policy)
+
+    monkeypatch.setattr(FakePolicy, "capture", capture)
+    pending = install.apply()
+    assert pending["status"] == "TARGET_EVIDENCE_PENDING"
+    tx = install.store.read()
+    assert tx["authorization_consumed"] and tx["phase"] == "VERIFYING"
+    assert install.host.running and install.host.bindings["manager"] == NEW["manager"]
+    assert install.host.events.count("quiesce:manager") == 1
+
+    assert startup.cli(["--resume-pending"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "MANAGER_TARGET_EVIDENCE_PENDING"
+    assert target_samples == [1000]
+    now[0] = tx["manager_data"]["target_acceptance"]["next_attempt_at_unix"]
+    assert startup.cli(["--resume-pending"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "MANAGER_COMMITTED"
+    assert install.store.read()["status"] == "COMMITTED"
+    assert install.host.target_starts == 1 and install.host.predecessor_starts == 0
+    assert install.host.events.count("quiesce:manager") == 1
+
+
+def test_manager_target_missing_evidence_exhausts_one_persistent_budget(install, monkeypatch):
+    now = [1000]
+    monkeypatch.setattr(updater_module, "time", SimpleNamespace(time=lambda: now[0]))
+    original_capture = FakePolicy.capture
+
+    def capture(policy):
+        if install.host.bindings["manager"] == NEW["manager"]:
+            raise OSError("target observation temporarily unavailable")
+        return original_capture(policy)
+
+    monkeypatch.setattr(FakePolicy, "capture", capture)
+    assert install.apply()["status"] == "TARGET_EVIDENCE_PENDING"
+    for attempt in (2, 3):
+        state = install.store.read()["manager_data"]["target_acceptance"]
+        assert state["attempts"] == attempt - 1
+        assert install.host.events.count("quiesce:manager") == 1
+        now[0] = state["next_attempt_at_unix"]
+        fresh = updater_module.MultiComponentCoreUpdater(install.host, V2StateStore(install.store.root))
+        result = fresh.resume_manager_recovery()
+        if attempt == 2:
+            assert result["status"] == "TARGET_EVIDENCE_PENDING"
+    assert result["transaction_status"] == "ROLLED_BACK"
+    tx = install.store.read()
+    assert tx["manager_data"]["target_acceptance"]["attempts"] == 3
+    assert tx["apply_error_code"] == "manager_target_evidence_budget_exhausted"
+    assert install.host.predecessor_starts == 1
+    assert fresh.resume_manager_recovery() is None
+
+
+def test_interruption_during_manager_target_sample_charges_the_attempt(install, monkeypatch):
+    now = [1000]
+    monkeypatch.setattr(updater_module, "time", SimpleNamespace(time=lambda: now[0]))
+    original_capture = FakePolicy.capture
+    samples = []
+
+    def capture(policy):
+        if install.host.bindings["manager"] == NEW["manager"]:
+            samples.append(now[0])
+            if len(samples) == 1:
+                raise Interrupted
+        return original_capture(policy)
+
+    monkeypatch.setattr(FakePolicy, "capture", capture)
+    with pytest.raises(Interrupted):
+        install.apply()
+    tx = install.store.read()
+    acceptance = tx["manager_data"]["target_acceptance"]
+    assert acceptance["attempts"] == 1
+    assert acceptance["reason"] == "manager_target_collection_interrupted"
+    assert tx["authorization_consumed"]
+    fresh = updater_module.MultiComponentCoreUpdater(install.host, V2StateStore(install.store.root))
+    assert fresh.resume_manager_recovery()["status"] == "TARGET_EVIDENCE_PENDING"
+    now[0] = acceptance["next_attempt_at_unix"]
+    assert fresh.resume_manager_recovery()["transaction_status"] == "COMMITTED"
+    assert install.store.read()["manager_data"]["target_acceptance"]["attempts"] == 2
+    assert install.host.events.count("quiesce:manager") == 1
+
+
+def test_manager_proven_target_failure_rolls_back_on_first_attempt(install, monkeypatch):
+    original_validate = FakePolicy.validate_post
+
+    def validate(policy, component, before, after):
+        if install.host.bindings["manager"] == NEW["manager"]:
+            raise UpdaterV2Error("a1_schema_drift:manager")
+        return original_validate(policy, component, before, after)
+
+    monkeypatch.setattr(FakePolicy, "validate_post", validate)
+    with pytest.raises(UpdaterV2Error, match="a1_schema_drift:manager"):
+        install.apply()
+    tx = install.store.read()
+    assert tx["status"] == "ROLLED_BACK"
+    report = tx["manager_data"]["target_acceptance"]
+    assert report["attempts"] == 1 and report["verdict"] == "PROVEN_FAIL"
+    assert install.host.target_starts == install.host.predecessor_starts == 1
+
+
 def test_missing_loaded_guard_rejects_before_claim(install, monkeypatch):
     def unavailable():
         raise UpdaterV2Error("manager_recovery_guard_not_loaded")

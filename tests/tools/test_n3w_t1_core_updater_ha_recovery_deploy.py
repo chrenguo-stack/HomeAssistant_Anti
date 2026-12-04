@@ -246,6 +246,10 @@ def test_exact_package_installs_and_executes_self_contained_recovery(package, tm
         (sys.executable, "-I", installed, "--manager-recovery-capability"), cwd=tmp_path, text=True,
     )
     assert capability.strip() == "MANAGER_RECOVERY_GUARD_V2"
+    target_acceptance = subprocess.check_output(
+        (sys.executable, "-I", installed, "--manager-target-acceptance-capability"), cwd=tmp_path, text=True,
+    )
+    assert target_acceptance.strip() == "MANAGER_TARGET_ACCEPTANCE_V1"
     for name in (deploy.RECOVERY_STARTUP_UNIT, deploy.RECOVERY_RETRY_UNIT):
         unit = root / deploy.DESTINATIONS[name]
         assert "ConditionPathExists=|/var/lib/n3w-t1-core-updater/upgrade.json\n" in unit.read_text()

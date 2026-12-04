@@ -793,6 +793,7 @@ def test_product_intent_never_executes_interrupted_or_replaced_offer(signer, tmp
 
 @pytest.mark.parametrize(("component", "scenario"), [
     ("manager", "commit"), ("manager", "rollback"), ("manager", "interrupted_before_install"),
+    ("manager", "target_evidence_pending"),
     ("manager", "interrupted_after_install"), ("manager", "interrupted_during_install"),
     ("manager", "bad_signature"), ("manager", "bad_archive"),
     ("manager", "predecessor_drift"), ("manager", "approval_revoked"), ("manager", "active_transaction"),
@@ -975,6 +976,35 @@ def test_product_one_click_from_signed_distribution(component, scenario, tmp_pat
         assert prepared["phase"] == product.B3 and not prepared["authorization_consumed"]
         if scenario == "revoked_after_prepare":
             approval_path.unlink()
+
+    if scenario == "target_evidence_pending":
+        from types import SimpleNamespace
+
+        now = [1000]
+        capture = FakePolicy.capture
+        missing = []
+
+        def capture_with_one_missing_sample(policy):
+            if host.bindings["manager"] == NEW["manager"] and not missing:
+                missing.append(True)
+                raise OSError("temporary target evidence read error")
+            return capture(policy)
+
+        monkeypatch.setattr(core, "time", SimpleNamespace(time=lambda: now[0]))
+        monkeypatch.setattr(FakePolicy, "capture", capture_with_one_missing_sample)
+        tick("RUNNING")
+        record = worker.store.read()
+        bound_authorization = record["authorization_id_sha256"]
+        assert record["authorization_consumed"] and quiesce_count() == 1
+        assert accepted_path.read_bytes() == accepted_before
+        assert panel()["offers"][component]["next_action"] is None
+
+        now[0] = record["manager_data"]["target_acceptance"]["next_attempt_at_unix"]
+        assert startup.main(pending_only=True) == 0
+        assert json.loads(capsys.readouterr().out)["status"] == "MANAGER_COMMITTED"
+        assert worker.store.read()["authorization_id_sha256"] == bound_authorization
+        assert quiesce_count() == 1 and missing == [True]
+        assert accepted_path.read_bytes() == accepted_before
 
     expected = (
         "REJECTED" if scenario in {"approval_revoked", "revoked_after_prepare"}

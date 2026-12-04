@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from n3w_t1_core_updater_a1_policy import A1Policy, LocalA1Policy
+from n3w_t1_core_updater_common import UpdaterError
 from n3w_t1_core_updater_components import adapter_for
+from n3w_t1_core_updater_manager_data import validate_manager_data
 from n3w_t1_core_updater_v2_common import (
     APPLY_CONFIRMATION_V2,
     AUTHORIZATION_ID,
@@ -34,6 +36,14 @@ from n3w_t1_core_updater_v2_state import V2StateStore
 
 if TYPE_CHECKING:
     from n3w_t1_core_updater_release_contract import ReleasePin
+
+
+MANAGER_TARGET_ATTEMPTS = 3
+MANAGER_TARGET_RETRY_SECONDS = 30
+
+
+class ManagerTargetEvidenceUnavailable(UpdaterV2Error):
+    pass
 
 
 class MultiComponentCoreUpdater:
@@ -475,10 +485,9 @@ class MultiComponentCoreUpdater:
             target.target_image_ref, tar_path, target.target_archive_sha256,
         ) != target_prestate:
             raise UpdaterV2Error("signed_release_target_image_conflict")
-        manager_data = None
-        if target.component == "manager":
-            self.host.require_manager_recovery_guard()
-            manager_data = self.host.manager_data_recovery(self.store.root).capture()
+        self.host.require_manager_recovery_guard()
+        trial_boot = self.host.manager_recovery_boot_identity()
+        manager_data = self.host.manager_data_recovery(self.store.root).capture()
         self.store.prepare_new()
         tx = {
             "schema": TX_SCHEMA_V2,
@@ -506,9 +515,8 @@ class MultiComponentCoreUpdater:
             "target": target.public(),
             "started_at_unix": int(time.time()),
             "candidate_image_preexisting": target_prestate is not None,
+            "manager_data": manager_data,
         }
-        if manager_data is not None:
-            tx["manager_data"] = manager_data
         self.store.write(tx)
 
         try:
@@ -532,13 +540,12 @@ class MultiComponentCoreUpdater:
             tx.update(phase="QUIESCED")
             self.store.write(tx)
 
-            if manager_data is not None:
-                self.host.assert_manager_data_quiesced()
-                manager_data["backups"] = self.host.manager_data_recovery(self.store.root).create(
-                    tx, lambda event: self._record_manager_capacity(tx, event),
-                )
-                self.host.assert_manager_data_quiesced()
-                self.store.write(tx)
+            self.host.assert_manager_data_quiesced()
+            manager_data["backups"] = self.host.manager_data_recovery(self.store.root).create(
+                tx, lambda event: self._record_manager_capacity(tx, event),
+            )
+            self.host.assert_manager_data_quiesced()
+            self.store.write(tx)
 
             self.host.rewrite_component_image(
                 target.component,
@@ -557,44 +564,21 @@ class MultiComponentCoreUpdater:
             self.store.write(tx)
 
             tx.update(phase="ACTIVATING")
-            if manager_data is not None:
-                manager_data["target_writes_possible"] = True
+            manager_data["target_writes_possible"] = True
             self.store.write(tx)
             self._activate_for_transaction(adapter, tx)
-            tx.update(phase="TARGET_RUNTIME_STARTED")
-            self.store.write(tx)
-
-            post = self.host.inspect_v2()
-            adapter.verify_target_runtime(
-                post,
-                target,
-                target_runtime_id,
-                tx["predecessor_network_mode"],
-            )
-            if post["image_binding_modes"].get(target.component) != "dynamic":
-                raise UpdaterV2Error("post_target_binding_mode_invalid")
-            if post["runtime"][target.component][
-                "runtime_contract_sha256"
-            ] != baseline.runtime_contract_sha256[target.component]:
-                raise UpdaterV2Error("post_target_runtime_contract_drift")
-            adapter.verify_peer_runtime(post, tx["pre_peer_runtime"])
-            post_policy = self.policy.capture()
-            self.policy.validate_post(
-                target.component,
-                pre_policy,
-                post_policy,
-            )
             tx.update(phase="VERIFYING")
+            manager_data["target_acceptance"] = {
+                "boot": trial_boot,
+                "max_attempts": MANAGER_TARGET_ATTEMPTS,
+                "retry_seconds": MANAGER_TARGET_RETRY_SECONDS,
+                "attempts": 0,
+                "next_attempt_at_unix": 0,
+                "verdict": "EVIDENCE_UNAVAILABLE",
+                "reason": "manager_target_not_observed",
+            }
             self.store.write(tx)
-
-            committed = dict(
-                tx,
-                status="COMMITTED",
-                phase="COMMITTED",
-                committed_at_unix=int(time.time()),
-                post_a1_policy_sha256=sha256_bytes(canonical(post_policy)),
-            )
-            self.store.write(committed)
+            return self._advance_manager_target(tx, target, operation="apply")
         except Exception as error:
             durable = self.store.read()
             if durable is None or durable.get("status") == "COMMITTED":
@@ -616,15 +600,112 @@ class MultiComponentCoreUpdater:
             )
             raise
 
+    def _verify_manager_target(
+        self, tx: dict[str, Any], target: ComponentTarget,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        adapter = adapter_for("manager")
+        try:
+            boot = self.host.manager_recovery_boot_identity()
+        except (OSError, UpdaterError, UpdaterV2Error) as error:
+            raise ManagerTargetEvidenceUnavailable("manager_target_boot_unavailable") from error
+        if boot != tx["manager_data"]["target_acceptance"]["boot"]:
+            # The application start guard blocks unattended trial start on the new boot.
+            raise UpdaterV2Error("manager_target_trial_interrupted_by_reboot")
+        try:
+            post = self.host.inspect_v2()
+        except (UpdaterError, UpdaterV2Error, OSError, subprocess.SubprocessError) as error:
+            code = self._recovery_code(error)
+            if code in {
+                "host_network_contract_drift", "runtime_network_contract_drift",
+                "pull_policy_contract_drift", "compose_env_manager_image_drift",
+            } or code.endswith(("_runtime_image_drift", "_compose_env_image_drift",
+                                "_mqtt_authenticated_identity_mismatch")):
+                raise
+            raise ManagerTargetEvidenceUnavailable("manager_target_runtime_unavailable") from error
+        adapter.verify_target_runtime(
+            post, target, tx["target_runtime_image_id"], tx["predecessor_network_mode"],
+        )
+        if post["image_binding_modes"].get("manager") != "dynamic":
+            raise UpdaterV2Error("post_target_binding_mode_invalid")
+        if post["runtime"]["manager"]["runtime_contract_sha256"] != tx["predecessor_runtime_contract_sha256"]:
+            raise UpdaterV2Error("post_target_runtime_contract_drift")
+        adapter.verify_peer_runtime(post, tx["pre_peer_runtime"])
+        try:
+            post_policy = self.policy.capture()
+        except sqlite3.Error as error:
+            code = getattr(error, "sqlite_errorcode", 0)
+            if (code & 0xFF) in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                raise UpdaterV2Error("manager_target_sqlite_corrupt") from error
+            raise ManagerTargetEvidenceUnavailable("manager_target_a1_evidence_unavailable") from error
+        except (UpdaterError, UpdaterV2Error, OSError, subprocess.SubprocessError) as error:
+            raise ManagerTargetEvidenceUnavailable("manager_target_a1_evidence_unavailable") from error
+        try:
+            self.policy.validate_post("manager", tx["pre_a1_policy"], post_policy)
+        except UpdaterV2Error as error:
+            if self._recovery_code(error).startswith("a1_ha_storage_missing:"):
+                raise ManagerTargetEvidenceUnavailable(self._recovery_code(error)) from error
+            raise
+        return post, post_policy
+
+    def _rollback_manager_target(
+        self, tx: dict[str, Any], error: Exception, *, operation: str,
+    ) -> dict[str, Any]:
+        tx.update(
+            status="ROLLING_BACK", phase="ROLLBACK_AUTHORIZED",
+            failure_reason=type(error).__name__, apply_error_code=safe_error_code(error),
+        )
+        self.store.write(tx)
+        if operation == "apply":
+            # Preserve the install caller's error contract. Its rollback handler uses this ledger.
+            raise error
+        return self._resume_manager_locked(tx, operation=operation)
+
+    def _advance_manager_target(
+        self, tx: dict[str, Any], target: ComponentTarget, *, operation: str,
+    ) -> dict[str, Any]:
+        acceptance = validate_manager_data(tx)["target_acceptance"]
+        now = int(time.time())
+        if acceptance["attempts"] >= acceptance["max_attempts"]:
+            return self._rollback_manager_target(
+                tx, UpdaterV2Error("manager_target_evidence_budget_exhausted"), operation=operation,
+            )
+        if now >= acceptance["next_attempt_at_unix"]:
+            # Charge a round before observing so killing the worker cannot reset the budget.
+            acceptance.update(
+                attempts=acceptance["attempts"] + 1, next_attempt_at_unix=now + acceptance["retry_seconds"],
+                verdict="EVIDENCE_UNAVAILABLE", reason="manager_target_collection_interrupted",
+            )
+            self.store.write(tx)
+            try:
+                post, post_policy = self._verify_manager_target(tx, target)
+            except ManagerTargetEvidenceUnavailable as error:
+                acceptance["reason"] = self._recovery_code(error)
+                if acceptance["attempts"] >= acceptance["max_attempts"]:
+                    return self._rollback_manager_target(
+                        tx, UpdaterV2Error("manager_target_evidence_budget_exhausted"), operation=operation,
+                    )
+                self.store.write(tx)
+            except (UpdaterV2Error, UpdaterError) as error:
+                acceptance.update(verdict="PROVEN_FAIL", reason=self._recovery_code(error))
+                return self._rollback_manager_target(tx, error, operation=operation)
+            else:
+                acceptance.update(verdict="PASS", reason=None)
+                committed = dict(
+                    tx, status="COMMITTED", phase="COMMITTED", committed_at_unix=int(time.time()),
+                    post_a1_policy_sha256=sha256_bytes(canonical(post_policy)),
+                )
+                self.store.write(committed)
+                return {
+                    "schema": STATUS_SCHEMA_V2, "status": "PASS", "operation": operation, "component": "manager",
+                    "transaction_status": "COMMITTED", "phase": "COMMITTED", "recovery_required": False,
+                    "authorization_consumed": True, "runtime": self._public_snapshot(post), "t1_mutation": True,
+                    "target_acceptance": acceptance,
+                }
         return {
-            "schema": STATUS_SCHEMA_V2,
-            "status": "PASS",
-            "operation": "apply",
-            "component": target.component,
-            "transaction_status": "COMMITTED",
-            "authorization_consumed": True,
-            "runtime": self._public_snapshot(post),
-            "t1_mutation": True,
+            "schema": STATUS_SCHEMA_V2, "status": "TARGET_EVIDENCE_PENDING", "operation": operation,
+            "component": "manager", "transaction_status": tx["status"], "phase": tx["phase"],
+            "recovery_required": True, "authorization_consumed": True, "t1_mutation": operation == "apply",
+            "target_acceptance": acceptance,
         }
 
     def _record_manager_capacity(self, tx: dict[str, Any], event: dict[str, Any]) -> None:
@@ -694,6 +775,9 @@ class MultiComponentCoreUpdater:
             tx = self.store.read()
             if not self.manager_recovery_active(tx):
                 return None
+            if tx["phase"] == "VERIFYING" and "target_acceptance" in validate_manager_data(tx):
+                target = ComponentTarget.from_document(tx["target"])
+                return self._advance_manager_target(tx, target, operation="recover")
             return self._resume_manager_locked(tx, operation="recover")
 
     @staticmethod
@@ -1005,6 +1089,10 @@ class MultiComponentCoreUpdater:
             }:
                 raise UpdaterV2Error("recoverable_transaction_required")
             if "manager_data" in tx:
+                if tx["phase"] == "VERIFYING" and "target_acceptance" in validate_manager_data(tx):
+                    return self._rollback_manager_target(
+                        tx, UpdaterV2Error("manager_target_rollback_requested"), operation="rollback",
+                    )
                 return self._resume_manager_locked(tx, operation="rollback")
             target_doc = tx.get("target")
             if not isinstance(target_doc, dict):

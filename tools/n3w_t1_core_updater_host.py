@@ -1084,18 +1084,18 @@ class LocalHost:
         return ManagerDataRecovery(state_root, roots)
 
     def require_manager_recovery_guard(self) -> None:
-        from n3w_t1_core_updater_manager_data import MANAGER_RECOVERY_GUARD
+        from n3w_t1_core_updater_manager_data import MANAGER_TARGET_ACCEPTANCE_CAPABILITY
 
         archive = "/opt/n3w-t1-core-updater/ha-recovery.pyz"
         condition = f"/usr/bin/python3 -I {archive} --check-application-start"
         loaded = self._run(("systemctl", "show", "--property=ExecCondition", "--value", SERVICES_UNIT))
         current = self._run(("systemctl", "show", "--property=NeedDaemonReload", "--value", SERVICES_UNIT))
-        command = ("/usr/bin/python3", "-I", archive, "--manager-recovery-capability")
+        command = ("/usr/bin/python3", "-I", archive, "--manager-target-acceptance-capability")
         exact_condition = f"argv[]={condition} ; ignore_errors=no"
         if exact_condition.encode() not in loaded.stdout or current.stdout.strip() != b"no":
             raise UpdaterError("manager_recovery_guard_not_loaded")
         result = self._run(command, check=False)
-        if result.returncode or result.stdout.strip() != MANAGER_RECOVERY_GUARD.encode():
+        if result.returncode or result.stdout.strip() != MANAGER_TARGET_ACCEPTANCE_CAPABILITY.encode():
             raise UpdaterError("manager_recovery_guard_not_available")
         self._require_recovery_dispatch("manager", "upgrade.json")
 

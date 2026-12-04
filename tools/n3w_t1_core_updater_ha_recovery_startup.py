@@ -1725,14 +1725,13 @@ def main(
                 LocalHost(allow_boot_starting=True), manager_store,
             ).resume_manager_recovery()
             if recovery is not None:
+                transaction_status = recovery["transaction_status"]
+                outcome = transaction_status if transaction_status in {"COMMITTED", "ROLLED_BACK"} else recovery["status"]
                 print(json.dumps({
-                    "status": (
-                        "MANAGER_ROLLED_BACK" if recovery["transaction_status"] == "ROLLED_BACK"
-                        else "MANAGER_" + recovery["status"]
-                    ),
+                    "status": f"MANAGER_{outcome}",
                     "phase": recovery["phase"],
-                    "transaction_status": recovery["transaction_status"],
-                    "predecessor_health": recovery["predecessor_health"],
+                    "transaction_status": transaction_status,
+                    **{key: recovery[key] for key in ("predecessor_health", "target_acceptance") if key in recovery},
                     "recovery_required": recovery["recovery_required"],
                 }))
                 return 0
@@ -1816,6 +1815,7 @@ def cli(argv: Sequence[str] | None = None) -> int:
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--check-application-start", action="store_true")
     action.add_argument("--manager-recovery-capability", action="store_true")
+    action.add_argument("--manager-target-acceptance-capability", action="store_true")
     action.add_argument("--check-broker-start", action="store_true")
     action.add_argument("--check-broker-cert-lifecycle", action="store_true")
     action.add_argument("--resume-pending", action="store_true")
@@ -1841,6 +1841,14 @@ def cli(argv: Sequence[str] | None = None) -> int:
 
         if callable(MultiComponentCoreUpdater.resume_manager_recovery):
             print(MANAGER_RECOVERY_GUARD)
+            return 0
+        return 1
+    if args.manager_target_acceptance_capability:
+        from n3w_t1_core_updater_manager_data import MANAGER_TARGET_ACCEPTANCE_CAPABILITY
+        from n3w_t1_core_updater_v2 import MultiComponentCoreUpdater
+
+        if callable(MultiComponentCoreUpdater._advance_manager_target):
+            print(MANAGER_TARGET_ACCEPTANCE_CAPABILITY)
             return 0
         return 1
     if args.retire_precutover_failure:
