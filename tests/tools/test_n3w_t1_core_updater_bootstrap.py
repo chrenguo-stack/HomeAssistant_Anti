@@ -49,6 +49,10 @@ def host(tmp_path):
             "deadline_monotonic": 120,
         },
     }
+    write_record(state / bootstrap.INSTALLED_RECORD, {
+        "schema": bootstrap.INSTALLED_SCHEMA, "updater_version": "0.1.0",
+        "updater_pyz_sha256": record["accepted"]["pyz_sha256"], "highest_accepted_version": "0.2.0",
+    })
     return state, releases, previous, activation, record
 
 

@@ -19,8 +19,12 @@ STATE_ROOT = Path("/var/lib/n3w-t1-core-updater")
 RELEASES_ROOT = Path("/opt/n3w-t1-core-updater/releases")
 ACTIVATION_RECORD = "updater-activation.json"
 ACTIVATION_SCHEMA = "gh.n3w-t1-core-updater-activation/1"
+INSTALLED_RECORD = "updater-installed.json"
+INSTALLED_SCHEMA = "gh.n3w-t1-core-updater-installed/1"
 RECOVERY_COMMAND = "--recover-updater"
-ACTIVE_PHASES = {"TRIAL", "RESTORING"}
+RESUME_COMMAND = "--resume-updater-recovery"
+CHECK_TRIAL_COMMAND = "--check-updater-trial"
+ACTIVE_PHASES = {"ARMING", "TRIAL", "RESTORING"}
 TERMINAL_PHASES = {"COMMITTED", "ROLLED_BACK"}
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 _VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
@@ -81,10 +85,10 @@ def _private_directory(root: Path) -> int:
     return directory
 
 
-def _read_activation(directory: int) -> dict | None:
+def _read_record(directory: int, name: str) -> dict | None:
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
-        descriptor = os.open(ACTIVATION_RECORD, flags, dir_fd=directory)
+        descriptor = os.open(name, flags, dir_fd=directory)
     except FileNotFoundError:
         return None
     with os.fdopen(descriptor, "rb") as stream:
@@ -102,9 +106,17 @@ def _read_activation(directory: int) -> dict | None:
         record = json.loads(raw, object_pairs_hook=_unique_fields)
     except (ValueError, RecursionError) as error:
         raise BootstrapError("updater_activation_record_invalid") from error
+    if not isinstance(record, dict):
+        raise BootstrapError("updater_activation_record_invalid")
+    return record
+
+
+def _read_activation(directory: int) -> dict | None:
+    record = _read_record(directory, ACTIVATION_RECORD)
+    if record is None:
+        return None
     if (
-        not isinstance(record, dict)
-        or record.keys() != {"schema", "phase", "accepted", "transaction"}
+        record.keys() != {"schema", "phase", "accepted", "transaction"}
         or record["schema"] != ACTIVATION_SCHEMA
         or not isinstance(record["phase"], str)
         or record["phase"] not in ACTIVE_PHASES | TERMINAL_PHASES
@@ -170,20 +182,95 @@ def _boot_sha256() -> str:
     return hashlib.sha256(value).hexdigest()
 
 
-def _save_restoring(root: Path, directory: int, record: dict) -> None:
+def _write_record(root: Path, directory: int, name: str, record: dict) -> None:
     if not os.path.samestat(os.fstat(directory), root.lstat()):
         raise BootstrapError("updater_activation_directory_changed")
-    descriptor, name = tempfile.mkstemp(prefix=".updater-activation-", dir=root)
+    descriptor, temporary = tempfile.mkstemp(prefix=".updater-activation-", dir=root)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump({**record, "phase": "RESTORING"}, stream, sort_keys=True)
+            json.dump(record, stream, sort_keys=True)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(Path(name).name, ACTIVATION_RECORD, src_dir_fd=directory, dst_dir_fd=directory)
+        os.replace(Path(temporary).name, name, src_dir_fd=directory, dst_dir_fd=directory)
         os.fsync(directory)
     finally:
-        Path(name).unlink(missing_ok=True)
+        Path(temporary).unlink(missing_ok=True)
+
+
+def _version(value: object) -> tuple[int, ...]:
+    if not isinstance(value, str) or len(value) > 64 or _VERSION.fullmatch(value) is None:
+        raise BootstrapError("updater_slot_invalid")
+    return tuple(int(part) for part in value.split("."))
+
+
+def _read_installed(directory: int, accepted: Slot) -> dict:
+    installed = _read_record(directory, INSTALLED_RECORD)
+    if (
+        installed is None
+        or installed.keys() != {"schema", "updater_version", "updater_pyz_sha256", "highest_accepted_version"}
+        or installed["schema"] != INSTALLED_SCHEMA
+        or installed["updater_version"] != accepted.version
+        or installed["updater_pyz_sha256"] != accepted.pyz_sha256
+        or _version(installed["highest_accepted_version"]) < _version(accepted.version)
+    ):
+        raise BootstrapError("updater_installed_slot_mismatch")
+    return installed
+
+
+def _raise_watermark(root: Path, directory: int, installed: dict, target: Slot) -> None:
+    if _version(installed["highest_accepted_version"]) < _version(target.version):
+        _write_record(root, directory, INSTALLED_RECORD, {**installed, "highest_accepted_version": target.version})
+
+
+def read_accepted_slot(state_root: Path, releases: Path) -> tuple[Slot, Path]:
+    """Inspect the selected predecessor while the maintenance caller holds the host lock."""
+    directory = _private_directory(state_root)
+    try:
+        record = _read_activation(directory)
+        if record is None or record["phase"] not in TERMINAL_PHASES:
+            raise BootstrapError("updater_accepted_slot_unavailable")
+        accepted = Slot.read(record["accepted"])
+        _read_installed(directory, accepted)
+        return accepted, _verified_pyz(releases, accepted)
+    finally:
+        os.close(directory)
+
+
+def arm_prepared_trial(
+    root: Path, releases: Path, accepted: Slot, target: Slot, *,
+    authorization_sha256: str, manifest_sha256: str, expires_at_unix: int,
+) -> None:
+    """Persist the consumed version and recovery responsibility before enabling a trial."""
+    directory = _private_directory(root)
+    try:
+        record = _read_activation(directory)
+        if record is None or record["phase"] not in TERMINAL_PHASES or Slot.read(record["accepted"]) != accepted:
+            raise BootstrapError("updater_accepted_slot_unavailable")
+        installed = _read_installed(directory, accepted)
+        if _version(target.version) <= _version(installed["highest_accepted_version"]):
+            raise BootstrapError("updater_release_replay_or_downgrade")
+        _verified_pyz(releases, accepted)
+        _verified_pyz(releases, target)
+        lifetime = min(300, expires_at_unix - time.time())
+        if lifetime < 1:
+            raise BootstrapError("updater_trial_authorization_expired")
+        trial = {
+            **record,
+            "phase": "ARMING",
+            "transaction": {
+                "candidate": {"version": target.version, "pyz_sha256": target.pyz_sha256},
+                "authorization_sha256": _digest(authorization_sha256),
+                "manifest_sha256": _digest(manifest_sha256),
+                "boot_sha256": _boot_sha256(),
+                "deadline_monotonic": int(time.monotonic() + lifetime),
+            },
+        }
+        _write_record(root, directory, ACTIVATION_RECORD, trial)
+        _raise_watermark(root, directory, installed, target)
+        _write_record(root, directory, ACTIVATION_RECORD, {**trial, "phase": "TRIAL"})
+    finally:
+        os.close(directory)
 
 
 def select_updater(
@@ -198,16 +285,41 @@ def select_updater(
         if record is None:
             raise BootstrapError("updater_activation_record_missing")
         phase = record["phase"]
-        path = _verified_pyz(releases, Slot.read(record["accepted"]))
-        if phase == "TRIAL":
+        accepted = Slot.read(record["accepted"])
+        path = _verified_pyz(releases, accepted)
+        if phase in {"ARMING", "TRIAL"}:
             tx = record["transaction"]
             if (
-                restore or (boot_sha256 if boot_sha256 is not None else _boot_sha256()) != tx["boot_sha256"]
+                phase == "ARMING" or restore
+                or (boot_sha256 if boot_sha256 is not None else _boot_sha256()) != tx["boot_sha256"]
                 or (now if now is not None else int(time.monotonic())) >= tx["deadline_monotonic"]
             ):
-                _save_restoring(state_root, directory, record)
+                installed = _read_installed(directory, accepted)
+                _raise_watermark(state_root, directory, installed, Slot.read(tx["candidate"]))
+                _write_record(state_root, directory, ACTIVATION_RECORD, {**record, "phase": "RESTORING"})
                 phase = "RESTORING"
         return path, phase
+    finally:
+        os.close(directory)
+
+
+def check_trial_slot(state_root: Path, releases: Path) -> dict:
+    """Check that the armed candidate is eligible to start without launching it."""
+    directory = _private_directory(state_root)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        record = _read_activation(directory)
+        if record is None or record["phase"] != "TRIAL":
+            raise BootstrapError("updater_trial_not_armed")
+        tx = record["transaction"]
+        if tx["boot_sha256"] != _boot_sha256() or int(time.monotonic()) >= tx["deadline_monotonic"]:
+            raise BootstrapError("updater_trial_expired")
+        target = Slot.read(tx["candidate"])
+        installed = _read_installed(directory, Slot.read(record["accepted"]))
+        if installed["highest_accepted_version"] != target.version:
+            raise BootstrapError("updater_trial_watermark_not_durable")
+        _verified_pyz(releases, target)
+        return {"phase": "TRIAL", "updater_version": target.version, "updater_pyz_sha256": target.pyz_sha256}
     finally:
         os.close(directory)
 
@@ -218,8 +330,11 @@ def main(
     args = sys.argv[1:] if argv is None else argv
     restore = args == [RECOVERY_COMMAND]
     try:
+        if args == [CHECK_TRIAL_COMMAND]:
+            print(json.dumps(check_trial_slot(state_root, releases), sort_keys=True))
+            return 0
         path, phase = select_updater(state_root, releases, restore=restore)
-        if restore:
+        if restore or args == [RESUME_COMMAND]:
             print(json.dumps({"phase": phase, "recovery_required": phase in ACTIVE_PHASES}, sort_keys=True))
             return 0
         os.execv(sys.executable, (sys.executable, "-I", str(path), *args))

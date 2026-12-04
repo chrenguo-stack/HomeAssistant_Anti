@@ -45,6 +45,8 @@ from n3w_t1_portable_image_identity import parse_verified_load_archive
 
 
 SCHEMA = "gh.n3w-t1-ha-recovery-install/1"
+BOOTSTRAP_INSTALL_SCHEMA = "gh.n3w-t1-updater-bootstrap-install/1"
+BOOTSTRAP_UNITS = ("n3w-t1-updater-recovery.service", "n3w-t1-updater-recovery.timer")
 MANIFEST = "manifest.json"
 ARCHIVE = "ha-recovery.pyz"
 GUARD = "ota-ha-recovery.conf"
@@ -218,6 +220,27 @@ def build(repo: Path, source_head: str, destination: Path) -> str:
     manifest = json.dumps(
         {"schema": SCHEMA, "source_head": source_head, "files": files}, sort_keys=True, indent=2,
     ).encode() + b"\n"
+    (destination / MANIFEST).write_bytes(manifest)
+    return sha256_bytes(manifest)
+
+
+def build_updater_bootstrap(repo: Path, source_head: str, destination: Path) -> str:
+    """Build the independent host enrollment artifact outside the signed Updater ZIP."""
+    if re.fullmatch(r"[0-9a-f]{40}", source_head) is None:
+        raise UpdaterError("updater_bootstrap_source_invalid")
+
+    def source(path: str) -> bytes:
+        return subprocess.check_output(("git", "show", f"{source_head}:{path}"), cwd=repo)
+
+    launcher = source("tools/n3w_t1_core_updater_bootstrap.py")
+    units = {name: source(f"infra/n3w-t1/systemd/{name}") for name in BOOTSTRAP_UNITS}
+    destination.mkdir(mode=0o700)
+    with zipfile.ZipFile(destination / ARCHIVE, "w") as archive:
+        archive.writestr(zipfile.ZipInfo("__main__.py"), launcher)
+    for name, content in units.items():
+        (destination / name).write_bytes(content)
+    files = {name: sha256_bytes((destination / name).read_bytes()) for name in (ARCHIVE, *units)}
+    manifest = canonical({"schema": BOOTSTRAP_INSTALL_SCHEMA, "source_head": source_head, "files": files}) + b"\n"
     (destination / MANIFEST).write_bytes(manifest)
     return sha256_bytes(manifest)
 
@@ -829,22 +852,29 @@ def install(package: Path, expected: str, *, root: Path = Path("/"), systemctl=_
 
 def bundle_main() -> int:
     action = sys.argv[1:2]
-    if action == ["check-updater-release"]:
-        from n3w_t1_core_updater_self_update import check_updater_release
+    if action in (["check-updater-release"], ["arm-updater-trial"]):
+        from n3w_t1_core_updater_bootstrap import ACTIVATION_RECORD, RELEASES_ROOT, BootstrapError, read_accepted_slot
+        from n3w_t1_core_updater_self_update import arm_local_updater_trial, check_updater_release
         from n3w_t1_core_updater_v2_common import safe_error_code
 
-        parser = argparse.ArgumentParser(prog="ha-recovery.pyz check-updater-release")
+        parser = argparse.ArgumentParser(prog=f"ha-recovery.pyz {action[0]}")
         parser.add_argument("--package", type=Path, required=True)
-        parser.add_argument("--require-idle", action="store_true")
+        if action == ["check-updater-release"]:
+            parser.add_argument("--require-idle", action="store_true")
         args = parser.parse_args(sys.argv[2:])
         if os.geteuid() != 0:
             parser.error("this command requires root")
         try:
-            result = check_updater_release(
-                args.package, state_root=STATE_ROOT_V2, installed_pyz=Path(RECOVERY_ARCHIVE),
-                require_idle=args.require_idle,
-            )
-        except UpdaterV2Error as error:
+            if action == ["arm-updater-trial"]:
+                result = arm_local_updater_trial(args.package, state_root=STATE_ROOT_V2, releases=RELEASES_ROOT)
+            else:
+                installed_pyz = Path(RECOVERY_ARCHIVE)
+                if os.path.lexists(STATE_ROOT_V2 / ACTIVATION_RECORD):
+                    _, installed_pyz = read_accepted_slot(STATE_ROOT_V2, RELEASES_ROOT)
+                result = check_updater_release(
+                    args.package, state_root=STATE_ROOT_V2, installed_pyz=installed_pyz, require_idle=args.require_idle,
+                )
+        except (OSError, BootstrapError, UpdaterV2Error) as error:
             print(json.dumps({"status": "REJECTED", "reason": safe_error_code(error)}, sort_keys=True))
             return 1
         print(json.dumps(result, sort_keys=True))
@@ -894,8 +924,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-head", required=True)
     parser.add_argument("--destination", required=True, type=Path)
+    parser.add_argument("--updater-bootstrap", action="store_true", help="build the separate bootstrap artifact")
     args = parser.parse_args()
-    print(build(Path(__file__).resolve().parents[1], args.source_head, args.destination))
+    build_package = build_updater_bootstrap if args.updater_bootstrap else build
+    print(build_package(Path(__file__).resolve().parents[1], args.source_head, args.destination))
     return 0
 
 

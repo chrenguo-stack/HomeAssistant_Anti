@@ -17,6 +17,7 @@ from types import MappingProxyType
 
 from n3w_t1_core_stack_release import GIT_SHA, STACK_RELEASE_SCHEMA, StackReleaseError, parse_semver
 from n3w_t1_core_updater_broker_state import BROKER_TX_SCHEMA
+from n3w_t1_core_updater_bootstrap import INSTALLED_RECORD, INSTALLED_SCHEMA
 from n3w_t1_core_updater_common import TARGET_SCHEMA, TX_SCHEMA
 from n3w_t1_core_updater_ha_ipc import APPROVED_MANIFEST_SCHEMA, read_local_release_input
 from n3w_t1_core_updater_ha_usb_state import HA_USB_TX_SCHEMA
@@ -30,6 +31,7 @@ from n3w_t1_core_updater_release_contract import (
     require_sha256,
     require_unexpired,
     signed_object,
+    TRUST_SCHEMA as BUSINESS_TRUST_SCHEMA,
     trust_key,
     verify_signed_bytes,
 )
@@ -38,7 +40,7 @@ from n3w_t1_core_updater_v2_common import TARGET_SCHEMA_V2, TX_SCHEMA_V2, Update
 
 RELEASE_SCHEMA = "gh.n3w-t1-core-updater-release/1"
 TRUST_SCHEMA = "gh.n3w-t1-core-updater-trust/1"
-INSTALLED_SCHEMA = "gh.n3w-t1-core-updater-installed/1"
+TRIAL_AUTHORIZATION_SCHEMA = "gh.n3w-t1-core-updater-trial-authorization/1"
 RELEASE_MANIFEST = "manifest.json"
 RELEASE_SIGNATURE = "manifest.sig"
 RECOVERY_PACKAGE = "recovery.zip"
@@ -62,6 +64,26 @@ _RELEASE_FIELDS = {
     "supported_target_schemas", "supported_transaction_schemas", "supported_stack_release_schemas",
     "capabilities", "release_state", "expires_at_unix", "predecessor",
 }
+
+
+def _updater_trust_key(state_root: Path) -> bytes:
+    policy = signed_object(
+        read_local_release_input(state_root / "updater-trust.json", limit=_LOCAL_POLICY_LIMIT, private=True),
+        TRUST_SCHEMA, {"public_key_der_base64"},
+    )
+    updater_key = trust_key(policy["public_key_der_base64"])
+    business_path = state_root / "signed-releases" / "trust.json"
+    try:
+        business_path.lstat()
+    except FileNotFoundError:
+        return updater_key
+    business = signed_object(
+        read_local_release_input(business_path, limit=_LOCAL_POLICY_LIMIT, private=True),
+        BUSINESS_TRUST_SCHEMA, {"base_url", "minimum_index_sequence", "public_key_der_base64"},
+    )
+    if trust_key(business["public_key_der_base64"]) == updater_key:
+        raise UpdaterV2Error("updater_release_shared_business_key")
+    return updater_key
 
 
 @dataclass(frozen=True)
@@ -172,12 +194,9 @@ def verify_local_updater_release(
 ) -> VerifiedUpdaterRelease:
     """Verify a local offer against protected host policy, without executing candidate bytes."""
     require_private_release_directory(state_root)
-    trust = signed_object(
-        read_local_release_input(state_root / "updater-trust.json", limit=_LOCAL_POLICY_LIMIT, private=True),
-        TRUST_SCHEMA, {"public_key_der_base64"},
-    )
+    key = _updater_trust_key(state_root)
     installed = signed_object(
-        read_local_release_input(state_root / "updater-installed.json", limit=_LOCAL_POLICY_LIMIT, private=True),
+        read_local_release_input(state_root / INSTALLED_RECORD, limit=_LOCAL_POLICY_LIMIT, private=True),
         INSTALLED_SCHEMA, {"updater_version", "updater_pyz_sha256", "highest_accepted_version"},
     )
     installed_version = _version(installed["updater_version"])
@@ -190,7 +209,7 @@ def verify_local_updater_release(
 
     raw = _read_local_file(package / RELEASE_MANIFEST, RELEASE_LIMIT)
     signature = _read_local_file(package / RELEASE_SIGNATURE, 64)
-    verify_signed_bytes(trust_key(trust["public_key_der_base64"]), raw, signature, RELEASE_LIMIT)
+    verify_signed_bytes(key, raw, signature, RELEASE_LIMIT)
     release = signed_object(raw, RELEASE_SCHEMA, _RELEASE_FIELDS)
     require_unexpired(release["expires_at_unix"])
     if _version(release["updater_version"]) <= high_water:
@@ -242,6 +261,88 @@ def check_updater_release(
         store.require_idle_for_updater()
         release = verify_local_updater_release(package, state_root=state_root, installed_pyz=installed_pyz)
     return {**release.public(), "maintenance_idle": True}
+
+
+def _verify_bootstrap_enrollment(state_root: Path, host_root: Path) -> None:
+    from n3w_t1_core_updater_ha_recovery_deploy import ARCHIVE, BOOTSTRAP_INSTALL_SCHEMA, BOOTSTRAP_UNITS, DESTINATIONS
+
+    manifest = signed_object(
+        read_local_release_input(state_root / "updater-bootstrap.json", limit=_LOCAL_POLICY_LIMIT, private=True),
+        BOOTSTRAP_INSTALL_SCHEMA, {"source_head", "files"},
+    )
+    if not isinstance(manifest["source_head"], str) or GIT_SHA.fullmatch(manifest["source_head"]) is None:
+        raise UpdaterV2Error("updater_bootstrap_binding_invalid")
+    destinations = {ARCHIVE: DESTINATIONS[ARCHIVE], **{name: f"etc/systemd/system/{name}" for name in BOOTSTRAP_UNITS}}
+    files = object_fields(manifest["files"], set(destinations), "updater_bootstrap_binding_invalid")
+    for name, path in destinations.items():
+        raw = read_local_release_input(host_root / path, limit=MAX_PAYLOAD_BYTES, private=False)
+        if sha256_bytes(raw) != require_sha256(files[name]):
+            raise UpdaterV2Error("updater_bootstrap_binding_mismatch")
+
+
+def _stage_trial_pyz(releases: Path, version: str, payload: bytes) -> None:
+    from n3w_t1_core_updater_common import UpdaterError
+    from n3w_t1_core_updater_ha_recovery_deploy import ARCHIVE, _publish, _sync_directory, _validate_path
+
+    destination = releases / version
+    try:
+        if os.path.lexists(destination):
+            if not _validate_path(releases, destination / ARCHIVE, payload):
+                raise UpdaterV2Error("updater_trial_slot_incomplete")
+            return
+        with tempfile.TemporaryDirectory(prefix=".updater-trial-", dir=releases) as temporary:
+            staged = Path(temporary) / version
+            staged.mkdir(mode=0o755)
+            _publish(staged / ARCHIVE, payload, [])
+            staged.rename(destination)
+            _sync_directory(Path(temporary))
+            _sync_directory(releases)
+    except UpdaterError as error:
+        raise UpdaterV2Error("updater_trial_slot_conflict") from error
+
+
+def arm_local_updater_trial(
+    package: Path, *, state_root: Path, releases: Path, host_root: Path = Path("/"),
+) -> dict:
+    """Stage the signed executable and arm a bound trial without executing the candidate."""
+    from n3w_t1_core_updater_bootstrap import BootstrapError, Slot, arm_prepared_trial, read_accepted_slot
+    from n3w_t1_core_updater_common import UpdaterError
+    from n3w_t1_core_updater_ha_recovery_deploy import ARCHIVE, DESTINATIONS, _validate_path
+    from n3w_t1_core_updater_v2_state import V2StateStore
+
+    require_private_release_directory(state_root)
+    store = V2StateStore(state_root)
+    with store.lock():
+        store.require_idle_for_updater()
+        try:
+            accepted, installed_pyz = read_accepted_slot(state_root, releases)
+        except BootstrapError as error:
+            raise UpdaterV2Error(str(error)) from error
+        release = verify_local_updater_release(package, state_root=state_root, installed_pyz=installed_pyz)
+        _verify_bootstrap_enrollment(state_root, host_root)
+        raw = read_local_release_input(state_root / "updater-trial-authorization.json", limit=_LOCAL_POLICY_LIMIT, private=True)
+        authority = signed_object(raw, TRIAL_AUTHORIZATION_SCHEMA, {"manifest_sha256", "predecessor_pyz_sha256", "expires_at_unix"})
+        if (
+            authority["manifest_sha256"] != sha256_bytes(release.manifest)
+            or authority["predecessor_pyz_sha256"] != accepted.pyz_sha256
+        ):
+            raise UpdaterV2Error("updater_trial_authorization_mismatch")
+        expiry = min(require_unexpired(authority["expires_at_unix"]), release.expires_at_unix)
+        try:
+            for name, path in DESTINATIONS.items():
+                if name != ARCHIVE and not _validate_path(host_root, host_root / path, release.payload[name]):
+                    raise UpdaterV2Error("updater_trial_non_pyz_payload_drift")
+        except UpdaterError as error:
+            raise UpdaterV2Error("updater_trial_non_pyz_payload_drift") from error
+        _stage_trial_pyz(releases, release.updater_version, release.payload[ARCHIVE])
+        try:
+            arm_prepared_trial(
+                state_root, releases, accepted, Slot(release.updater_version, release.updater_pyz_sha256),
+                authorization_sha256=sha256_bytes(raw), manifest_sha256=sha256_bytes(release.manifest), expires_at_unix=expiry,
+            )
+        except BootstrapError as error:
+            raise UpdaterV2Error(str(error)) from error
+    return {"status": "TRIAL_ARMED", "updater_version": release.updater_version}
 
 
 def archive_verified_updater_release(release: VerifiedUpdaterRelease, archive_root: Path) -> Path:
