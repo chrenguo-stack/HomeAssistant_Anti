@@ -1,6 +1,6 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S2 (2026-12-05)
 
-UOTA-06 已收到备用 T1 只读回执。实装为归档 R2，IPC 正在运行这一字节版本，业务事务空闲。R2 缺少试运行准备和 Manager 目标验收能力，直接试运行已阻塞。下一项只读核对为 12 个现场非 PYZ 文件。 [现场回执与迁移门禁](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-r2-receipt-and-migration-gate.md)
+UOTA-06 备用 T1 的 12 个非 PYZ 文件已全部比对通过。同一开机周期仍运行归档 R2，采样时业务事务空闲。首次迁移可限定在 Updater、配套状态及独立恢复单元。直升保持阻塞，下一步封装并隔离演练兼容桥接包与 R2 恢复。 [现场复核与迁移范围](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-payload-match-and-migration-scope.md)
 
 UOTA-05 已完成精确候选构建、源码复核、工件回验及适用组件回归。原 Manager 上游 ZIP 缺失，冻结 Pre-U1 已用复算通过的 S1 Manager 切片补验。UOTA-06 可开始只读预检，直升写入须先确认实装前代能力。 [UOTA-05 验收](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
 

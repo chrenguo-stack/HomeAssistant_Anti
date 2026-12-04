@@ -16,6 +16,7 @@
 
 - 使用 R2 原构建器重建已记载基线。旧版拥有 Manager 恢复能力，缺少试运行准备子命令和 Manager 目标验收能力。当前 UOTA-05 隔离试运行绑定有上述能力的前代。UOTA-06 必须先只读复核实装字节与能力。实装若与所重建 R2 同一能力，停止直升并另行绑定可验证的迁移方案和授权。 [UOTA-05 复核](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
 - UOTA-06 操作员回执确认备用机实装与归档 R2 同一 SHA-256。最终启动器的健康检查在 R2 的目标验收能力上停止，自动回退也使用同一检查。首次迁移需保全 R2，再另行验证兼容前代。 [现场回执](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-r2-receipt-and-migration-gate.md)
+- 同一开机周期复核 12 个现场非 PYZ 文件均匹配。隔离复测 UOTA-04 的准备入口仍未满足 UOTA-05 的三项目录持久化和信任拒绝检查，不能直接将该入口作为现场桥接准备路径。 [比对与迁移范围](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-payload-match-and-migration-scope.md)
 
 ### 2026-12-05 — KF-160 Updater 终态目录未同步时误报成功（隔离回归通过，实机待验）
 
