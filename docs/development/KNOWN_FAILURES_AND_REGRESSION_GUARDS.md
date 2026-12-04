@@ -1,6 +1,6 @@
 ### 2026-12-04 — S1-07 云环境工件下载与隔离试验条件（OPEN）
 
-- Actions API 可读工件元数据。直接下载在 GitHub Actions 存储重定向处返回 403。环境授权确认未完成。校验原始 ZIP 时继续使用冻结 ID 和摘要。
+- Actions API 可读工件元数据。直接下载在 GitHub Actions 存储重定向处返回 403。环境授权确认未完成。校验原始 ZIP 时继续使用冻结 ID 和摘要。 S1-07 四份原件已完成复算，余下三份由只读 GitHub Actions 作业取回并通过字节校验（`EV-20261204-026`）。云实例代理限制仍记为环境问题。
 - 本机 Buildx docker driver 的 TAR 导出和 ARM64 运行不足，HA 拉取触发 Docker VFS 存储上限。保持原生 ARM64 构建、工件回下载和同 head 的三服务隔离 CI 证据绑定。恢复包和 Broker TAR 可用确定性入口在云端重建。
 - 本地 pytest 按仓库要求设 `umask 022`，完整 Manager 套件的 replica fixture 须使用系统临时目录。保留目录权限和运行入口护栏。 [S1-07 环境与回归记录](../test-evidence/t1-ota-v1.4-s1/20261204-S1-07-exact-candidate-and-lab.md)
 

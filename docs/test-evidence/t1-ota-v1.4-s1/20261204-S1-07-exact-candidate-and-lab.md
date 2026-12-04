@@ -79,6 +79,21 @@
 | 三镜像包 `15737700183` | **STOP**。当前实例的 Actions 下载重定向仍返回代理 403，2,539,094,486 字节超过 GitHub 连接器报告的 512 MiB 工件上限。 |
 | 上游 HA `13391983948` | **STOP**。新实例操作员回报下载时收到 GitHub API 404。本会话在原仓库的 run 和单件元数据中都查到该工件，未过期，大小 835,314,025 字节，GitHub 报告的摘要与冻结记录一致。当前实例的直连下载重定向返回代理 403，连接器下载超过 512 MiB 工件上限。 |
 
-原始 ZIP 独立复核进度为 **1/4**。新实例已报两个存储域名出现在生效规则里，该实例代理拒绝的具体原因待查。目前 S1-07 仍为 `IN_PROGRESS_BLOCKED_EXACT_ARTIFACT_REVERIFY`，另外三个原始 ZIP 的处置见 `EV-20261204-024`。
+原始 ZIP 独立复核进度为 **1/4**。新实例已报两个存储域名出现在生效规则里，该实例代理拒绝的具体原因待查。当时 S1-07 为 `IN_PROGRESS_BLOCKED_EXACT_ARTIFACT_REVERIFY`，另外三个原始 ZIP 的处置见 `EV-20261204-024`。
 
-`TEST_EVIDENCE_IDS=EV-20261204-014,EV-20261204-015,EV-20261204-016,EV-20261204-017,EV-20261204-018,EV-20261204-019,EV-20261204-020,EV-20261204-021,EV-20261204-023,EV-20261204-024`
+
+## 原始 ZIP 复算闭环与 S1-07 实验室验收
+
+云实例用完整 GET 重试时，三份 ZIP 的重定向仍返回 403，实际读取均为 0 字节。随后在独立验证分支上启动 GitHub Actions `47299710582`。作业仅持有 Actions 和内容读取权限，按冻结的工件 ID、源 run、源 head、长度及 SHA-256 校验原始 ZIP，并独立校验包内关键文件的字节摘要。作业源码为 `d3291ca0da17b654a649387e8662690981ca7fce`。 [工作流运行](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47299710582) · [验证入口](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/d3291ca0da17b654a649387e8662690981ca7fce/.github/workflows/n3w-t1-fresh-install-exact-arm64-ci.yml)
+
+| 原始 Actions ZIP | 实际复算结果 |
+| --- | --- |
+| Manager `15733014507` | PASS，62,684,080 字节，ZIP `5929b89197feb402961d092ddaa15b57fb8dedb65171be4715a0716a71d49a15`。内部 Manager TAR、恢复 manifest 和 PYZ 摘要均匹配。 [作业](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47299710582/job/144927909483) |
+| 三镜像 `15737700183` | PASS，2,539,094,486 字节，ZIP `91dfa9ad12966babf06bab01b16aa5215961cb858d20ce35dd2bc0ea24cd63ba`。Manager、HA 前代和 Broker 前代三个 TAR 摘要均匹配。 [作业](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47299710582/job/144927909939) |
+| 上游冻结 HA `13391983948` | PASS，835,314,025 字节，ZIP `df95749cec1e48796d2cf3241d19739601fe7be78c48638284d10eec786e4fd2`。内部 HA 目标 TAR.GZ 摘要匹配冻结清单。 [作业](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47299710582/job/144927909886) |
+| HA 恢复包 `15734243362` | PASS，180,758 字节。沿用本会话已经独立复算的 ZIP、manifest 及 13 个文件的结果 `EV-20261204-023`。 |
+
+四份原始 ZIP 字节复算完成。主计划 v1.44 下的独立源码复核、适用构建和 CI、实验室回归与原件绑定齐备，S1-07 通过限定范围的实验室验收（`COMPLETE_SCOPED_LAB`）。S1-08 可进入阶段验收。先前记录的实机、发布清单、现场高水位和授权要求继续作为发布阻断。云实例的原件下载限制继续作为环境问题记录。
+
+
+`TEST_EVIDENCE_IDS=EV-20261204-014,EV-20261204-015,EV-20261204-016,EV-20261204-017,EV-20261204-018,EV-20261204-019,EV-20261204-020,EV-20261204-021,EV-20261204-023,EV-20261204-024,EV-20261204-025,EV-20261204-026`
