@@ -1,7 +1,18 @@
+### 2026-12-04 — S1-07 云环境工件下载与隔离试验条件（OPEN）
+
+- Actions API 可读工件元数据。直接下载在 GitHub Actions 存储重定向处返回 403。环境授权确认未完成。校验原始 ZIP 时继续使用冻结 ID 和摘要。
+- 本机 Buildx docker driver 的 TAR 导出和 ARM64 运行不足，HA 拉取触发 Docker VFS 存储上限。保持原生 ARM64 构建、工件回下载和同 head 的三服务隔离 CI 证据绑定。恢复包和 Broker TAR 可用确定性入口在云端重建。
+- 本地 pytest 按仓库要求设 `umask 022`，完整 Manager 套件的 replica fixture 须使用系统临时目录。保留目录权限和运行入口护栏。 [S1-07 环境与回归记录](../test-evidence/t1-ota-v1.4-s1/20261204-S1-07-exact-candidate-and-lab.md)
+
 ### 2026-12-03 — HA 提交后已接受组合仍为旧基线
 
 - 已验签的 HA 事务可以到达 U13A，但原 Worker 只为 Manager 和 Broker 更新 `accepted-release.json`。后续组件按实测 HA 校验前代时拒绝旧组合。
 - 定向回归在旧整合提交复现此差异。修复以受保护的 HA 提交账本、原清单摘要和实测三组件身份为依据，在安装后或重试定时器中补记组合。待补记时拒绝覆盖当前 HA 终态。回归覆盖正常补记、重复运行、同伴漂移、保留后续已接受组合及旧签名格式兼容。
+
+### 2026-12-04 — S1-06 Mac 离线签包输入路径被拒绝
+
+- 公钥和原生 Manager ZIP、清单、TAR 校验通过后，签包在开始签名之前返回 `ha_ota_ipc_release_input_unavailable`。Mac 入口把临时目录的 `/var/folders/…` 别名传给了要求真实路径的输入读取器。
+- Mac 入口创建私有临时目录后将其解析为真实路径，输入读取器继续检查路径、权限和所有权。隔离回归先复现原报错，再通过原读取器读取信任文件和发布清单。Mac 正式签包复验待完成。见 `EV-20261204-006`、`EV-20261204-007`。 [签包准备及复测](../test-evidence/t1-ota-v1.4-s1/20261204-S1-06-manager-mac-signing-preparation.md)
 
 ### 2026-12-02 — H0/H1 评审包在目标分支流程文档前进后失败
 
