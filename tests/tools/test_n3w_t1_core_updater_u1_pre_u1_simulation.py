@@ -154,6 +154,9 @@ class ReferenceV2Host:
     def require_manager_recovery_guard(self):
         pass
 
+    def manager_recovery_boot_identity(self) -> str:
+        return "b" * 64
+
     def assert_manager_data_quiesced(self):
         pass
 
@@ -281,6 +284,11 @@ def test_u1_v2_exact_package_against_frozen_pre_u1_reference(
         confirmation=APPLY_CONFIRMATION_V2,
     )
     assert applied["transaction_status"] == "COMMITTED"
+    acceptance = store.read()["manager_data"]["target_acceptance"]
+    assert acceptance == applied["target_acceptance"]
+    assert acceptance["boot"] == host.manager_recovery_boot_identity()
+    assert acceptance["attempts"] == 1
+    assert acceptance["verdict"] == "PASS"
     assert host.bindings["manager"] == target.target_image_ref
     assert host.bindings["homeassistant"] == baseline.stack_images["homeassistant"]
     assert host.bindings["broker"] == baseline.stack_images["broker"]
