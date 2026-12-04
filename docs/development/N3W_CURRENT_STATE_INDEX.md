@@ -1,6 +1,8 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S1 (2026-11-30)
 
-S1-07 已完成源码独立复核、精确构建、隔离回归和四份 Actions 原始 ZIP 的逐字节复算。实验室验收为 `COMPLETE_SCOPED_LAB`，S1-08 可进入阶段验收。实机与发布要求仍待各自验收。 [候选与证据绑定](../test-evidence/t1-ota-v1.4-s1/20261204-S1-07-exact-candidate-and-lab.md)
+S1-08 已执行阶段复核。Manager 新版已运行后，一次临时取证缺失就触发停服回滚，违反 V1.4.1 §5.2。状态为 `IN_PROGRESS_BLOCKED_MANAGER_TARGET_ACCEPTANCE`，S2 暂缓。 [阶段验收与复现](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-stage-acceptance.md)
+
+S1-07 已完成当时的独立复核、精确构建、隔离回归和四份 Actions 原始 ZIP 的逐字节复算，验收范围见原件归档。 [候选与证据绑定](../test-evidence/t1-ota-v1.4-s1/20261204-S1-07-exact-candidate-and-lab.md)
 
 S1-06（2026-12-04 出口通过）备用 T1 从真实可信 HTTPS 渠道自动下载、验签并准备 Manager `fresh-051ee767a901`，HA 一次升级后到达 `COMMITTED_HEALTHY`。三组件源码复核、适用 CI 和 HA 绑定 USB 的宿主安全弹出、页面提示、实物拔除均已归档。[真实 HTTPS 与一键终态](../test-evidence/t1-ota-v1.4-s1/20261204-S1-06-manager-https-channel-verification.md) · [三组件复核与 USB 验收](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-three-component-and-usb-review.md)
 
