@@ -57,7 +57,6 @@ jobs:
       ARTIFACT_RUN: "47316242526"
       ARTIFACT_HEAD: a8fb3516e555db58ec5069eae4cac3ad481461e3
       ARTIFACT_DIGEST: 8f57243168f2d0c4861352e195e284875b862a53886081ab513d5e8501edd7c4
-      U1_MANAGER_PACKAGE_DIR: ${{ runner.temp }}/u1-package
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,6 +71,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
           test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          export U1_MANAGER_PACKAGE_DIR="$RUNNER_TEMP/u1-package"
           endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
           gh api "$endpoint" > "$RUNNER_TEMP/metadata.json"
           jq -e --arg sha "$ARTIFACT_HEAD" --arg hash "sha256:$ARTIFACT_DIGEST" \
