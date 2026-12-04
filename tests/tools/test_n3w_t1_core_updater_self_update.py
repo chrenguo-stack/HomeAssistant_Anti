@@ -300,28 +300,33 @@ def test_archive_interruption_leaves_version_available_for_retry(offer, tmp_path
     assert update.archive_verified_updater_release(release, archive) == archive / "0.2.0"
 
 
-@pytest.mark.parametrize("key_policy", ["shared", "distinct", "invalid"])
+@pytest.mark.parametrize("key_policy", ["shared", "distinct", "invalid", "invalid_origin", "invalid_sequence"])
 def test_updater_trust_is_distinct_from_enrolled_business_trust(offer, tmp_path, key_policy):
     business = offer.state / "signed-releases"
     business.mkdir(mode=0o700)
     key = offer.key
-    if key_policy == "distinct":
+    if key_policy in ("distinct", "invalid_origin", "invalid_sequence"):
         signer_root = tmp_path / "business-signer"
         signer_root.mkdir()
         key = base64.b64encode(make_signer(signer_root)[0]).decode()
     policy = business / "trust.json"
     put(policy, {
         "schema": COMPONENT_TRUST_SCHEMA, "public_key_der_base64": key,
-        "base_url": "https://example.com/fixtures", "minimum_index_sequence": 1,
+        "base_url": "http://example.com/fixtures" if key_policy == "invalid_origin" else "https://example.com/fixtures",
+        "minimum_index_sequence": True if key_policy == "invalid_sequence" else 1,
     })
     if key_policy == "distinct":
         assert verify(offer).public()["status"] == "PASS"
     else:
         if key_policy == "invalid":
             policy.chmod(0o666)
-        with pytest.raises(UpdaterV2Error, match=(
-            "updater_release_shared_business_key" if key_policy == "shared" else "ha_ota_ipc_release_input_unavailable"
-        )):
+        reason = {
+            "shared": "updater_release_shared_business_key",
+            "invalid": "ha_ota_ipc_release_input_unavailable",
+            "invalid_origin": "signed_release_origin_invalid",
+            "invalid_sequence": "signed_release_sequence_policy_invalid",
+        }[key_policy]
+        with pytest.raises(UpdaterV2Error, match=reason):
             verify(offer)
 
 
@@ -497,3 +502,30 @@ def test_partial_arming_reconciles_watermark_on_restart(offer, enrolled_host, mo
     assert bootstrap.select_updater(offer.state, releases) == (previous, "RESTORING")
     installed = json.loads((offer.state / bootstrap.INSTALLED_RECORD).read_bytes())
     assert installed == {**offer.installed_record, "highest_accepted_version": "0.2.0"}
+
+
+def test_visible_slot_must_be_synced_on_retry_before_claiming_authority(offer, enrolled_host, monkeypatch):
+    import n3w_t1_core_updater_bootstrap as bootstrap
+
+    _, releases, _ = enrolled_host
+    activation = offer.state / bootstrap.ACTIVATION_RECORD
+    installed = offer.state / bootstrap.INSTALLED_RECORD
+    before = activation.read_bytes(), installed.read_bytes()
+    sync = deploy._sync_directory
+
+    def fail_publication(path):
+        if path == releases:
+            raise OSError("injected slot directory synchronization failure")
+        sync(path)
+
+    with monkeypatch.context() as context:
+        context.setattr(deploy, "_sync_directory", fail_publication)
+        for _ in range(2):
+            with pytest.raises(OSError, match="injected slot directory synchronization failure"):
+                arm(offer, enrolled_host)
+            staged = releases / "0.2.0" / deploy.ARCHIVE
+            assert staged.read_bytes() == offer.members[deploy.ARCHIVE]
+            assert (activation.read_bytes(), installed.read_bytes()) == before
+
+    assert arm(offer, enrolled_host)["status"] == "TRIAL_ARMED"
+    assert json.loads(installed.read_bytes())["highest_accepted_version"] == "0.2.0"

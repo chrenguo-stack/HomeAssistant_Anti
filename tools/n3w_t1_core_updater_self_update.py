@@ -31,11 +31,13 @@ from n3w_t1_core_updater_release_contract import (
     require_sha256,
     require_unexpired,
     signed_object,
-    TRUST_SCHEMA as BUSINESS_TRUST_SCHEMA,
     trust_key,
     verify_signed_bytes,
 )
-from n3w_t1_core_updater_signed_release import CHECKER_CAPABILITIES as HA_CHECKER_CAPABILITIES
+from n3w_t1_core_updater_signed_release import (
+    CHECKER_CAPABILITIES as HA_CHECKER_CAPABILITIES,
+    _distribution_policy,
+)
 from n3w_t1_core_updater_v2_common import TARGET_SCHEMA_V2, TX_SCHEMA_V2, UpdaterV2Error, sha256_bytes
 
 RELEASE_SCHEMA = "gh.n3w-t1-core-updater-release/1"
@@ -77,11 +79,8 @@ def _updater_trust_key(state_root: Path) -> bytes:
         business_path.lstat()
     except FileNotFoundError:
         return updater_key
-    business = signed_object(
-        read_local_release_input(business_path, limit=_LOCAL_POLICY_LIMIT, private=True),
-        BUSINESS_TRUST_SCHEMA, {"base_url", "minimum_index_sequence", "public_key_der_base64"},
-    )
-    if trust_key(business["public_key_der_base64"]) == updater_key:
+    _, _, _, business_key = _distribution_policy(business_path, private=True)
+    if business_key == updater_key:
         raise UpdaterV2Error("updater_release_shared_business_key")
     return updater_key
 
@@ -289,6 +288,8 @@ def _stage_trial_pyz(releases: Path, version: str, payload: bytes) -> None:
         if os.path.lexists(destination):
             if not _validate_path(releases, destination / ARCHIVE, payload):
                 raise UpdaterV2Error("updater_trial_slot_incomplete")
+            # The previous publication may have renamed the slot before syncing its parent.
+            _sync_directory(releases)
             return
         with tempfile.TemporaryDirectory(prefix=".updater-trial-", dir=releases) as temporary:
             staged = Path(temporary) / version

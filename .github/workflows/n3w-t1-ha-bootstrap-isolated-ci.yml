@@ -1,6 +1,7 @@
 name: N3W T1 HA bootstrap isolated CI
 
 on:
+  workflow_call:
   pull_request:
     paths:
       - "infra/n3w-t1/homeassistant/**"
