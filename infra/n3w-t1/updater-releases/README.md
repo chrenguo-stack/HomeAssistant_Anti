@@ -58,20 +58,26 @@ corresponding GitHub artifact and exact executable digest.
 
 ## Required release identity
 
-A formal updater release manifest should bind at least:
+A formal updater release manifest binds:
 
 ```text
 updater_version
 source_head
 updater_pyz_sha256
+checker_version
+checker_sha256
+recovery_manifest_sha256
 artifact_id
 artifact_digest_sha256
+artifact_size_bytes
 artifact_name
 supported_target_schemas
 supported_transaction_schemas
 supported_stack_release_schemas
 capabilities
 release_state
+predecessor
+expires_at_unix
 ```
 
 These identities are intentionally distinct:
@@ -109,12 +115,47 @@ STACK_ROLLBACK_V1
 A minimum updater version may additionally be recorded for operator-facing checks, but capability
 requirements remain the preferred compatibility authority.
 
-## Current boundary
+## Signed Updater package
 
-This directory currently defines the archive contract only.
+The local offer directory contains the original signed `manifest.json`, its raw 64-byte
+detached Ed25519 signature `manifest.sig`, and the original recovery installation
+ZIP as `recovery.zip`. The signed JSON schema is
+`gh.n3w-t1-core-updater-release/1`. The candidate must be `APPROVED` in the manifest
+and within its signed expiry. Verify the exact signed bytes without reserializing the JSON.
 
-No production updater release manifest or new pyz package is created by the semantic Stack
-architecture gate.
+The manifest binds the original ZIP digest and length, GitHub artifact ID and name, and
+the SHA-256 of the embedded recovery manifest. That embedded manifest binds the source
+commit and every installable payload. The signed Updater manifest independently binds the
+PYZ and the exact checker module bytes inside it. The checker version and declared backward
+compatibility remain subject to candidate self-tests in the following UOTA stage.
+The verifier reads a bounded ZIP and returns the exact verified payload bytes without extracting or executing them.
+
+The protected host state directory provides two local inputs.
+
+| File | Schema and fields |
+| --- | --- |
+| `updater-trust.json` | `gh.n3w-t1-core-updater-trust/1` with `public_key_der_base64` as an Ed25519 DER SubjectPublicKeyInfo. Only the separately enrolled Updater trust policy authorizes this verification. |
+| `updater-installed.json` | `gh.n3w-t1-core-updater-installed/1` with `updater_version`, `updater_pyz_sha256`, and `highest_accepted_version`. The declared predecessor version and digest must match this record and the actual installed executable. The candidate version must exceed the high-water version. |
+
+The protected files must be mode `0600` and owned by the verifying host account. The
+signed `predecessor` object contains `updater_version` and `updater_pyz_sha256`.
+The installed record is supplied by trusted host enrollment or later maintenance
+commit. The verifier leaves it unchanged. The switching executor must revalidate
+under the maintenance lock and preserve the high-water mark across recovery.
+
+The installed bundle exposes the read-only host check
+`ha-recovery.pyz check-updater-release --package <directory>` using the fixed host
+state directory and installed PYZ. The source engineering CLI also exposes
+`check-updater-release` with explicit `--state-root` and `--installed-pyz` for an
+isolated verification case. Its `archive-updater-release` command accepts the same
+inputs and an explicit `--archive-root`. It atomically publishes the original
+manifest and signature under `<archive-root>/<updater_version>/`. A byte-identical
+retry leaves the directory and files intact. Conflicting bytes for an archived
+version are rejected.
+
+UOTA-02 establishes offline verification and append-only metadata publication.
+Host enrollment, actual switching and recovery behavior use their respective
+authorization and acceptance stages.
 
 ## HA recovery installation candidate
 
