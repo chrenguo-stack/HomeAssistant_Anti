@@ -264,7 +264,13 @@ class V2StateStore:
         try:
             (self.root / "updater-activation.json").lstat()
         except FileNotFoundError:
-            return
+            try:
+                (self.root / "updater-bootstrap.json").lstat()
+            except FileNotFoundError:
+                return
+            except OSError as error:
+                raise UpdaterV2Error("updater_activation_unavailable") from error
+            raise UpdaterV2Error("updater_activation_record_missing") from None
         except OSError as error:
             raise UpdaterV2Error("updater_activation_unavailable") from error
 

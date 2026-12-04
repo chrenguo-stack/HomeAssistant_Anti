@@ -334,7 +334,7 @@ def test_independent_bootstrap_artifact_never_expands_the_signed_recovery_zip(of
     assert all(not (recovery / unit).exists() for unit in deploy.BOOTSTRAP_UNITS)
     assert len(verify(offer).payload) == 13
     with zipfile.ZipFile(base / deploy.ARCHIVE) as pyz:
-        assert pyz.namelist() == ["__main__.py"]
+        assert pyz.namelist() == ["__main__.py", "n3w_t1_maintenance_transaction.py"]
         assert pyz.read("__main__.py") == subprocess.check_output((
             "git", "show", f"{source_head}:tools/n3w_t1_core_updater_bootstrap.py",
         ), cwd=ROOT)

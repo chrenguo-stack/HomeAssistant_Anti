@@ -121,6 +121,7 @@ MODULES = (
     "n3w_t1_core_updater_v2",
     "n3w_t1_core_updater_v2_common",
     "n3w_t1_core_updater_v2_state",
+    "n3w_t1_maintenance_transaction",
     "n3w_t1_portable_image_identity",
 )
 
@@ -237,6 +238,8 @@ def build_updater_bootstrap(repo: Path, source_head: str, destination: Path) -> 
     destination.mkdir(mode=0o700)
     with zipfile.ZipFile(destination / ARCHIVE, "w") as archive:
         archive.writestr(zipfile.ZipInfo("__main__.py"), launcher)
+        name = "n3w_t1_maintenance_transaction.py"
+        archive.writestr(zipfile.ZipInfo(name), source(f"tools/{name}"))
     for name, content in units.items():
         (destination / name).write_bytes(content)
     files = {name: sha256_bytes((destination / name).read_bytes()) for name in (ARCHIVE, *units)}

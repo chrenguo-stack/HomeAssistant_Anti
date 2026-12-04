@@ -17,7 +17,7 @@ from types import MappingProxyType
 
 from n3w_t1_core_stack_release import GIT_SHA, STACK_RELEASE_SCHEMA, StackReleaseError, parse_semver
 from n3w_t1_core_updater_broker_state import BROKER_TX_SCHEMA
-from n3w_t1_core_updater_bootstrap import INSTALLED_RECORD, INSTALLED_SCHEMA
+from n3w_t1_core_updater_bootstrap import INSTALLED_RECORD, INSTALLED_SCHEMA, registered_maintenance_idle
 from n3w_t1_core_updater_common import TARGET_SCHEMA, TX_SCHEMA
 from n3w_t1_core_updater_ha_ipc import APPROVED_MANIFEST_SCHEMA, read_local_release_input
 from n3w_t1_core_updater_ha_usb_state import HA_USB_TX_SCHEMA
@@ -312,7 +312,7 @@ def arm_local_updater_trial(
 
     require_private_release_directory(state_root)
     store = V2StateStore(state_root)
-    with store.lock():
+    with registered_maintenance_idle(host_root), store.lock():
         store.require_idle_for_updater()
         try:
             accepted, installed_pyz = read_accepted_slot(state_root, releases)
