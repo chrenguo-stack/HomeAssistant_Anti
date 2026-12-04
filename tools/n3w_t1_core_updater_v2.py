@@ -485,9 +485,12 @@ class MultiComponentCoreUpdater:
             target.target_image_ref, tar_path, target.target_archive_sha256,
         ) != target_prestate:
             raise UpdaterV2Error("signed_release_target_image_conflict")
-        self.host.require_manager_recovery_guard()
-        trial_boot = self.host.manager_recovery_boot_identity()
-        manager_data = self.host.manager_data_recovery(self.store.root).capture()
+        manager_data = None
+        trial_boot = None
+        if target.component == "manager":
+            self.host.require_manager_recovery_guard()
+            trial_boot = self.host.manager_recovery_boot_identity()
+            manager_data = self.host.manager_data_recovery(self.store.root).capture()
         self.store.prepare_new()
         tx = {
             "schema": TX_SCHEMA_V2,
@@ -515,8 +518,9 @@ class MultiComponentCoreUpdater:
             "target": target.public(),
             "started_at_unix": int(time.time()),
             "candidate_image_preexisting": target_prestate is not None,
-            "manager_data": manager_data,
         }
+        if manager_data is not None:
+            tx["manager_data"] = manager_data
         self.store.write(tx)
 
         try:
@@ -540,12 +544,13 @@ class MultiComponentCoreUpdater:
             tx.update(phase="QUIESCED")
             self.store.write(tx)
 
-            self.host.assert_manager_data_quiesced()
-            manager_data["backups"] = self.host.manager_data_recovery(self.store.root).create(
-                tx, lambda event: self._record_manager_capacity(tx, event),
-            )
-            self.host.assert_manager_data_quiesced()
-            self.store.write(tx)
+            if manager_data is not None:
+                self.host.assert_manager_data_quiesced()
+                manager_data["backups"] = self.host.manager_data_recovery(self.store.root).create(
+                    tx, lambda event: self._record_manager_capacity(tx, event),
+                )
+                self.host.assert_manager_data_quiesced()
+                self.store.write(tx)
 
             self.host.rewrite_component_image(
                 target.component,
@@ -564,21 +569,33 @@ class MultiComponentCoreUpdater:
             self.store.write(tx)
 
             tx.update(phase="ACTIVATING")
-            manager_data["target_writes_possible"] = True
+            if manager_data is not None:
+                manager_data["target_writes_possible"] = True
             self.store.write(tx)
             self._activate_for_transaction(adapter, tx)
-            tx.update(phase="VERIFYING")
-            manager_data["target_acceptance"] = {
-                "boot": trial_boot,
-                "max_attempts": MANAGER_TARGET_ATTEMPTS,
-                "retry_seconds": MANAGER_TARGET_RETRY_SECONDS,
-                "attempts": 0,
-                "next_attempt_at_unix": 0,
-                "verdict": "EVIDENCE_UNAVAILABLE",
-                "reason": "manager_target_not_observed",
-            }
+            if manager_data is not None:
+                tx.update(phase="VERIFYING")
+                manager_data["target_acceptance"] = {
+                    "boot": trial_boot,
+                    "max_attempts": MANAGER_TARGET_ATTEMPTS,
+                    "retry_seconds": MANAGER_TARGET_RETRY_SECONDS,
+                    "attempts": 0,
+                    "next_attempt_at_unix": 0,
+                    "verdict": "EVIDENCE_UNAVAILABLE",
+                    "reason": "manager_target_not_observed",
+                }
+                self.store.write(tx)
+                return self._advance_manager_target(tx, target, operation="apply")
+
+            tx.update(phase="TARGET_RUNTIME_STARTED")
             self.store.write(tx)
-            return self._advance_manager_target(tx, target, operation="apply")
+            post = self.host.inspect_v2()
+            self._validate_target_runtime(tx, target, post)
+            post_policy = self.policy.capture()
+            self.policy.validate_post(target.component, tx["pre_a1_policy"], post_policy)
+            tx.update(phase="VERIFYING")
+            self.store.write(tx)
+            return self._commit_target(tx, post, post_policy, operation="apply")
         except Exception as error:
             durable = self.store.read()
             if durable is None or durable.get("status") == "COMMITTED":
@@ -600,10 +617,34 @@ class MultiComponentCoreUpdater:
             )
             raise
 
+    @staticmethod
+    def _validate_target_runtime(tx: dict[str, Any], target: ComponentTarget, post: dict[str, Any]) -> None:
+        adapter = adapter_for(target.component)
+        adapter.verify_target_runtime(
+            post, target, tx["target_runtime_image_id"], tx["predecessor_network_mode"],
+        )
+        if post["image_binding_modes"].get(target.component) != "dynamic":
+            raise UpdaterV2Error("post_target_binding_mode_invalid")
+        if post["runtime"][target.component]["runtime_contract_sha256"] != tx["predecessor_runtime_contract_sha256"]:
+            raise UpdaterV2Error("post_target_runtime_contract_drift")
+        adapter.verify_peer_runtime(post, tx["pre_peer_runtime"])
+
+    def _commit_target(
+        self, tx: dict[str, Any], post: dict[str, Any], post_policy: dict[str, Any], *, operation: str,
+    ) -> dict[str, Any]:
+        self.store.write(dict(
+            tx, status="COMMITTED", phase="COMMITTED", committed_at_unix=int(time.time()),
+            post_a1_policy_sha256=sha256_bytes(canonical(post_policy)),
+        ))
+        return {
+            "schema": STATUS_SCHEMA_V2, "status": "PASS", "operation": operation, "component": tx["component"],
+            "transaction_status": "COMMITTED", "phase": "COMMITTED", "recovery_required": False,
+            "authorization_consumed": True, "runtime": self._public_snapshot(post), "t1_mutation": True,
+        }
+
     def _verify_manager_target(
         self, tx: dict[str, Any], target: ComponentTarget,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        adapter = adapter_for("manager")
         try:
             boot = self.host.manager_recovery_boot_identity()
         except (OSError, UpdaterError, UpdaterV2Error) as error:
@@ -622,14 +663,7 @@ class MultiComponentCoreUpdater:
                                 "_mqtt_authenticated_identity_mismatch")):
                 raise
             raise ManagerTargetEvidenceUnavailable("manager_target_runtime_unavailable") from error
-        adapter.verify_target_runtime(
-            post, target, tx["target_runtime_image_id"], tx["predecessor_network_mode"],
-        )
-        if post["image_binding_modes"].get("manager") != "dynamic":
-            raise UpdaterV2Error("post_target_binding_mode_invalid")
-        if post["runtime"]["manager"]["runtime_contract_sha256"] != tx["predecessor_runtime_contract_sha256"]:
-            raise UpdaterV2Error("post_target_runtime_contract_drift")
-        adapter.verify_peer_runtime(post, tx["pre_peer_runtime"])
+        self._validate_target_runtime(tx, target, post)
         try:
             post_policy = self.policy.capture()
         except sqlite3.Error as error:
@@ -690,17 +724,8 @@ class MultiComponentCoreUpdater:
                 return self._rollback_manager_target(tx, error, operation=operation)
             else:
                 acceptance.update(verdict="PASS", reason=None)
-                committed = dict(
-                    tx, status="COMMITTED", phase="COMMITTED", committed_at_unix=int(time.time()),
-                    post_a1_policy_sha256=sha256_bytes(canonical(post_policy)),
-                )
-                self.store.write(committed)
-                return {
-                    "schema": STATUS_SCHEMA_V2, "status": "PASS", "operation": operation, "component": "manager",
-                    "transaction_status": "COMMITTED", "phase": "COMMITTED", "recovery_required": False,
-                    "authorization_consumed": True, "runtime": self._public_snapshot(post), "t1_mutation": True,
-                    "target_acceptance": acceptance,
-                }
+                return {**self._commit_target(tx, post, post_policy, operation=operation),
+                        "target_acceptance": acceptance}
         return {
             "schema": STATUS_SCHEMA_V2, "status": "TARGET_EVIDENCE_PENDING", "operation": operation,
             "component": "manager", "transaction_status": tx["status"], "phase": tx["phase"],
