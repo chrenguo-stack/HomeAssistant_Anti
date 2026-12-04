@@ -1,6 +1,6 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S2 (2026-12-05)
 
-UOTA-04 已完成隔离故障矩阵和 S1 三组件关键回归。终态同步失败时拒绝报告成功，旧 IPC 的未知或活动阶段不能通过健康检查。提交或回退后可重新受理 HA PREPARE，旧业务账本与版本水位保留。UOTA-05 可进入。 [UOTA-04 验收](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-04-interruption-and-compatibility.md)
+UOTA-05 已完成精确候选构建、源码复核、工件回验及适用组件回归。原 Manager 上游 ZIP 缺失，冻结 Pre-U1 已用复算通过的 S1 Manager 切片补验。UOTA-06 可开始只读预检，直升写入须先确认实装前代能力。 [UOTA-05 验收](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
 
 S1-08 完成源码与限定实验室验收。最终候选 `a8fb3516e555` 的冻结 Pre-U1、HA 目标绑定、恢复 ZIP 独立复算、三服务隔离、全新安装载荷和原生 ARM64 三镜像均通过。新恢复包实机、实际断电、现场签名和部署继续各自验收。 [S1 收口](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-closure-and-S2-handoff.md)
 
@@ -16,7 +16,8 @@ S1-06（2026-12-04 出口通过）备用 T1 从真实可信 HTTPS 渠道自动�
 - Closed S1 task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.44, exact blob fb565e7626a59b7e51f361fdd79d04eed58eae89.
 - UOTA-03 trial arming and three prerequisite checks verified. [Evidence EV-20261204-052](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-trial-arming-constraints.md)
 - UOTA-03 predecessor selection and admission verified. [Evidence EV-20261204-048 and EV-20261204-049](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-independent-predecessor-selection.md)
-- Latest completed task is S2 / UOTA-04, interruption and compatibility simulation. UOTA-05 is ready. [Evidence EV-20261205-003](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-04-interruption-and-compatibility.md)
+- Latest completed task is S2 / UOTA-05, exact candidate verification and component regression. UOTA-06 is ready for read-only preflight. [Evidence EV-20261205-009](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
+- UOTA-04 interruption and compatibility simulation passed. [Evidence EV-20261205-003](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-04-interruption-and-compatibility.md)
 - UOTA-03 candidate handoff and verified rollback passed. [Evidence EV-20261204-054](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-activation-and-recovery.md)
 - UOTA-02 signed package and local trust passed. [Evidence EV-20261204-046](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-02-signed-package-and-local-trust.md)
 - UOTA-01 completed the source and lab baseline. [Evidence EV-20261204-044 and EV-20261204-045](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-01-entry-and-baseline.md)
