@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -30,7 +31,7 @@ def read(path):
 
 def run():
     case = sys.argv[1]
-    if case not in {"commit", "candidate-missing", "interrupted", "registered-corrupt"}:
+    if case not in {"commit", "candidate-missing", "interrupted", "registered-corrupt", "boot-changed", "directory-sync"}:
         raise SystemExit("unknown activation lab case")
     launcher = Path("/opt/n3w-t1-core-updater/ha-recovery.pyz")
     if not Path("/.dockerenv").is_file() or any(
@@ -154,6 +155,33 @@ def run():
             candidate.unlink()
             assert invoke(b.ACTIVATE_COMMAND) == (1, {"phase": "ROLLED_BACK", "recovery_required": False})
             assert runtime.starts == 2
+        elif case == "boot-changed":
+            stale = read(activation)
+            stale["transaction"]["boot_sha256"] = "0" * 64
+            private_record(activation, stale)
+            assert b.main([b.ACTIVATE_COMMAND]) == 1
+            assert runtime.starts == 1
+            assert invoke(b.RESUME_COMMAND) == (0, {"phase": "ROLLED_BACK", "recovery_required": False})
+            assert runtime.starts == 2
+        elif case == "directory-sync":
+            sync = os.fsync
+
+            def fail_commit_sync(descriptor):
+                if stat.S_ISDIR(os.fstat(descriptor).st_mode) and read(activation)["phase"] == "COMMITTED":
+                    raise OSError("fixture terminal directory sync failure")
+                sync(descriptor)
+
+            b.os.fsync = fail_commit_sync
+            try:
+                assert b.main([b.ACTIVATE_COMMAND]) == 1
+                assert read(activation)["phase"] == "COMMITTED"
+                assert runtime.verify_ipc(candidate) != original_identity
+                assert b.main([b.RESUME_COMMAND]) == 1
+                assert runtime.starts == 2
+            finally:
+                b.os.fsync = sync
+            assert invoke(b.RESUME_COMMAND) == (0, {"phase": "COMMITTED", "recovery_required": False})
+            assert runtime.starts == 2
         elif case == "interrupted":
             write = b._write_record
             def interrupt(root, directory, name, document):
@@ -180,7 +208,7 @@ def run():
             assert runtime.starts == 2
 
         result = read(activation)
-        committed = case == "commit"
+        committed = case in {"commit", "directory-sync"}
         active = candidate if committed else previous
         assert result["accepted"] == (target if committed else old)
         assert runtime.verify_ipc(active) != original_identity

@@ -394,6 +394,33 @@ def arm(offer, enrolled_host):
     return update.arm_local_updater_trial(offer.package, state_root=offer.state, releases=releases, host_root=host)
 
 
+@pytest.mark.parametrize(("fault", "reason"), [
+    ("signature", "signed_release_signature_invalid"),
+    ("archive", "updater_release_archive_binding_mismatch"),
+    ("expiry", "signed_release_expired"),
+])
+def test_invalid_signed_offer_never_publishes_a_slot_or_changes_host_records(offer, enrolled_host, fault, reason):
+    _, releases, previous = enrolled_host
+    if fault == "signature":
+        signature = offer.package / update.RELEASE_SIGNATURE
+        raw = signature.read_bytes()
+        signature.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+    elif fault == "archive":
+        with offer.archive.open("ab") as stream:
+            stream.write(b"fixture trailing bytes")
+    else:
+        offer.document["expires_at_unix"] = 1
+        offer.publish_signature()
+    before = {path.name: path.read_bytes() for path in offer.state.iterdir()}
+    previous_bytes = previous.read_bytes()
+
+    with pytest.raises(UpdaterV2Error, match=reason):
+        arm(offer, enrolled_host)
+    assert list(releases.iterdir()) == [previous.parent]
+    assert previous.read_bytes() == previous_bytes
+    assert {path.name: path.read_bytes() for path in offer.state.iterdir()} == before
+
+
 def test_arming_persists_watermark_before_trial_and_only_stages_pyz(offer, enrolled_host):
     import n3w_t1_core_updater_bootstrap as bootstrap
 

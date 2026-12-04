@@ -34,6 +34,9 @@ IPC_SERVICE = "n3w-t1-ha-ota-ipc.service"
 IPC_SOCKET = Path("/run/n3w/t1-ota/ha-ota.sock")
 MANAGER_UID = 999
 _SLOT_GUARDS = ("--check-broker-start", "--check-broker-cert-lifecycle", "--check-application-start")
+_IDLE_IPC_PHASES = ("DISCOVERED", "COMMITTED", "ROLLED_BACK")
+_PUBLIC_ERROR_CODE = re.compile(r"[a-z0-9_]{3,96}")
+_STATUS_LABEL = re.compile(r"[A-Z][A-Z0-9_]{0,95}")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 _VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 _BOOT_ID = re.compile(rb"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -329,6 +332,9 @@ def _validated_installation(directory: int, record: dict, *, repairing: bool = F
             phase != "ARMING" and not repairing and installed["highest_accepted_version"] != target.version
         ):
             raise BootstrapError("updater_trial_watermark_not_durable")
+        # A terminal rename may be visible after its directory sync failed or was interrupted.
+        if phase in TERMINAL_PHASES:
+            os.fsync(directory)
     return installed
 
 
@@ -477,14 +483,30 @@ def _read_ipc_status() -> None:
         or status.keys() != {"schema", "accepted", "code", "phase", "progress_percent", "error_code"}
         or status["schema"] != "gh.n3w-t1-ha-ota-ipc-response/1"
         or status["accepted"] is not True or status["code"] != "status"
-        or not isinstance(status["phase"], str) or re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", status["phase"]) is None
-        or status["phase"] == "ERROR"
+        or status["phase"] not in _IDLE_IPC_PHASES
         or (status["progress_percent"] is not None and (
             type(status["progress_percent"]) is not int or not 0 <= status["progress_percent"] <= 100
         ))
-        or (status["error_code"] is not None and not isinstance(status["error_code"], str))
+        or (status["error_code"] is not None and (
+            not isinstance(status["error_code"], str) or _PUBLIC_ERROR_CODE.fullmatch(status["error_code"]) is None
+        ))
     ):
         raise BootstrapError("updater_ipc_status_invalid")
+
+
+def _valid_idle_component(name: str, component: object) -> bool:
+    if (
+        not isinstance(component, dict) or component.get("recovery_required") is not False
+        or not {"transaction_status", "phase", "media_state"} <= component.keys()
+        or not isinstance(component["media_state"], str)
+        or _STATUS_LABEL.fullmatch(component["media_state"]) is None
+    ):
+        return False
+    status, phase = component["transaction_status"], component["phase"]
+    if status == "IDLE":
+        return phase is None
+    terminal = ("COMMITTED", "ROLLED_BACK", "PREPARE_REJECTED") if name == "broker" else ("COMMITTED", "ROLLED_BACK")
+    return status in terminal and isinstance(phase, str) and _STATUS_LABEL.fullmatch(phase) is not None
 
 
 class HostRuntime:
@@ -512,28 +534,23 @@ class HostRuntime:
         ):
             if self._run((*command, action)) != expected:
                 raise BootstrapError("updater_slot_capability_mismatch")
-        for action in _SLOT_GUARDS:
-            self._run((*command, action))
         try:
             status = json.loads(self._run((*command, "--product-status")), object_pairs_hook=_unique_fields)
         except (ValueError, RecursionError) as error:
             raise BootstrapError("updater_slot_business_status_invalid") from error
         if (
             not isinstance(status, dict) or status.get("schema") != "gh.n3w-t1-ota-status/1"
-            or status.get("transaction_state_available") is not True or status.get("active_component") is not None
+            or status.get("transaction_state_available") is not True or "active_component" not in status
+            or status["active_component"] is not None
             or not isinstance(status.get("components"), dict)
             or status["components"].keys() != {"manager", "homeassistant", "broker"}
             or any(
-                not isinstance(component, dict) or component.get("recovery_required") is not False
-                or not {"transaction_status", "phase", "media_state"} <= component.keys()
-                or not isinstance(component.get("transaction_status"), str)
-                or component["transaction_status"] == "UNKNOWN"
-                or (component["phase"] is not None and not isinstance(component["phase"], str))
-                or not isinstance(component["media_state"], str)
-                for component in status["components"].values()
+                not _valid_idle_component(name, component) for name, component in status["components"].items()
             )
         ):
             raise BootstrapError("updater_slot_business_status_invalid")
+        for action in _SLOT_GUARDS:
+            self._run((*command, action))
         return {
             name: {key: component[key] for key in ("transaction_status", "phase", "media_state", "recovery_required")}
             for name, component in status["components"].items()

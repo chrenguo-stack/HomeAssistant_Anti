@@ -2,10 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import socket
+import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
@@ -14,8 +19,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import n3w_t1_core_updater_bootstrap as bootstrap
-from n3w_t1_core_updater_ha_ipc import HaUsbIpcExecutor
-from n3w_t1_core_updater_ha_usb_state import HaUsbStateStore
+from n3w_t1_core_updater_common import TX_SCHEMA
+from n3w_t1_core_updater_ha_ipc import HaUsbIpcExecutor, HostOtaAdmission
+from n3w_t1_core_updater_ha_usb_state import U1, HaUsbStateStore
 from n3w_t1_core_updater_product_intent import JOURNAL_FILE, JOURNAL_SCHEMA, REQUEST_SCHEMA, ProductIntents
 from n3w_t1_core_updater_v2_common import UpdaterV2Error
 from n3w_t1_core_updater_v2_state import V2StateStore
@@ -288,3 +294,204 @@ def test_enrolled_host_with_missing_activation_fails_closed(host):
         assert V2StateStore(state).read_transaction_snapshot()[1] is None
         with pytest.raises(UpdaterV2Error, match="updater_activation_record_missing"):
             V2StateStore(state).require_idle()
+
+
+class Interrupted(BaseException):
+    pass
+
+
+@pytest.mark.parametrize(("record_name", "written_phase", "after", "remaining_phase"), [
+    (bootstrap.ACTIVATION_RECORD, "STARTING", True, "STARTING"),
+    (bootstrap.ACTIVATION_RECORD, "SWITCHING", True, "SWITCHING"),
+    (bootstrap.ACTIVATION_RECORD, "VERIFYING", True, "VERIFYING"),
+    (bootstrap.ACTIVATION_RECORD, "COMMITTING", True, "COMMITTING"),
+    (bootstrap.INSTALLED_RECORD, "0.2.0", False, "COMMITTING"),
+    (bootstrap.INSTALLED_RECORD, "0.2.0", True, "COMMITTING"),
+    (bootstrap.ACTIVATION_RECORD, "COMMITTED", False, "COMMITTING"),
+    (bootstrap.ACTIVATION_RECORD, "COMMITTED", True, "COMMITTED"),
+])
+def test_reboot_reconciles_each_switch_boundary(
+    ready_switch, tmp_path, monkeypatch, record_name, written_phase, after, remaining_phase,
+):
+    state, releases, previous, candidate, activation, trial = ready_switch
+    runtime = IsolatedRuntime(state, releases, previous)
+    write = bootstrap._write_record
+
+    def interrupt(root, directory, name, record):
+        is_boundary = name == record_name and record.get("phase", record.get("updater_version")) == written_phase
+        if is_boundary and not after:
+            raise Interrupted
+        write(root, directory, name, record)
+        if is_boundary:
+            raise Interrupted
+
+    with monkeypatch.context() as context:
+        context.setattr(bootstrap, "_write_record", interrupt)
+        with pytest.raises(Interrupted):
+            bootstrap.activate_trial(state, releases, runtime, host_root=tmp_path)
+
+    assert json.loads(activation.read_bytes())["phase"] == remaining_phase
+    changed_boot = "f" * 64
+    assert trial["transaction"]["boot_sha256"] != changed_boot
+    monkeypatch.setattr(bootstrap, "_boot_sha256", lambda: changed_boot)
+    retry = IsolatedRuntime(state, releases, previous)
+    committed = remaining_phase == "COMMITTED"
+    outcome = "COMMITTED" if committed else "ROLLED_BACK"
+    selected = candidate if committed else previous
+    assert bootstrap.select_updater(state, releases, ipc=True) == (
+        selected, "COMMITTED" if committed else "RESTORING",
+    )
+    assert bootstrap.resume_recovery(state, releases, retry) == {"phase": outcome, "recovery_required": False}
+    assert retry.restarts == ([] if committed else [previous])
+    terminal_bytes = activation.read_bytes()
+    assert bootstrap.resume_recovery(state, releases, retry, force=True)["phase"] == outcome
+    assert activation.read_bytes() == terminal_bytes
+    installed = json.loads((state / bootstrap.INSTALLED_RECORD).read_bytes())
+    assert installed["updater_version"] == ("0.2.0" if committed else "0.1.0")
+    assert installed["highest_accepted_version"] == "0.2.0"
+    with pytest.raises(bootstrap.BootstrapError, match="updater_trial_not_armed"):
+        bootstrap.activate_trial(state, releases, retry, host_root=tmp_path)
+
+
+@pytest.mark.parametrize("phase", ["COMMITTED", "ROLLED_BACK"])
+def test_terminal_rename_requires_directory_sync_before_success(ready_switch, tmp_path, monkeypatch, phase):
+    state, releases, previous, candidate, activation, _ = ready_switch
+    runtime = IsolatedRuntime(state, releases, previous)
+    sync = os.fsync
+
+    def fail_terminal_sync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode) and json.loads(activation.read_bytes())["phase"] == phase:
+            raise OSError("fixture directory sync failed after rename")
+        sync(fd)
+
+    with monkeypatch.context() as context:
+        context.setattr(bootstrap.os, "fsync", fail_terminal_sync)
+        with pytest.raises(OSError, match="fixture directory sync failed"):
+            if phase == "COMMITTED":
+                bootstrap.activate_trial(state, releases, runtime, host_root=tmp_path)
+            else:
+                bootstrap.resume_recovery(state, releases, runtime, force=True)
+        assert json.loads(activation.read_bytes())["phase"] == phase
+        with pytest.raises(OSError, match="fixture directory sync failed"):
+            bootstrap.resume_recovery(state, releases, runtime, force=True)
+        with V2StateStore(state).lock():
+            with pytest.raises(UpdaterV2Error, match="updater_activation_unavailable"):
+                V2StateStore(state).require_idle()
+
+    restarts = runtime.restarts.copy()
+    assert bootstrap.resume_recovery(state, releases, runtime, force=True)["phase"] == phase
+    assert runtime.restarts == restarts == ([candidate] if phase == "COMMITTED" else [previous])
+    with V2StateStore(state).lock():
+        V2StateStore(state).require_idle()
+
+
+@pytest.mark.parametrize("outcome", ["COMMITTED", "ROLLED_BACK"])
+def test_old_manager_terminal_survives_and_only_one_new_ha_prepare_is_admitted(ready_switch, tmp_path, outcome):
+    state, releases, previous, _, _, _ = ready_switch
+    store = V2StateStore(state)
+    write_record(store.legacy_path, {"schema": TX_SCHEMA, "status": "ROLLED_BACK", "phase": "ROLLBACK_COMPLETE"})
+    legacy = store.legacy_path.read_bytes()
+    release = "homeassistant-2026.10.4"
+    resolve_calls = []
+
+    def resolve(identity):
+        resolve_calls.append(identity)
+        return HostOtaAdmission(
+            release_identity=release, current_image_ref="local/n3w-homeassistant:2026.10.0-0c73235a",
+            current_image_identity={"digest": "old"},
+            target_manifest_identity={"release_identity": release, "manifest_sha256": "b" * 64},
+            target_image_ref="local/n3w-homeassistant:2026.10.4-5881590f",
+            target_archive_sha256="a" * 64, target_archive_size=835309535,
+        )
+
+    ha = HaUsbStateStore(state)
+    executor = HaUsbIpcExecutor(store=ha, admission_resolver=SimpleNamespace(resolve_homeassistant_release=resolve))
+    with pytest.raises(UpdaterV2Error, match="updater_maintenance_active"):
+        executor.submit("PREPARE", release)
+    assert resolve_calls == []
+    runtime = IsolatedRuntime(state, releases, previous, fault="candidate_start" if outcome == "ROLLED_BACK" else None)
+    assert bootstrap.activate_trial(state, releases, runtime, host_root=tmp_path)["phase"] == outcome
+    assert executor.submit("PREPARE", release)["phase"] == "PREPARE_REQUESTED"
+    prepared = ha.read()
+    assert prepared["phase"] == U1 and prepared["authorization_claimed"] is False
+    with pytest.raises(UpdaterV2Error, match="ha_usb_transaction_active"):
+        executor.submit("PREPARE", release)
+    assert ha.read() == prepared and store.legacy_path.read_bytes() == legacy
+
+
+@pytest.mark.parametrize("fault", [None, "missing_active", "malformed", "wrong_status", "missing_phase", "active"])
+def test_self_check_requires_complete_idle_product_status(tmp_path, monkeypatch, fault):
+    component = {"transaction_status": "IDLE", "phase": None, "media_state": "NOT_APPLICABLE", "recovery_required": False}
+    status = {
+        "schema": "gh.n3w-t1-ota-status/1", "transaction_state_available": True, "active_component": None,
+        "components": {name: component.copy() for name in ("manager", "homeassistant", "broker")},
+    }
+    if fault == "missing_active":
+        del status["active_component"]
+    elif fault == "wrong_status":
+        status["components"]["broker"]["transaction_status"] = "PREPARING"
+    elif fault == "missing_phase":
+        status["components"]["manager"]["transaction_status"] = "COMMITTED"
+    elif fault == "active":
+        status["active_component"] = "manager"
+    actions = []
+
+    def run(command):
+        action = command[-1]
+        actions.append(action)
+        return {
+            "--manager-recovery-capability": b"MANAGER_RECOVERY_GUARD_V2",
+            "--manager-target-acceptance-capability": b"MANAGER_TARGET_ACCEPTANCE_V1",
+            "--product-status": b'{"schema":' if fault == "malformed" else json.dumps(status).encode(),
+        }.get(action, b"")
+
+    runtime = bootstrap.HostRuntime()
+    monkeypatch.setattr(runtime, "_run", run)
+    if fault is None:
+        assert runtime.verify_slot(tmp_path / "ha-recovery.pyz") == status["components"]
+        assert actions[-3:] == list(bootstrap._SLOT_GUARDS)
+    else:
+        with pytest.raises(bootstrap.BootstrapError, match="updater_slot_business_status_invalid"):
+            runtime.verify_slot(tmp_path / "ha-recovery.pyz")
+        assert set(actions).isdisjoint(bootstrap._SLOT_GUARDS)
+
+
+@pytest.mark.parametrize(("phase", "progress", "message", "valid"), [
+    ("DISCOVERED", None, None, True),
+    ("COMMITTED", None, None, True),
+    ("ROLLED_BACK", None, "ha_usb_install_revalidation_failed", True),
+    ("READY_TO_INSTALL", None, None, False),
+    ("ERROR", None, None, False),
+    ("UNKNOWN_PHASE", None, None, False),
+    ("COMMITTED", True, None, False),
+    ("ROLLED_BACK", None, "malformed code", False),
+])
+def test_legacy_ipc_only_accepts_idle_or_terminal_replies(tmp_path, monkeypatch, phase, progress, message, valid):
+    path = tmp_path / "ipc.sock"
+    monkeypatch.setattr(bootstrap, "IPC_SOCKET", path)
+    monkeypatch.setattr(bootstrap, "MANAGER_UID", os.geteuid())
+    response = {
+        "schema": "gh.n3w-t1-ha-ota-ipc-response/1", "accepted": True, "code": "status",
+        "phase": phase, "progress_percent": progress, "error_code": message,
+    }
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(path))
+        listener.listen()
+
+        def serve():
+            with listener.accept()[0] as client:
+                with client.makefile("rb") as request:
+                    json.loads(request.read())
+                client.sendall(json.dumps(response).encode() + b"\n")
+
+        server = threading.Thread(target=serve)
+        server.start()
+        try:
+            if valid:
+                bootstrap._read_ipc_status()
+            else:
+                with pytest.raises(bootstrap.BootstrapError, match="updater_ipc_status_invalid"):
+                    bootstrap._read_ipc_status()
+        finally:
+            server.join(timeout=3)
+            assert not server.is_alive()
