@@ -92,6 +92,7 @@ MODULES = (
     "n3w_t1_core_updater_broker_acceptance",
     "n3w_t1_core_updater_broker_backup",
     "n3w_t1_core_updater_broker_state",
+    "n3w_t1_core_updater_bootstrap",
     "n3w_t1_core_updater_common",
     "n3w_t1_core_updater_components",
     "n3w_t1_core_updater_ha_acceptance",
@@ -829,22 +830,24 @@ def install(package: Path, expected: str, *, root: Path = Path("/"), systemctl=_
 def bundle_main() -> int:
     action = sys.argv[1:2]
     if action == ["check-updater-release"]:
-        from n3w_t1_core_updater_self_update import verify_local_updater_release
+        from n3w_t1_core_updater_self_update import check_updater_release
         from n3w_t1_core_updater_v2_common import safe_error_code
 
         parser = argparse.ArgumentParser(prog="ha-recovery.pyz check-updater-release")
         parser.add_argument("--package", type=Path, required=True)
+        parser.add_argument("--require-idle", action="store_true")
         args = parser.parse_args(sys.argv[2:])
         if os.geteuid() != 0:
             parser.error("this command requires root")
         try:
-            release = verify_local_updater_release(
+            result = check_updater_release(
                 args.package, state_root=STATE_ROOT_V2, installed_pyz=Path(RECOVERY_ARCHIVE),
+                require_idle=args.require_idle,
             )
         except UpdaterV2Error as error:
             print(json.dumps({"status": "REJECTED", "reason": safe_error_code(error)}, sort_keys=True))
             return 1
-        print(json.dumps(release.public(), sort_keys=True))
+        print(json.dumps(result, sort_keys=True))
         return 0
     if action == ["product-update"]:
         from n3w_t1_core_updater_product_entry import cli

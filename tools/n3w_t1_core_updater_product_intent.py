@@ -234,6 +234,7 @@ class ProductIntents:
             if local_compatibility_sha256(stage, target) != release.compatibility_sha256:
                 raise UpdaterV2Error("signed_release_compatibility_unverified")
             with self.store.lock():
+                self.store.require_updater_idle()
                 if self.pending() or self.store.read_transaction_snapshot()[1] is not None:
                     return False
                 if self._approval(component)[1] != digest:
@@ -386,6 +387,7 @@ class ProductIntents:
             previous = journal["offers"].get(key)
             if document["action"] == "UPGRADE" and previous is not None and previous["action"] == "UPGRADE":
                 return {"schema": RESPONSE_SCHEMA, "accepted": True}
+            self.store.require_updater_idle()
             offer = self._offer(document["component"])
             _, owner = self.store.read_transaction_snapshot()
             if offer.offer_id != document["offer_id"] or self._next(offer, journal, owner) != document["action"]:
@@ -569,6 +571,7 @@ class ProductIntents:
             except BlockingIOError:
                 return "NO_PENDING_RECOVERY"
             with self.store.lock():
+                self.store.require_updater_idle()
                 journal = self._journal()
                 key = journal["active"]
                 owner = self.store.read_transaction_snapshot()[1]

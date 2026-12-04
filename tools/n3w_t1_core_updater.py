@@ -51,6 +51,7 @@ def parser() -> argparse.ArgumentParser:
     release_check.add_argument("--cache-directory", type=Path, required=True)
     release_check.add_argument("--image-tar", type=Path, required=True)
     updater_check = sub.add_parser("check-updater-release", help="verify a local signed Updater package")
+    updater_check.add_argument("--require-idle", action="store_true")
     updater_archive = sub.add_parser("archive-updater-release", help="archive verified Updater release metadata")
     for updater_release in (updater_check, updater_archive):
         updater_release.add_argument("--package", type=Path, required=True)
@@ -94,16 +95,22 @@ def _target_schema(path: Path) -> str | None:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if args.command in ("check-updater-release", "archive-updater-release"):
-        from n3w_t1_core_updater_self_update import archive_verified_updater_release, verify_local_updater_release
+        from n3w_t1_core_updater_self_update import (
+            archive_verified_updater_release, check_updater_release, verify_local_updater_release,
+        )
 
         try:
-            release = verify_local_updater_release(
-                args.package, state_root=args.state_root, installed_pyz=args.installed_pyz,
-            )
-            result = release.public()
-            if args.command == "archive-updater-release":
+            if args.command == "check-updater-release":
+                result = check_updater_release(
+                    args.package, state_root=args.state_root, installed_pyz=args.installed_pyz,
+                    require_idle=args.require_idle,
+                )
+            else:
+                release = verify_local_updater_release(
+                    args.package, state_root=args.state_root, installed_pyz=args.installed_pyz,
+                )
                 archive_verified_updater_release(release, args.archive_root)
-                result["archived"] = True
+                result = {**release.public(), "archived": True}
         except (OSError, UpdaterV2Error) as error:
             print(json.dumps({"status": "REJECTED", "reason": safe_reason(error)}, sort_keys=True))
             return 1

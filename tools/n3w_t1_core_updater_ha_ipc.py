@@ -393,7 +393,9 @@ class HaUsbIpcExecutor:
         from n3w_t1_core_updater_product_intent import ProductIntents
 
         with self.store.lock():
-            if ProductIntents(V2StateStore(self.store.root)).pending():
+            shared_store = V2StateStore(self.store.root)
+            shared_store.require_updater_idle()
+            if ProductIntents(shared_store).pending():
                 raise UpdaterV2Error("product_intent_pending")
             admission = self.check_release(release_identity)
             if action == "PREPARE":

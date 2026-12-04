@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import n3w_t1_core_updater_ha_recovery_deploy as deploy
 import n3w_t1_core_updater_self_update as update
 from n3w_t1_core_updater import main
+from n3w_t1_core_updater_product_intent import JOURNAL_FILE, JOURNAL_SCHEMA
 from n3w_t1_core_updater_release_contract import TRUST_SCHEMA as COMPONENT_TRUST_SCHEMA
 from n3w_t1_core_updater_v2_common import UpdaterV2Error, canonical, sha256_bytes
 from test_n3w_t1_core_updater_release_contract import make_signer
@@ -136,9 +137,27 @@ def test_built_pyz_contains_host_verification_entry(recovery):
         (sys.executable, "-I", str(recovery / deploy.ARCHIVE), "check-updater-release", "--help"), text=True,
     )
     assert "--package" in result
+    assert "--require-idle" in result
     assert "--state-root" not in result
     with zipfile.ZipFile(recovery / deploy.ARCHIVE) as archive:
         assert "n3w_t1_core_updater_self_update.py" in archive.namelist()
+
+
+def test_cli_preflight_checks_queue_without_claiming_authority(offer, capsys):
+    args = cli_args("check-updater-release", offer) + ["--require-idle"]
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["maintenance_idle"]
+    offer_id = "manager:" + "f" * 64
+    journal = offer.state / JOURNAL_FILE
+    put(journal, {
+        "schema": JOURNAL_SCHEMA,
+        "active": offer_id,
+        "offers": {offer_id: {"digest": "f" * 64, "action": "UPGRADE", "state": "QUEUED", "transaction": None}},
+    })
+    before = journal.read_bytes()
+    assert main(args) == 1
+    assert json.loads(capsys.readouterr().out) == {"status": "REJECTED", "reason": "product_intent_pending"}
+    assert journal.read_bytes() == before
 
 
 @pytest.mark.parametrize(

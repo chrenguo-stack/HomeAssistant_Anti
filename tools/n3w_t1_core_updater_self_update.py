@@ -228,6 +228,22 @@ def verify_local_updater_release(
     )
 
 
+def check_updater_release(
+    package: Path, *, state_root: Path, installed_pyz: Path, require_idle: bool = False,
+) -> dict:
+    if not require_idle:
+        return verify_local_updater_release(package, state_root=state_root, installed_pyz=installed_pyz).public()
+
+    from n3w_t1_core_updater_v2_state import V2StateStore
+
+    require_private_release_directory(state_root)
+    store = V2StateStore(state_root)
+    with store.lock():
+        store.require_idle_for_updater()
+        release = verify_local_updater_release(package, state_root=state_root, installed_pyz=installed_pyz)
+    return {**release.public(), "maintenance_idle": True}
+
+
 def archive_verified_updater_release(release: VerifiedUpdaterRelease, archive_root: Path) -> Path:
     """Publish the signed metadata once, or confirm a byte-identical retry."""
     from n3w_t1_core_updater_ha_recovery_deploy import _publish, _sync_directory

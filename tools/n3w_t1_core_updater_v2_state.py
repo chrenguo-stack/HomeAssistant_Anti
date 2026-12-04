@@ -253,10 +253,37 @@ class V2StateStore:
         self, *, allow_active: str | None = None, active_reason: str | None = None,
     ) -> dict[str, dict[str, Any] | None]:
         """Validate all four ledgers before claiming a new or replaceable transaction."""
+        self.require_updater_idle()
         records, active = self._ledger_snapshot()
         if active is not None and active != allow_active:
             raise UpdaterV2Error(active_reason or _ACTIVE_REASONS[active])
         return records
+
+    def require_updater_idle(self) -> None:
+        """Reject a new business write while the host Updater has recovery responsibility."""
+        try:
+            (self.root / "updater-activation.json").lstat()
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            raise UpdaterV2Error("updater_activation_unavailable") from error
+
+        from n3w_t1_core_updater_bootstrap import BootstrapError, require_updater_idle
+
+        try:
+            require_updater_idle(self.root)
+        except BootstrapError as error:
+            raise UpdaterV2Error(str(error)) from error
+        except OSError as error:
+            raise UpdaterV2Error("updater_activation_unavailable") from error
+
+    def require_idle_for_updater(self) -> None:
+        """Check component ledgers and queued product writes under the shared host lock."""
+        from n3w_t1_core_updater_product_intent import ProductIntents
+
+        self.require_idle()
+        if ProductIntents(self).pending():
+            raise UpdaterV2Error("product_intent_pending")
 
     def read_transaction_snapshot(self) -> tuple[dict[str, dict[str, Any] | None], str | None]:
         """Read validated ledgers while an installer or recovery worker holds the writer lock."""
