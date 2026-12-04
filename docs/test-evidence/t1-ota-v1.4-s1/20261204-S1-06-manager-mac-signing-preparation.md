@@ -15,3 +15,18 @@ Mac 入口要求 Python 3.12、OpenSSL 3、原始 GitHub Actions ZIP 和签名�
 操作员回执确认正式公钥与真实 Manager 工件 ZIP、清单、TAR 通过校验。签名工具随后在读取本地信任输入时因临时目录以 `/var/folders/…` 的别名传入而返回 `ha_ota_ipc_release_input_unavailable`，停在私钥签名之前。现场回执为 `EV-20261204-006`。
 
 Mac 入口在创建临时目录后解析真实路径。隔离回归将临时目录设置为符号链接，修复前复现同一拒绝，修复后沿用原输入读取器读取信任文件和发布清单。现有签包回归继续验签、验证镜像和拒绝错误输入。修复证据 `EV-20261204-007`，Mac 正式签包待复验。
+
+## 正式 Mac 签包回执
+
+修复后的入口在 Mac 上返回 `MANAGER_ZIP_MANIFEST_TAR=OK` 和 `HOST_OTA_CHANNEL_SIGNED`。正式产物为 `/host/s1-06-test/` 序号 `5` 的 Manager 组合 `0.0.6`。到期时间 `2026-12-05 10:52:34`（新加坡时间）。证据 `EV-20261204-008`。
+
+| 绑定项 | 实测或复算值 |
+| --- | --- |
+| 索引 SHA-256 | `2bfd12ee85f7e361516c80ac9dfbce7b6fda4becdeff2080c636847ba1436a85` |
+| 发布清单 SHA-256 | `8fa38363cc0f905af9b9c3dbc5ffd21950ded55b8d8839cbe18696d454db6d19` |
+| 目标 release ID | `9368976c0ff9692e63859f365d2bde3782c29700e03f1b295bbda6b6aff2e29d` |
+| 镜像相对路径 | `manager-051ee767a901/image.tar` |
+| 镜像 TAR SHA-256 | `a1f74c7c21bec398fa63493182d61321f1548381d803fc7d3884a641fd7e24d8` |
+| 公钥 DER SHA-256 | `a81ab2c446f9fd160c090f97e3c08af88e85e25d8302d29351c978facdfbb425` |
+
+根据固定候选材料和回执的到期时间重建规范 JSON，独立复算的索引与发布清单摘要均匹配。签名及精确 TAR 由签包工具在 Mac 端验证。下一步是上传四个候选文件，最后发布索引和索引签名，随后从备用 T1 重新获取并校验发布。备用 T1 信任登记、自动准备和 HA 安装待现场验收。
