@@ -38,4 +38,33 @@ PRODUCTION_AUTHORITY=false
 - 本机工程验证只使用实验密钥，迁移与签名试运行的现场授权分别办理。恢复执行器、ZIP、清单和外层传输摘要均需在 Mac 校验；获准后在现有 SSH 会话对同一备用 T1 执行。现场采样需重新绑定设备、R2、12 个文件和空闲状态。UOTA-07 继续等待 UOTA-06 实际验收。
 
 
-`TEST_EVIDENCE_IDS=EV-20261205-016,EV-20261205-017,EV-20261205-018,EV-20261205-019`
+
+## GitHub 原件与 Mac 校验
+
+源提交 `4b5516badb86a8dfd9760b2f2b7a081809d26f6d` 的 GitHub 构建作业重新构建两次，发布原始外层 ZIP 工件 `15869916613`。下载原件长度为 409,971 字节，外层和三件内部文件均经重新复算并与云端构建逐字节比对。 [构建作业](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47389947655/job/145240307458) · [原始工件](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47389947655/artifacts/15869916613)
+
+独立 GitHub Runner 完成原始 ZIP 回验、12 项配套文件复核、四个 systemd 单元的语法检查和全部 16 个断网场景。回下载证据工件 `15869289264`，原始 ZIP 长 7,555 字节，SHA-256 为 `a880a14af362b5922b1aa775c121c6449e97ad3426d24d29ad4309a163fac86b`。绑定 JSON 与云端独立读取器逐字段相同，16 条末行回执均为 `PASS`。 [独立复核作业](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47389947655/job/145240462220) · [证据原件](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47389947655/artifacts/15869289264)
+
+进入经授权的现场窗口前，在 Mac 上下载并校验。以下命令只在 Mac 写入临时目录。
+
+```bash
+(
+  set -euo pipefail
+  cd "$(mktemp -d)"
+  gh api repos/chrenguo-stack/HomeAssistant_Anti/actions/artifacts/15869916613/zip > actions-migration.zip
+  shasum -a 256 -c <<'SHA256'
+d4a9caa88b55990996a4bdcb3c22478fb1edfa8ff7471d0ba5798b71d6fe02a0  actions-migration.zip
+SHA256
+  unzip -q actions-migration.zip
+  shasum -a 256 -c <<'SHA256'
+01581b572ca1bdafa18a4ebe031e8dc7998a56ceed6dc3e2cc7567aa50fba5c9  migration.pyz
+a265568f181c7842bb0e3caceb9cfe17fdc93e1e3c0aa519941e2fe5f5008169  migration.zip
+4a2c088876255ca0e8ec740fdf97adc73399a362d97b5e2c407fce57b8632afe  manifest.json
+SHA256
+  pwd
+)
+```
+
+备用 T1 从已核验的 Mac 会话通过 SSH 接收工件。在重新比对并获准执行时，将执行器和包放在根权限控制的独立目录，使 Manager UID 可读取公开执行器。以 `/usr/bin/python3 -I` 运行执行器，按上表固定迁移清单摘要。先取得 `plan` 的现场回执，再另行绑定一次性迁移授权。后续签名试运行重新办理独立授权。
+
+`TEST_EVIDENCE_IDS=EV-20261205-016,EV-20261205-017,EV-20261205-018,EV-20261205-019,EV-20261205-020`
