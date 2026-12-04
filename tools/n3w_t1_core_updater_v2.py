@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 from n3w_t1_core_updater_a1_policy import A1Policy, LocalA1Policy
 from n3w_t1_core_updater_common import UpdaterError
 from n3w_t1_core_updater_components import adapter_for
-from n3w_t1_core_updater_manager_data import validate_manager_data
 from n3w_t1_core_updater_v2_common import (
     APPLY_CONFIRMATION_V2,
     AUTHORIZATION_ID,
@@ -697,6 +696,8 @@ class MultiComponentCoreUpdater:
     def _advance_manager_target(
         self, tx: dict[str, Any], target: ComponentTarget, *, operation: str,
     ) -> dict[str, Any]:
+        from n3w_t1_core_updater_manager_data import validate_manager_data
+
         acceptance = validate_manager_data(tx)["target_acceptance"]
         now = int(time.time())
         if acceptance["attempts"] >= acceptance["max_attempts"]:
@@ -800,7 +801,7 @@ class MultiComponentCoreUpdater:
             tx = self.store.read()
             if not self.manager_recovery_active(tx):
                 return None
-            if tx["phase"] == "VERIFYING" and "target_acceptance" in validate_manager_data(tx):
+            if tx["phase"] == "VERIFYING" and "target_acceptance" in tx["manager_data"]:
                 target = ComponentTarget.from_document(tx["target"])
                 return self._advance_manager_target(tx, target, operation="recover")
             return self._resume_manager_locked(tx, operation="recover")
@@ -1114,7 +1115,7 @@ class MultiComponentCoreUpdater:
             }:
                 raise UpdaterV2Error("recoverable_transaction_required")
             if "manager_data" in tx:
-                if tx["phase"] == "VERIFYING" and "target_acceptance" in validate_manager_data(tx):
+                if tx["phase"] == "VERIFYING" and "target_acceptance" in tx["manager_data"]:
                     return self._rollback_manager_target(
                         tx, UpdaterV2Error("manager_target_rollback_requested"), operation="rollback",
                     )
