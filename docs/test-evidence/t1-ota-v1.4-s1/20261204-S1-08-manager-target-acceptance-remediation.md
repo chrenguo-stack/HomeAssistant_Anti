@@ -38,4 +38,10 @@ PR #12 仍为开放草稿，远端 PR head 与实施分支均为 `36e44d85cee08c
 
 `S1_08_STATUS=IN_PROGRESS_MANAGER_REPAIR_EXACT_CI`。按 v1.44 达到精确候选主动检查上限并归档停点。后续收口需要两项待确认作业的终态证据，并将结论绑定到本提交及对应工件。S2 入口仍受阶段验收约束。此轮验证覆盖源码、模拟、精确包和隔离实验室。备用 T1 上安装新恢复包及实机补验、实际断电、现场签名发布和部署仍待各自验收与授权。
 
-`TEST_EVIDENCE_IDS=EV-20261204-029,EV-20261204-030,EV-20261204-031,EV-20261204-032,EV-20261204-033,EV-20261204-034`
+## 精确 CI 终态复核
+
+对 `36e44d85cee0`，全新安装载荷完成构建、上传、回下载及绑定校验。工件 `15830480620` 绑定同一提交。Manager A→B 的源码、Manager 精确包、KF-144 包均通过，冻结 Pre-U1 事务模拟有 1 项失败。该模拟对象 `ReferenceV2Host` 缺少 `manager_recovery_boot_identity()`，在进入新版 Manager 补验前触发 `AttributeError`。模拟没有完成 A→B 提交和提交后保护的断言。 [部署载荷](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492061/job/144974679161) · [Pre-U1 失败作业](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492139/job/144976797258)
+
+该轮的 Manager-only ZIP 为 `15831000593`，GitHub 元数据 SHA-256 为 `fc71ff85c5cd32ee6e74ce8da022db412df3bc6ddba5fa3469e99b6613e7bb58`。GitHub Runner 已回下载验证。云工作区使用 GitHub CLI 回下载时收到存储端点 403，保留由 GitHub Runner 使用精确 ZIP 复测的路径。S1-08 阶段出口等待 Pre-U1 通过。
+
+`TEST_EVIDENCE_IDS=EV-20261204-029,EV-20261204-030,EV-20261204-031,EV-20261204-032,EV-20261204-033,EV-20261204-034,EV-20261204-035,EV-20261204-036`
