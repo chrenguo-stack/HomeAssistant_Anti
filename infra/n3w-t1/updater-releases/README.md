@@ -157,6 +157,31 @@ UOTA-02 establishes offline verification and append-only metadata publication.
 Host enrollment, actual switching and recovery behavior use their respective
 authorization and acceptance stages.
 
+## Separate bootstrap and trial arming
+
+Build the root-managed launcher and its independent service/timer using the
+recovery builder's `--updater-bootstrap` option. This separate source-bound
+enrollment artifact uses `gh.n3w-t1-updater-bootstrap-install/1`. The trusted
+host enrollment binds the installed launcher and units in mode-0600
+`updater-bootstrap.json`. Ordinary Updater offers keep the 13 recovery files
+plus their manifest. They can stage the PYZ in a versioned slot while the
+remaining installed recovery files and systemd units must still match.
+
+When the protected business `signed-releases/trust.json` is present, Updater
+verification requires a different decoded Ed25519 key. An unreadable or
+invalid registered business policy prevents admission.
+
+`arm-updater-trial --package <directory>` uses the protected
+`updater-trial-authorization.json` policy with schema
+`gh.n3w-t1-core-updater-trial-authorization/1`, exact `manifest_sha256`,
+`predecessor_pyz_sha256`, and `expires_at_unix`. Under the shared lock the
+executor durably writes `ARMING`, advances the installed version watermark,
+and only then writes `TRIAL`. The independent `--check-updater-trial` query
+requires the exact candidate and persisted watermark. Independent recovery
+repairs the watermark and records `RESTORING` if interrupted during
+`ARMING`. Trial arming stages and records the candidate. Candidate execution,
+IPC takeover and verified terminal recovery are later steps of UOTA-03.
+
 ## HA recovery installation candidate
 
 The HA target-binding workflow builds the recovery installer from the exact checked-out

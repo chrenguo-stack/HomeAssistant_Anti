@@ -1,6 +1,6 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S2 (2026-12-04)
 
-UOTA-03 已进入实施。独立入口已在隔离新进程中验证候选缺失时运行旧版，并在恢复确认前拒绝新业务写入。完整宿主切换、IPC 接管与健康终态继续在 UOTA-03 实施。 [首段验证](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-independent-predecessor-selection.md) · [UOTA-01 冻结](N3W_T1_UPDATER_SELF_UPDATE_UOTA_01_DESIGN_20261204.md)
+UOTA-03 已验证独立底座、试运行前持久水位和密钥隔离，并接入受授权的候选试运行准备。候选执行、IPC 接管和前代健康确认继续在 UOTA-03 实施。 [验收记录](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-trial-arming-constraints.md) · [UOTA-01 v1.2 设计](N3W_T1_UPDATER_SELF_UPDATE_UOTA_01_DESIGN_20261204.md)
 
 S1-08 完成源码与限定实验室验收。最终候选 `a8fb3516e555` 的冻结 Pre-U1、HA 目标绑定、恢复 ZIP 独立复算、三服务隔离、全新安装载荷和原生 ARM64 三镜像均通过。新恢复包实机、实际断电、现场签名和部署继续各自验收。 [S1 收口](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-closure-and-S2-handoff.md)
 
@@ -11,9 +11,10 @@ S1-06（2026-12-04 出口通过）备用 T1 从真实可信 HTTPS 渠道自动�
 - Current accepted stack authority: [t1-core-stack-current.json](../../infra/n3w-t1/production/t1-core-stack-current.json), blob 07ceb3b352f21d925127caa71304cc3b29827fdb; product source 5b32e1ae82104a42f9e4e6907fe44d9172e87615; Manager local/greenhouse-manager:fresh-5b32e1ae8210; Home Assistant local/n3w-homeassistant:2026.10.0-0c73235a; Broker local/n3w-mosquitto:2.1.2-3184566d; live state APPLIED_ACCEPTED (Live upgrade accepted), HEALTHY, COMMITTED. Production authority is unchanged and not aligned to V1.4.1.
 - Historical clean reference: source 24382caae4a1f5d459297f86e8d18f10a848ca64; Manager local/greenhouse-manager:fresh-24382caae4a1; immutable history.
 - Product design authority: [T1 Core Stack OTA V1.4.1](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4.1_20261130.md), commit efd9865e34d16a748b079d99735e72054912a9e0, blob 88d1443ca95384d5277a8491c5c7d81af6e94e34. V1.4.1 supersedes V1.4 and V1.2; not merged to main.
-- Active task-chain authority: [S2 Updater Signed Self-Update Stage Execution Plan](N3W_T1_UPDATER_SIGNED_SELF_UPDATE_S2_STAGE_EXECUTION_PLAN_20261204.md), version 1.1, blob 85d3ddaf0b4c9aa71e33551b032ab979dad45244. UOTA-02 completed, UOTA-03 in progress.
+- Active task-chain authority: [S2 Updater Signed Self-Update Stage Execution Plan](N3W_T1_UPDATER_SIGNED_SELF_UPDATE_S2_STAGE_EXECUTION_PLAN_20261204.md), version 1.2, blob 962b4853f5f60d167abc129d8454763ea206ce7b. UOTA-02 completed, UOTA-03 in progress.
 - UOTA-01 design freeze `EV-20261204-047`. The archived S1 v1.44 header is historical. S2 is the current task-chain authority.
 - Closed S1 task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.44, exact blob fb565e7626a59b7e51f361fdd79d04eed58eae89.
+- UOTA-03 trial arming and three prerequisite checks verified. [Evidence EV-20261204-052](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-trial-arming-constraints.md)
 - UOTA-03 predecessor selection and admission verified. [Evidence EV-20261204-048 and EV-20261204-049](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-independent-predecessor-selection.md)
 - Latest completed task: S2 / UOTA-02, signed package and local trust. [Evidence EV-20261204-046](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-02-signed-package-and-local-trust.md)
 - UOTA-01 completed the source and lab baseline. [Evidence EV-20261204-044 and EV-20261204-045](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-01-entry-and-baseline.md)

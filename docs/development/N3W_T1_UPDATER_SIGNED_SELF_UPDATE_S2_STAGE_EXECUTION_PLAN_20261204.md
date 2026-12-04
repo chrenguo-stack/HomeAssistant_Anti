@@ -4,7 +4,7 @@
 
 ~~~text
 PLAN_ID=N3W_T1_UPDATER_SIGNED_SELF_UPDATE_S2
-PLAN_VERSION=1.1
+PLAN_VERSION=1.2
 PLAN_STATUS=ACTIVE
 LONG_TERM_GOAL=安全交付可恢复的 T1 单组件 OTA
 STAGE_GOAL=交付可验签、可自检、可恢复前代的独立 Updater 维护事务
@@ -36,7 +36,7 @@ GOAL=绑定 S1 精确候选、恢复包和已知宿主接口，冻结 S2 任务�
 PRECONDITIONS=S1-08 源码与实验室收口已归档
 ACTIONS=只读复核 PR/分支、源树、工件、签名、互斥、账本、systemd 和恢复路径；复核现有安装器的保护及可复用原语；建立本计划和状态坐标
 EXIT_CRITERIA=计划和状态对齐；精确基线、可复用逻辑和源码差距有证据；宿主实际装载和验收债务可追溯
-EVIDENCE=UOTA-01 进场复核、基线测试和 v1.1 架构冻结台账
+EVIDENCE=UOTA-01 进场复核、基线测试和 v1.2 架构冻结台账
 NEXT_TASK=UOTA-02
 STOP_BOUNDARY=本任务只读核对源码及本地隔离测试，产品源码和实机运行状态无写入
 ~~~
@@ -59,7 +59,7 @@ STOP_BOUNDARY=实验测试签名仅在隔离环境使用，正式签名及安装
 ~~~text
 TASK_ID=UOTA-03
 GOAL=由一个独立维护事务切换 Updater，并保住可验证和可启动的前代
-PRECONDITIONS=UOTA-01 架构冻结已归档，UOTA-02 签名包和本地验证成立
+PRECONDITIONS=UOTA-01 架构冻结已归档，UOTA-02 签名包和本地验证成立；试运行接通前证明独立底座、同公钥拒绝及水位已持久化
 ACTIONS=集成共享互斥和持久维护责任；在候选启用前自检；以可恢复的持久顺序切换；核对真实装载与状态后提交；失败由可靠恢复入口启用并验证前代
 EXIT_CRITERIA=活跃事务和坏账本 fail closed；一次授权只执行一个切换；候选启动前失败、启动失败及提交前中断可恢复；前代健康确认后才解除恢复责任；业务账本不被清除或误报
 EVIDENCE=共享互斥、进程交接、前代保留、启动和回退单元/隔离证据

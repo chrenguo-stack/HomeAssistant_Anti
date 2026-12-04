@@ -1,6 +1,6 @@
 # UOTA-01 · Updater 切换与回退设计冻结
 
-2026-12-04（新加坡时间）。本设计绑定 UOTA-02 实施 `00131963eed4c50daa5af2a6ceca9e81c18cb106` 与验收 `EV-20261204-046`。S2 v1.1 保留 UOTA-01 至 UOTA-07 的顺序。 [验收基线](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-02-signed-package-and-local-trust.md) · [S2 主计划](N3W_T1_UPDATER_SIGNED_SELF_UPDATE_S2_STAGE_EXECUTION_PLAN_20261204.md)
+2026-12-04（新加坡时间）。本设计绑定 UOTA-02 实施 `00131963eed4c50daa5af2a6ceca9e81c18cb106` 与验收 `EV-20261204-046`。S2 v1.2 保留 UOTA-01 至 UOTA-07 的顺序。 [验收基线](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-02-signed-package-and-local-trust.md) · [S2 主计划](N3W_T1_UPDATER_SIGNED_SELF_UPDATE_S2_STAGE_EXECUTION_PLAN_20261204.md)
 
 ## 启动入口与首次迁移
 
@@ -17,6 +17,14 @@
 | 试运行与提交 | 独立入口运行候选自检，候选自身只能提供证据。正式启用前核对候选字节、版本、能力及旧账本兼容。若试运行期间重启、超时或明确失败，独立恢复入口选择前代。实际运行身份、IPC、启动及恢复验证全部通过后，由授权宿主在锁内提交。前代仍保留。版本高水位与一次性授权跨失败和回退保留，因为两者分别负责阻止版本重放及重复执行。 |
 | 写入与 IPC | 首轮普通自更新只切换槽位内 PYZ。恢复包中的四个业务配套文件和已有八个 systemd 文件必须匹配当前安装字节；稳定启动器及其单元的首次迁移另行绑定。首次安装独立单元后才执行 `daemon-reload`。候选试运行和前代恢复均需核对 IPC 服务实际启动的 PYZ 和只读状态回执。IPC 重启失败保持恢复责任。 |
 | 独立密钥与旧协议 | 首轮由宿主运维 CLI 消费本地离线包，授权单独绑定本次候选和前代。Updater 签名使用独立密钥，登记时核对其指纹与业务 OTA 签名域不同。保留旧 HA 签名的严格能力集合与已验证样本。Updater 自更新能力采用单独声明，业务写入口继续使用原协议和本次实际装载的兼容约束。 |
+
+## UOTA-03 试运行的三项准入条件
+
+| 条件 | 判据 |
+| --- | --- |
+| 独立底座 | 启动器和新增恢复 service/timer 从同一精确源码另行打包，采用 `gh.n3w-t1-updater-bootstrap-install/1`。已安装底座由受保护的 `updater-bootstrap.json` 绑定三件实际文件摘要。普通 `recovery.zip` 保持 13 个 payload 加清单，加入独立单元会被原成员白名单拒绝。准入只暂存版本槽位的 PYZ，原八个 systemd 文件和四个业务配套文件要求字节一致。 |
+| 水位先于试运行 | 在宿主共享锁下完成验签、空闲、授权与槽位核对后，原子持久化 `ARMING` 与候选、前代及授权绑定。随后原子提升 `updater-installed.json` 的 `highest_accepted_version`，保留原已安装版本和摘要，最后持久化 `TRIAL`。只有当前开机身份、试运行期限、目标字节和已落盘水位都匹配时，独立入口才报告候选具备启动资格。重启读到 `ARMING` 时先补齐水位，再进入 `RESTORING`。恢复与回退继续保留水位。 |
+| 独立公钥 | 宿主现有 `signed-releases/trust.json` 时，准入读取受保护的业务信任并比较解码后的 Ed25519 DER 公钥。与 `updater-trust.json` 相同或业务信任存在但不可验证时拒绝。Updater 试运行仍须有独立的、限时且绑定签名清单和前代 PYZ 的本地授权。 |
 
 ## 先验证的故障场景
 
