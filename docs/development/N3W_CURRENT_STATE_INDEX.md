@@ -1,6 +1,6 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S1 (2026-11-30)
 
-S1-08 的 Manager 新版补验在 `36e44d85cee0` 已通过源码回归、HA 目标绑定、恢复 ZIP 独立复算、原生 ARM64 三镜像和三服务隔离 CI。随后全新安装载荷通过，Manager A→B 的冻结 Pre-U1 模拟缺少宿主开机身份接口。新候选 `a8fb3516e555` 补齐模拟接口，本地定向回归通过，S2 入口等待新候选精确 CI 与 S1-08 验收。 [修复与重验](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-manager-target-acceptance-remediation.md) [阶段验收与复现](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-stage-acceptance.md)
+S1-08 候选 `a8fb3516e555` 的 Manager 冻结 Pre-U1 精确模拟已通过。新候选同提交 HA 目标绑定、恢复 ZIP 独立复算、三服务隔离以及全新安装载荷均通过。第三次主动检查时同提交原生 ARM64 三镜像仍在运行。阶段出口仍待该作业终态，下一阶段指向 S2。 [修复与重验](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-manager-target-acceptance-remediation.md) [阶段验收与复现](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-stage-acceptance.md)
 
 S1-07 已完成当时的独立复核、精确构建、隔离回归和四份 Actions 原始 ZIP 的逐字节复算，验收范围见原件归档。 [候选与证据绑定](../test-evidence/t1-ota-v1.4-s1/20261204-S1-07-exact-candidate-and-lab.md)
 

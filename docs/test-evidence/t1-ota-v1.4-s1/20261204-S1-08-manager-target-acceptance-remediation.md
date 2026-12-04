@@ -52,4 +52,14 @@ PR #12 仍为开放草稿，远端 PR head 与实施分支均为 `36e44d85cee08c
 
 从新提交本地构建恢复包，13 个 payload 字节与 `36e44d85cee0` 相同。manifest 仅 `source_head` 字段更新。新 manifest SHA-256 `c6a82fd15cd676d5c688e8deb4c7b4abe04dbb4e9396cd25bb2a108bc1ae43b3`，PYZ SHA-256 `3130d35a65675e64b4d946ea11ecfc443a67425bfc96ac4ceb655906abfdb4d2`，能力查询返回 `MANAGER_TARGET_ACCEPTANCE_V1`。
 
-`TEST_EVIDENCE_IDS=EV-20261204-029,EV-20261204-030,EV-20261204-031,EV-20261204-032,EV-20261204-033,EV-20261204-034,EV-20261204-035,EV-20261204-036,EV-20261204-037`
+## 新候选精确工件和关门复核
+
+- Manager A→B 的源码、Manager 精确包、KF-144 精确包和冻结 Pre-U1 四个 CI 作业均通过。同一 run 下载 Manager-only ZIP `15830168737`，执行冻结的事务模拟并通过。该 ZIP 的 GitHub 元数据 SHA-256 为 `8f57243168f2d0c4861352e195e284875b862a53886081ab513d5e8501edd7c4`，包的回下载验证与冻结模拟均在 GitHub Runner 完成。 [Manager 包校验](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47316242526/job/144984764196) · [Pre-U1 模拟](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47316242526/job/144985561395)
+- HA 精确目标绑定与三服务 MQTT 隔离在 `a8fb3516e555` 通过。通过连接器独立取回恢复 ZIP `15831571077`，182,512 字节，原始 SHA-256 为 `8fb5dc05a8e7fce473d4215d33e04e9a7976bd4342768860244e1385b55a4811`。成员集合、CRC、清单和 13 个 payload 的哈希通过，清单及文件逐字节匹配本地精确构建。独立 HA 精确工件工作流的 `exact-artifact` 作业跳过，冻结工件由同提交的 `exact-binding` 覆盖。 [HA 精确绑定](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47316242347/job/144984539092) · [恢复 ZIP](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47316242347/artifacts/15831571077) · [三服务隔离](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47316242336/job/144983928877)
+
+- 全新安装载荷 CI 完成构建、上传、回下载和绑定校验。工件 `15831711871` 的 GitHub 元数据 SHA-256 为 `4bf46cbe26823fa1fec664a966576436f28d6fdbbb7fcbd729db80f1f4721902`。当前权威、安全扫描、快速源码与精确 CI 合同、部署门禁均通过。 [部署载荷](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47316242353/job/144983930145)
+- 2026-12-04 18:36（新加坡时间）第三次主动检查，尚待本轮原生 ARM64 三镜像与工件校验的终态。未观察到同 head CI 失败。M2 节点板卡实验室属于其他验收范围。 [原生 ARM64](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47316242438)
+
+`S1_08_STATUS=IN_PROGRESS_MANAGER_REPAIR_EXACT_CI`。Pre-U1 阻断已解除，S1-08 出口仍等待新候选原生 ARM64 精确作业的终态证据。S2 仍为下一阶段。备用 T1 新恢复包安装、真机补验及实际断电场景、签名发布和现场部署各自保留验收与授权门禁。
+
+`TEST_EVIDENCE_IDS=EV-20261204-029,EV-20261204-030,EV-20261204-031,EV-20261204-032,EV-20261204-033,EV-20261204-034,EV-20261204-035,EV-20261204-036,EV-20261204-037,EV-20261204-038,EV-20261204-039,EV-20261204-040`

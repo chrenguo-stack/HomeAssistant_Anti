@@ -3,11 +3,11 @@
 - 精确候选 `051ee767a901` 上，Manager 新版运行时首次 A1 取证发生临时读取错误。Generic V2 的异常路径立即停服、恢复并启动前代；对照正常提交。
 - V1.4.1 §5.2 的要求是新版暂缺必检证据时保留新版运行及恢复点，在同一事务内按持久预算补验。前代健康持续补验维持独立，补验期间保持既有事务和授权约束。原候选的该问题阻塞了 S1 阶段验收。 [复现与验收 EV-20261204-028](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-stage-acceptance.md)
 
-- 修复候选 `36e44d85cee0` 的回归护栏覆盖暂缺证据继续运行、跨进程沿用预算、补验通过只提交一次、明确故障和耗尽预算后受控恢复。新恢复 ZIP 已独立复算。Manager A→B 与全新安装载荷 CI 按检查上限留待终态，实机验证仍待单独验收。 [修复与重验 EV-20261204-032～034](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-manager-target-acceptance-remediation.md)
+- 修复候选 `36e44d85cee0` 的回归护栏覆盖暂缺证据继续运行、跨进程沿用预算、补验通过只提交一次、明确故障和耗尽预算后受控恢复。新恢复 ZIP 已独立复算。后续候选 `a8fb3516e555` 的 Manager A→B 与全新安装载荷 CI 已通过，同提交原生 ARM64 仍待终态，实机验证仍待单独验收。 [修复与重验 EV-20261204-032～034](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-manager-target-acceptance-remediation.md)
 
-### 2026-12-04 — 冻结 Pre-U1 Manager 模拟缺少宿主开机身份接口（OPEN）
+### 2026-12-04 — 冻结 Pre-U1 Manager 模拟缺少宿主开机身份接口（精确模拟已通过）
 
-- 候选 `36e44d85cee0` 的 Manager A→B 精确包通过校验，冻结模拟在新版验收采集宿主开机身份时触发 `AttributeError`。修复模拟应保留原冻结清单、归档哈希与事务保护断言。 [EV-20261204-036](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-manager-target-acceptance-remediation.md#精确-ci-终态复核)
+- 候选 `36e44d85cee0` 的 Manager A→B 精确包通过校验，冻结模拟在新版验收采集宿主开机身份时触发 `AttributeError`。候选 `a8fb3516e555` 修复模拟宿主，保留冻结清单、归档哈希与事务保护断言，并验证首次验收持久化。GitHub 用同一流水线下载的精确包通过冻结模拟。 [EV-20261204-036、038](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-manager-target-acceptance-remediation.md#精确-ci-终态复核)
 
 ### 2026-12-04 — S1-07 云环境工件下载与隔离试验条件（OPEN）
 

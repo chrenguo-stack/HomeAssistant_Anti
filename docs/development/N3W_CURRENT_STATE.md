@@ -1,6 +1,6 @@
 ## Current T1 Core Stack OTA authority — V1.4.1 / S1 active plan (2026-11-30)
 
-S1-08 的 Manager 新版补验在 `36e44d85cee0` 已通过源码回归、HA 目标绑定、恢复 ZIP 独立复算、原生 ARM64 三镜像和三服务隔离 CI。随后全新安装载荷通过，Manager A→B 的冻结 Pre-U1 模拟缺少宿主开机身份接口。新候选 `a8fb3516e555` 补齐模拟接口，本地定向回归通过，S2 入口等待新候选精确 CI 与 S1-08 验收。 [修复与重验](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-manager-target-acceptance-remediation.md) [阶段验收与复现](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-stage-acceptance.md)
+S1-08 候选 `a8fb3516e555` 的 Manager 冻结 Pre-U1 精确模拟已通过。新候选同提交 HA 目标绑定、恢复 ZIP 独立复算、三服务隔离以及全新安装载荷均通过。第三次主动检查时同提交原生 ARM64 三镜像仍在运行。阶段出口仍待该作业终态，下一阶段指向 S2。 [修复与重验](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-manager-target-acceptance-remediation.md) [阶段验收与复现](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-stage-acceptance.md)
 
 S1-07 已完成当时的独立复核、精确构建、隔离回归和四份 Actions 原始 ZIP 的逐字节复算，验收范围见原件归档。 [候选与证据绑定](../test-evidence/t1-ota-v1.4-s1/20261204-S1-07-exact-candidate-and-lab.md)
 
@@ -41,7 +41,7 @@ S1_07_ORIGINAL_ZIP_VERIFICATION=PASS_4_OF_4
 S1_08_STATUS=IN_PROGRESS_MANAGER_REPAIR_EXACT_CI
 S1_08_REPAIR_HEAD=a8fb3516e555db58ec5069eae4cac3ad481461e3
 S1_08_REPAIR_TREE=ed02b7e41c34b71d94b53659dcb932226d1bed42
-S1_08_TEST_EVIDENCE_IDS=EV-20261204-027,EV-20261204-028,EV-20261204-029,EV-20261204-030,EV-20261204-031,EV-20261204-032,EV-20261204-033,EV-20261204-034,EV-20261204-035,EV-20261204-036,EV-20261204-037
+S1_08_TEST_EVIDENCE_IDS=EV-20261204-027,EV-20261204-028,EV-20261204-029,EV-20261204-030,EV-20261204-031,EV-20261204-032,EV-20261204-033,EV-20261204-034,EV-20261204-035,EV-20261204-036,EV-20261204-037,EV-20261204-038,EV-20261204-039,EV-20261204-040
 S1_07_PRODUCT_SOURCE_HEAD=051ee767a901b52131386470ed8d5fa96a82d2f7
 S1_07_PRODUCT_SOURCE_TREE=bdebd96a2dbdf603f1b6eceebc2f5835071a1d6a
 S1_07_TEST_EVIDENCE_IDS=EV-20261204-014,EV-20261204-015,EV-20261204-016,EV-20261204-017,EV-20261204-018,EV-20261204-019,EV-20261204-020,EV-20261204-021,EV-20261204-023,EV-20261204-024,EV-20261204-025,EV-20261204-026
