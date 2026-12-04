@@ -1,6 +1,6 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S1 (2026-11-30)
 
-S1-08 的 Manager 新版补验已在 `36e44d85cee0` 完成源码修复、本地回归和恢复包重建。状态为 `IN_PROGRESS_MANAGER_REPAIR_EXACT_CI`，等待同一候选的适用 CI 和上传包复核。 [修复与重验](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-manager-target-acceptance-remediation.md) [阶段验收与复现](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-stage-acceptance.md)
+S1-08 的 Manager 新版补验在 `36e44d85cee0` 已通过源码回归、HA 目标绑定、恢复 ZIP 独立复算、原生 ARM64 三镜像和三服务隔离 CI。第三次检查时，Manager A→B 与全新安装载荷仍在运行。状态为 `IN_PROGRESS_MANAGER_REPAIR_EXACT_CI`，S2 入口尚待两项作业终态和 S1-08 验收。 [修复与重验](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-manager-target-acceptance-remediation.md) [阶段验收与复现](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-stage-acceptance.md)
 
 S1-07 已完成当时的独立复核、精确构建、隔离回归和四份 Actions 原始 ZIP 的逐字节复算，验收范围见原件归档。 [候选与证据绑定](../test-evidence/t1-ota-v1.4-s1/20261204-S1-07-exact-candidate-and-lab.md)
 

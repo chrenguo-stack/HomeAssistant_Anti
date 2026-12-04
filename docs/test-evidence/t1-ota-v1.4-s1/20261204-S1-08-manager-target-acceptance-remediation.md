@@ -19,6 +19,23 @@
 - 最终候选分组执行，签名合同组 97 项通过，其余 OTA 引擎与 Manager 控制面组 660 项通过，共 757 项通过。两项本地跳过由 Docker image-ID 和冻结 HA exact-binding CI 负责。两项本地未选为旧 pre-U1 精确工件和需要指定 Docker 路径的 Compose 测试。
 - 两次恢复包构建复核了同一组 13 个 payload 文件。相对前代仅 `ha-recovery.pyz` 字节变化，PYZ 内只有本轮四个宿主运行模块变化。镜像构建目录及生产配置、迁移清单的 Git trees 相同。历史四 ZIP 的原件校验继续绑定原组合，更新后的恢复包单独绑定新源码。
 
-目前等候最终候选的适用 GitHub Actions 和上传恢复包回验。S1-08 状态为 `IN_PROGRESS_MANAGER_REPAIR_EXACT_CI`。现场部署、签名发布与实机验收仍按原边界，后续阶段指向 S2。
+## 精确回下载
 
-`TEST_EVIDENCE_IDS=EV-20261204-029,EV-20261204-030,EV-20261204-031,EV-20261204-032`
+最终候选的恢复安装 ZIP 为 `15829639316`（182,512 字节），原始 ZIP SHA-256 `5f4c1c632558f09fb05b590bbbc08685b8b1c1a918e65194c804a307efa6d6a8`。通过 GitHub 连接器回下载原件，独立复算 ZIP、manifest 及全部 13 个成员的 SHA-256，成员集合及 CRC 通过。安装清单和全部 13 个文件均与本地双次重建逐字节一致。 [新恢复 ZIP](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492133/artifacts/15829639316)
+
+## 修复候选 CI 与验收停点
+
+PR #12 仍为开放草稿，远端 PR head 与实施分支均为 `36e44d85cee08cc7423ca54e35cef0c05fcd1b35`。PR base 为 `36f9f344e7b2783cd65bad3add4b08abcd7dff78`，远端 main 为 `92e90cb2a71e30a7d429538009fce5984a324c4c`。 [PR #12](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/12)
+
+| 同 head 检查 | 观察结果 |
+| --- | --- |
+| HA 目标绑定 | `source` 与 `exact-binding` 均通过。上传恢复 ZIP 由本工作环境独立逐字节复核。 [源码](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492133/job/144974519073) · [精确绑定](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492133/job/144975017444) |
+| 三服务隔离 MQTT | 通过。 [隔离 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492094/job/144974518358) |
+| 原生 ARM64 三镜像与 Manager OTA 验证文件 | `exact-three-image` 内的 Manager OTA 文件上传、回下载与复核通过。独立 `verify-uploaded-artifact` 作业回下载三镜像包并通过精确绑定校验。GitHub 元数据绑定新 Manager ZIP `15830825166` 与新三镜像 ZIP `15829742621`。回下载证明来自 CI。 [原生构建](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492261/job/144974544154) · [回下载验证](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492261/job/144976786247) |
+| 快速检查 | 公共仓库安全、当前权威、精确 CI 合同与部署门禁均通过。 [安全](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492566) · [权威](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492033) · [合同](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492339) · [门禁](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492317) |
+| HA 独立精确工件工作流 | `source` 通过，`exact-artifact` 跳过。冻结 HA 工件由上列同提交目标绑定作业覆盖。 [独立工件 CI](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492470) |
+| Manager A→B 与全新安装部署载荷 | 第三次主动检查时两项仍运行中。 [Manager A→B](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492139) · [部署载荷](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47313492061) |
+
+`S1_08_STATUS=IN_PROGRESS_MANAGER_REPAIR_EXACT_CI`。按 v1.44 达到精确候选主动检查上限并归档停点。后续收口需要两项待确认作业的终态证据，并将结论绑定到本提交及对应工件。S2 入口仍受阶段验收约束。此轮验证覆盖源码、模拟、精确包和隔离实验室。备用 T1 上安装新恢复包及实机补验、实际断电、现场签名发布和部署仍待各自验收与授权。
+
+`TEST_EVIDENCE_IDS=EV-20261204-029,EV-20261204-030,EV-20261204-031,EV-20261204-032,EV-20261204-033,EV-20261204-034`

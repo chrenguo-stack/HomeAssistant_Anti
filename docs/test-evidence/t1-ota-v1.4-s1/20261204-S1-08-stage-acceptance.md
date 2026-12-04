@@ -2,6 +2,8 @@
 
 2026-12-04（新加坡时间）。S1-08 已执行阶段复核，状态为 `IN_PROGRESS_BLOCKED_MANAGER_TARGET_ACCEPTANCE`。V1.4.1 §5.2 要求新版暂缺必检证据时保留服务及恢复点，持久记录有限补验预算。精确候选上的 Manager 在一次临时取证缺失后立即回退，S1 阶段出口和 S2 入口保持关闭。 [V1.4.1 合同 §5.2](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/efd9865e34d16a748b079d99735e72054912a9e0/docs/development/N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4.1_20261130.md#52-验收三值裁决) · [主计划 v1.44](../../development/N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md#s1-08--阶段验收与证据归档)
 
+后续修复候选及最新验收停点见 [Manager 新版补验修复复核](20261204-S1-08-manager-target-acceptance-remediation.md)。
+
 ## 复核输入
 
 - PR #12 为 OPEN/DRAFT。远端实施分支与 PR head 同为 `051ee767a901b52131386470ed8d5fa96a82d2f7`，tree `bdebd96a2dbdf603f1b6eceebc2f5835071a1d6a`。API base 为 `36f9f344e7b2783cd65bad3add4b08abcd7dff78`，远端 main 为 `92e90cb2a71e30a7d429538009fce5984a324c4c`。 [PR #12](https://github.com/chrenguo-stack/HomeAssistant_Anti/pull/12)
