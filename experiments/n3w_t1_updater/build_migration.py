@@ -17,6 +17,8 @@ def build(source: str, bootstrap: Path, destination: Path) -> None:
     if digest(base) != migration.BOOTSTRAP_SHA:
         raise ValueError("The independent bootstrap must be the frozen UOTA-05 artifact")
     destination.mkdir()
+    # The IPC probe runs under the Manager UID and reads the public executor.
+    destination.chmod(0o755)
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         package = root / "package"
@@ -47,6 +49,7 @@ def build(source: str, bootstrap: Path, destination: Path) -> None:
         archive = deterministic_zip(package)
         migration.Package(archive, digest(manifest), executable)
         (destination / "migration.pyz").write_bytes(executable)
+        (destination / "migration.pyz").chmod(0o644)
         (destination / "migration.zip").write_bytes(archive)
         (destination / deploy.MANIFEST).write_bytes(manifest)
 

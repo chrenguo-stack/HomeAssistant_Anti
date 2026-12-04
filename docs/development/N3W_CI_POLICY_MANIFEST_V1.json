@@ -556,6 +556,11 @@
       "draft_policy": "manual-or-push",
       "exceptions": {}
     },
+    "n3w-t1-updater-migration-ci.yml": {
+      "class": "EXACT",
+      "draft_policy": "manual-or-push",
+      "exceptions": {}
+    },
     "n3w-t1-ota-r8-spare-preflight-ci.yml": {
       "class": "FAST",
       "draft_policy": "run",

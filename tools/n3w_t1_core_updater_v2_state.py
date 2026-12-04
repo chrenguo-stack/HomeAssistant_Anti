@@ -277,6 +277,8 @@ class V2StateStore:
                     if (
                         migration is None or migration.keys() != UPDATER_MIGRATION_FIELDS
                         or migration["schema"] != UPDATER_MIGRATION_SCHEMA or migration["phase"] != "COMMITTED"
+                        or any(not isinstance(migration[key], str) or re.fullmatch(r"[a-f0-9]{64}", migration[key]) is None
+                               for key in UPDATER_MIGRATION_FIELDS - {"schema", "phase"})
                     ):
                         raise UpdaterV2Error("updater_first_migration_pending")
                     # A terminal rename can become visible before its directory sync succeeds.

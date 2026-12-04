@@ -28,7 +28,7 @@ from n3w_t1_core_updater_v2_common import canonical
 CASES = {
     "clean", "reject-preflight", "kill-claim", "kill-backup", "kill-slot", "kill-activation",
     "kill-staged-launcher", "kill-launcher", "kill-enable", "kill-ipc", "kill-rollback",
-    "sync-failure", "missing-candidate", "interrupted-trial", "interrupted-arm",
+    "sync-failure", "missing-candidate", "interrupted-trial", "interrupted-arm", "slot-sync-retry",
 }
 UNIT_DIR = Path("/etc/systemd/system")
 SYS_STATE = Path("/tmp/migration-systemd.json")
@@ -251,6 +251,31 @@ def trial(case, migration, runtime):
             assert result.returncode == 1 and b"REJECTED" in result.stdout
         record(business, business_policy)
         assert read(migration.state / exact.INSTALLED_RECORD)["highest_accepted_version"] == "0.1.0"
+        if case == "slot-sync-retry":
+            import n3w_t1_core_updater_ha_recovery_deploy as deploy
+
+            sync = deploy._sync_directory
+            attempts = []
+
+            def fail_slot_sync(path):
+                if path == exact.RELEASES_ROOT and (path / "0.2.0" / m.ARCHIVE).is_file():
+                    attempts.append(path)
+                    raise OSError("injected candidate directory sync failure")
+                sync(path)
+
+            deploy._sync_directory = fail_slot_sync
+            try:
+                for _ in range(2):
+                    try:
+                        update.arm_local_updater_trial(offer, state_root=migration.state, releases=exact.RELEASES_ROOT)
+                    except OSError:
+                        assert read(migration.state / exact.ACTIVATION_RECORD)["phase"] == "COMMITTED"
+                        assert read(migration.state / exact.INSTALLED_RECORD)["highest_accepted_version"] == "0.1.0"
+                    else:
+                        raise AssertionError("Unsynced candidate slot admitted a trial")
+            finally:
+                deploy._sync_directory = sync
+            assert len(attempts) == 2
         if case == "interrupted-arm":
             def interrupt_arm():
                 original = m.bootstrap._write_record
@@ -429,7 +454,7 @@ def run(case):
             else:
                 expect_rejected(rollback, "migration_rollback_not_authorized")
         assert legacy.read_bytes() == legacy_bytes
-        assert runtime.images() == LabRuntime.images(runtime)
+        assert migration.baseline() == baseline["baseline_sha256"]
         for name, relative in m.DESTINATIONS.items():
             if name != m.ARCHIVE:
                 assert (Path("/") / relative).read_bytes() == (R2 / name).read_bytes()

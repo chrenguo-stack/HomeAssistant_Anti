@@ -25,7 +25,7 @@ from n3w_t1_core_updater_ha_recovery_deploy import (
 from n3w_t1_core_updater_ha_recovery_startup import RECOVERY_STARTUP_UNIT, RECOVERY_TIMER
 from n3w_t1_core_updater_host import LocalHost
 from n3w_t1_core_updater_product_intent import ProductIntents
-from n3w_t1_core_updater_v2_common import UpdaterV2Error, canonical
+from n3w_t1_core_updater_v2_common import UpdaterV2Error, canonical, safe_error_code
 from n3w_t1_core_updater_v2_state import (
     UPDATER_MIGRATION_FIELDS, UPDATER_MIGRATION_RECORD, UPDATER_MIGRATION_SCHEMA, V2StateStore,
 )
@@ -449,6 +449,8 @@ class Migration:
                 _sync_directory(self.state)
             if rollback:
                 if record["phase"] == "ROLLED_BACK":
+                    require(digest(self.read_entry()) == R2_SHA and self.read_entry() == read_exact(BACKUP, 0o600),
+                            "migration_r2_restore_unverified")
                     self.runtime.verify_r2()
                     self.runtime.verify_ipc(ENTRY)
                 else:
@@ -456,6 +458,7 @@ class Migration:
                 return {"phase": "ROLLED_BACK", "r2_pyz_sha256": R2_SHA}
             if not fresh:
                 require(record["phase"] == "COMMITTED", "migration_claimed_use_rollback")
+                require(digest(read_exact(BACKUP, 0o600)) == R2_SHA, "migration_r2_backup_mismatch")
                 self.verify_selected()
                 return {"phase": "COMMITTED", "bridge_pyz_sha256": self.package.slot.pyz_sha256}
             try:
@@ -479,16 +482,25 @@ def main() -> int:
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--authorization", type=Path)
     args = parser.parse_args()
-    require(os.geteuid() == 0 and os.getegid() == 0, "migration_root_required")
-    runtime = Runtime()
-    runtime.device()
-    package = Package(args.package.read_bytes(), args.manifest_sha256, Path(sys.argv[0]).read_bytes())
-    migration = Migration(package, runtime)
-    if args.action == "plan":
-        result = migration.plan()
-    else:
-        auth = (read_local_release_input(args.authorization, limit=8192, private=True)
-                if args.authorization is not None and args.action == "apply" else None)
-        result = migration.run(rollback=args.action == "rollback", authorization=auth)
+    try:
+        require(os.geteuid() == 0 and os.getegid() == 0, "migration_root_required")
+        runtime = Runtime()
+        runtime.device()
+        for name in ("DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH"):
+            os.environ.pop(name, None)
+        os.environ["DOCKER_HOST"] = "unix:///var/run/docker.sock"
+        raw = read_local_release_input(args.package.absolute(), limit=SIZE_LIMIT, private=False)
+        executable = read_local_release_input(Path(sys.argv[0]).absolute(), limit=SIZE_LIMIT, private=False)
+        package = Package(raw, args.manifest_sha256, executable)
+        migration = Migration(package, runtime)
+        if args.action == "plan":
+            result = migration.plan()
+        else:
+            auth = (read_local_release_input(args.authorization.absolute(), limit=8192, private=True)
+                    if args.authorization is not None and args.action == "apply" else None)
+            result = migration.run(rollback=args.action == "rollback", authorization=auth)
+    except (MigrationError, OSError, UpdaterError, ValueError, bootstrap.BootstrapError, UpdaterV2Error, zipfile.BadZipFile) as error:
+        print(json.dumps({"phase": "FAILED", "reason": safe_error_code(error)}, sort_keys=True))
+        return 1
     print(json.dumps(result, sort_keys=True))
     return 0
