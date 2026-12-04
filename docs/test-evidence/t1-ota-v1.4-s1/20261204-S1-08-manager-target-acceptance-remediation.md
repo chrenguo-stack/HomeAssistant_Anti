@@ -44,4 +44,12 @@ PR #12 仍为开放草稿，远端 PR head 与实施分支均为 `36e44d85cee08c
 
 该轮的 Manager-only ZIP 为 `15831000593`，GitHub 元数据 SHA-256 为 `fc71ff85c5cd32ee6e74ce8da022db412df3bc6ddba5fa3469e99b6613e7bb58`。GitHub Runner 已回下载验证。云工作区使用 GitHub CLI 回下载时收到存储端点 403，保留由 GitHub Runner 使用精确 ZIP 复测的路径。S1-08 阶段出口等待 Pre-U1 通过。
 
-`TEST_EVIDENCE_IDS=EV-20261204-029,EV-20261204-030,EV-20261204-031,EV-20261204-032,EV-20261204-033,EV-20261204-034,EV-20261204-035,EV-20261204-036`
+## Pre-U1 模拟宿主补齐
+
+候选 `a8fb3516e555db58ec5069eae4cac3ad481461e3`，tree `ed02b7e41c34b71d94b53659dcb932226d1bed42`。只改 Pre-U1 测试。模拟宿主返回同一次开机的稳定身份，测试继续校验冻结基线、目标、TAR 摘要和原事务断言，并新增验证账本持久保存首次取证通过。 [候选差异](https://github.com/chrenguo-stack/HomeAssistant_Anti/compare/36e44d85cee08cc7423ca54e35cef0c05fcd1b35...a8fb3516e555db58ec5069eae4cac3ad481461e3)
+
+云工作区用本地临时合成 TAR 及与该 TAR 一致的临时目标清单，执行相同模拟函数。修复前复现缺少宿主接口的错误，修复后走完 A→B、账本和提交后回滚保护。另有 Manager、共享事务和恢复定向用例 78 项通过。原始冻结 ZIP 的测试使用 GitHub Runner。仓库的冻结参考、正式清单、工作流与运行时代码未改。
+
+从新提交本地构建恢复包，13 个 payload 字节与 `36e44d85cee0` 相同。manifest 仅 `source_head` 字段更新。新 manifest SHA-256 `c6a82fd15cd676d5c688e8deb4c7b4abe04dbb4e9396cd25bb2a108bc1ae43b3`，PYZ SHA-256 `3130d35a65675e64b4d946ea11ecfc443a67425bfc96ac4ceb655906abfdb4d2`，能力查询返回 `MANAGER_TARGET_ACCEPTANCE_V1`。
+
+`TEST_EVIDENCE_IDS=EV-20261204-029,EV-20261204-030,EV-20261204-031,EV-20261204-032,EV-20261204-033,EV-20261204-034,EV-20261204-035,EV-20261204-036,EV-20261204-037`
