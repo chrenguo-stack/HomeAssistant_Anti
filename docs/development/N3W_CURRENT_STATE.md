@@ -1,10 +1,10 @@
 ## Current T1 Core Stack OTA authority — V1.4.1 / S1 active plan (2026-11-30)
 
-S1-06（2026-12-04 最新）三组件源码复核与适用 CI 已收口。备用 T1 的 HA 绑定 USB 已完成宿主安全弹出、HA 页面提示和实物拔除验收（`EV-20261204-001`、`EV-20261204-002`）。可信 HTTPS 渠道自动分发按用户指示继续挂起，S1-06 整体仍进行中，S1-07 未启动。 [三组件复核与 USB 实机证据](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-three-component-and-usb-review.md) · [Manager/Broker 一键实机记录](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-one-click-entry.md) 可信 HTTPS 自动分发的最小方案和下一轮只读核对入口见[新会话交接](N3W_T1_OTA_V1_4_1_S1_06_MINIMAL_HTTPS_NEW_CHAT_HANDOFF_20261204.md)。
+S1-06（2026-12-04 出口通过）备用 T1 从真实可信 HTTPS 渠道自动下载、验签并准备 Manager `fresh-051ee767a901`，HA 一次升级后到达 `COMMITTED_HEALTHY`。三组件源码复核、适用 CI 和 HA 绑定 USB 的宿主安全弹出、页面提示、实物拔除均已归档。S1-07 为下一任务，尚未启动。 [真实 HTTPS 与一键终态](../test-evidence/t1-ota-v1.4-s1/20261204-S1-06-manager-https-channel-verification.md) · [三组件复核与 USB 验收](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-three-component-and-usb-review.md)
 
 V1.4.1 is the sole current OTA design authority: [N3W T1 Core Stack OTA V1.4.1](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4.1_20261130.md), commit efd9865e34d16a748b079d99735e72054912a9e0, blob 88d1443ca95384d5277a8491c5c7d81af6e94e34. It supersedes V1.4 and V1.2; historical documents remain immutable.
 
-The active task-chain authority is [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.43, blob 562cfd5dde6a8f4b63d2c973b8d4c0d311027736. S1-01 baseline convergence is complete; S1-02 D1 and D2 are complete. D3 shared contract is committed and has passed local and targeted CI tests. All three product install paths passed local simulated admission checks. S1-02 source-level exit is complete. S1-03 D4, D5 and shared transaction checks passed local simulation and exact Manager and HA target-binding CI. Manager boot and timer recovery and continuous predecessor health checks passed local regression and exact package CI. The S1-04 source exit is complete. During S1-05, Broker distinguishes a rejected PREPARE from failure after INSTALL acceptance. Local regression and exact package CI passed. Broker durable three-value acceptance and offline combination revalidation passed local regression and exact Manager and HA target-binding CI. Broker predecessor health rechecks after rollback passed local regression and exact Manager and HA target-binding CI. Broker passive formal monitoring passed source tests, isolated three-service delivery and probe non-interference, and exact package CI. HA offline INSTALL revalidation and continuous predecessor verification passed local regression and exact package CI. The three S1-05 source exit findings were repaired and passed local regression, exact package CI, and isolated MQTT verification. The [Broker B4 repair and re-review](../test-evidence/t1-ota-v1.4-s1/20261202-S1-05-broker-b4-recovery.md) closed the predecessor and peer image ID verification finding. S1-01 through S1-05 have passed source-level review. S1-06 one-click Manager and Broker entry remediation passed isolated verification. Exact package and release-channel binding remain prerequisites for the whole-route review. See the [one-click entry evidence](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-one-click-entry.md) and `EV-20261203-002`. The [entry baseline](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-entry-baseline.md) passed 63 control and 38 host recovery tests. The [host read-only status](N3W_T1_OTA_V1_4_1_S1_06_READ_ONLY_STATUS_CONTRACT.md) now exposes a sanitized three-component view over the existing Unix IPC and an independent host command, with local and exact CI evidence. [Manager and HA Update](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-manager-ha-read-only-status.md) publish the three-component snapshot with a UTC timestamp on the existing attributes topic. The [archived terminal projection](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-archived-terminal-status.md) presents independently validated results with status protocol /2. The [bound media presence projection](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-bound-media-presence.md) reports a timestamped inventory observation with status protocol /3. The [scoped recovery unmount](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-scoped-recovery-unmount.md) verifies its own mount removal under the transaction lock. The [visible mount observation](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-bound-media-visible-mounts.md) samples the bound disk and its listed descendants across visible process namespaces. The [HA executor media lock](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-ha-executor-media-lock.md) rechecks the transaction before install preflight, capacity retry and acceptance retry touch the original media. The [unified host maintenance entry](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-product-maintenance-entry.md) supports one component per request, and HA exposes a read-only system update sensor. The [S1-06 software exit](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-software-exit.md) verifies restricted Manager and Broker updates through the existing Host IPC and timer, plus a separately verified whole-device release receipt. See the latest S1-06 status above for live acceptance. S1-07 has not started. Original S1-01～S1-08 identifiers are preserved.
+The active task-chain authority is [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.44, blob fb565e7626a59b7e51f361fdd79d04eed58eae89. S1-01 baseline convergence is complete; S1-02 D1 and D2 are complete. D3 shared contract is committed and has passed local and targeted CI tests. All three product install paths passed local simulated admission checks. S1-02 source-level exit is complete. S1-03 D4, D5 and shared transaction checks passed local simulation and exact Manager and HA target-binding CI. Manager boot and timer recovery and continuous predecessor health checks passed local regression and exact package CI. The S1-04 source exit is complete. During S1-05, Broker distinguishes a rejected PREPARE from failure after INSTALL acceptance. Local regression and exact package CI passed. Broker durable three-value acceptance and offline combination revalidation passed local regression and exact Manager and HA target-binding CI. Broker predecessor health rechecks after rollback passed local regression and exact Manager and HA target-binding CI. Broker passive formal monitoring passed source tests, isolated three-service delivery and probe non-interference, and exact package CI. HA offline INSTALL revalidation and continuous predecessor verification passed local regression and exact package CI. The three S1-05 source exit findings were repaired and passed local regression, exact package CI, and isolated MQTT verification. The [Broker B4 repair and re-review](../test-evidence/t1-ota-v1.4-s1/20261202-S1-05-broker-b4-recovery.md) closed the predecessor and peer image ID verification finding. S1-01 through S1-05 have passed source-level review. S1-06 one-click Manager and Broker entry remediation passed isolated verification. The exact package and release channel subsequently passed the spare T1 test linked above. See the [one-click entry evidence](../test-evidence/t1-ota-v1.4-s1/20261203-S1-06-one-click-entry.md) and `EV-20261203-002`. The [entry baseline](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-entry-baseline.md) passed 63 control and 38 host recovery tests. The [host read-only status](N3W_T1_OTA_V1_4_1_S1_06_READ_ONLY_STATUS_CONTRACT.md) now exposes a sanitized three-component view over the existing Unix IPC and an independent host command, with local and exact CI evidence. [Manager and HA Update](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-manager-ha-read-only-status.md) publish the three-component snapshot with a UTC timestamp on the existing attributes topic. The [archived terminal projection](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-archived-terminal-status.md) presents independently validated results with status protocol /2. The [bound media presence projection](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-bound-media-presence.md) reports a timestamped inventory observation with status protocol /3. The [scoped recovery unmount](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-scoped-recovery-unmount.md) verifies its own mount removal under the transaction lock. The [visible mount observation](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-bound-media-visible-mounts.md) samples the bound disk and its listed descendants across visible process namespaces. The [HA executor media lock](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-ha-executor-media-lock.md) rechecks the transaction before install preflight, capacity retry and acceptance retry touch the original media. The [unified host maintenance entry](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-product-maintenance-entry.md) supports one component per request, and HA exposes a read-only system update sensor. The [S1-06 software exit](../test-evidence/t1-ota-v1.4-s1/20261202-S1-06-software-exit.md) verifies restricted Manager and Broker updates through the existing Host IPC and timer, plus a separately verified whole-device release receipt. See the latest S1-06 status above for live acceptance. S1-07 has not started. Original S1-01～S1-08 identifiers are preserved.
 
 Production authority remains unchanged: [t1-core-stack-current.json](../../infra/n3w-t1/production/t1-core-stack-current.json), blob 07ceb3b352f21d925127caa71304cc3b29827fdb. Current repository source head remains 5b32e1ae82104a42f9e4e6907fe44d9172e87615; Manager local/greenhouse-manager:fresh-5b32e1ae8210; Home Assistant local/n3w-homeassistant:2026.10.0-0c73235a; Broker local/n3w-mosquitto:2.1.2-3184566d. Recorded live deployment remains APPLIED_ACCEPTED / HEALTHY / COMMITTED. It is not aligned to V1.4.1 and was not changed by S1-01.
 
@@ -26,15 +26,17 @@ ARCHITECTURE_COMMIT=efd9865e34d16a748b079d99735e72054912a9e0
 ARCHITECTURE_BLOB=88d1443ca95384d5277a8491c5c7d81af6e94e34
 ARCHITECTURE_STATUS=APPROVED_ARCHIVED_NOT_MERGED_TO_MAIN
 MASTER_TASK_DOCUMENT=docs/development/N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md
-MASTER_TASK_DOCUMENT_VERSION=1.43
-MASTER_TASK_DOCUMENT_SHA=562cfd5dde6a8f4b63d2c973b8d4c0d311027736
+MASTER_TASK_DOCUMENT_VERSION=1.44
+MASTER_TASK_DOCUMENT_SHA=fb565e7626a59b7e51f361fdd79d04eed58eae89
 ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_4_S1_SINGLE_COMPONENT_CONVERGENCE
 CURRENT_TASK_ID=S1-06
 NEXT_TASK_ID=S1-07
-S1_06_CURRENT_SUBSTEP=TRUSTED_HTTPS_DISTRIBUTION_PAUSED
+S1_06_CURRENT_SUBSTEP=EXIT_PASS_SPARE_T1
 S1_06_THREE_COMPONENT_REVIEW=PASS
 S1_06_HA_BOUND_USB_EJECT=PASS_SPARE_T1
-S1_06_TRUSTED_HTTPS_DISTRIBUTION=PAUSED_BY_OPERATOR
+S1_06_TRUSTED_HTTPS_DISTRIBUTION=PASS_SPARE_T1
+S1_06_TRUSTED_HTTPS_DISTRIBUTION_EVIDENCE=EV-20261204-009,EV-20261204-012,EV-20261204-013
+S1_06_MANAGER_PRODUCT_SOURCE_HEAD=051ee767a901b52131386470ed8d5fa96a82d2f7
 TASK_CHAIN_STATUS=ALIGNED
 ACTIVE_IMPLEMENTATION_BRANCH=integrate/n3w-t1-ota-v1-4-s1-clean-successor-20261130
 ACTIVE_IMPLEMENTATION_PR=12
@@ -42,14 +44,14 @@ ACTIVE_IMPLEMENTATION_STATUS=OPEN_DRAFT_NONPRODUCTION
 IMPLEMENTATION_BRANCH_HEAD=FRESH_REBIND_REQUIRED
 IMPLEMENTATION_BRANCH_VALIDATED_HEAD=8e6690c5cb55a866925dcc9c0297e7da1d8e9883
 IMPLEMENTATION_BRANCH_VALIDATED_TREE=9dc22f2d2f30e53a5175258a4517a8d5a7166eeb
-ACTIVE_EXECUTION_SOURCE_HEAD=b5b9c76726bf80bf71a559ec69ea500c07b9a3bd
-ACTIVE_EXECUTION_SOURCE_TREE=17f0f3b52730a02e968fc6189aaf6b20460201f2
-ACTIVE_EXECUTION_SOURCE_ROLE=S1_06_PRE_REMEDIATION_BASELINE
+ACTIVE_EXECUTION_SOURCE_HEAD=0a70f10298f5ed333744d45dabfc0615bba74db7
+ACTIVE_EXECUTION_SOURCE_TREE=0274ea33cf795a7b8201430d09003ca50d3c42ea
+ACTIVE_EXECUTION_SOURCE_ROLE=SPARE_T1_R2_RECOVERY
 INTERMEDIATE_SOURCE_CANDIDATE_COMMIT=f4c8baa21a1432b7bd964ed320240edf6e55596a
 INTERMEDIATE_SOURCE_CANDIDATE_TREE=abc6848e38c34901ebd4339e4d2c7d1514b4df91
 S1_01_STATUS=COMPLETE_BASELINE_CONVERGENCE_ONLY
 S1_02_STATUS=COMPLETE_SOURCE_LOCAL_AND_CI
-CURRENT_SUBSTEP=S1_06_EXACT_CANDIDATE_AND_RELEASE_INPUTS
+CURRENT_SUBSTEP=S1_06_EXIT_PASS_SPARE_T1
 S1_02_D1_STATUS=COMPLETE_COMMITTED
 S1_02_D2_STATUS=COMPLETE_COMMITTED
 S1_02_D3_STATUS=COMPLETE_SHARED_CONTRACT_LOCAL_AND_CI_PASS
@@ -119,7 +121,7 @@ S1_05_BROKER_B4_CI_HEAD=c02ec3d469d33374ad4e3e46ccc2515a0d036c92
 S1_05_BROKER_B4_CI_EVIDENCE_ID=EV-20261202-010
 S1_05_SOURCE_EXIT_EVIDENCE_ID=EV-20261202-011
 S1_05_STOP=RELEASED_TO_S1_06
-S1_06_STATUS=ONE_CLICK_ISOLATED_PASS_PENDING_EXACT_BINDING
+S1_06_STATUS=COMPLETE_SCOPED_LAB
 S1_06_ONE_CLICK_SOURCE_HEAD=1970009891f639d7e6221dcce5809001e2c8acd1
 S1_06_ONE_CLICK_LOCAL_EVIDENCE_ID=EV-20261203-002
 S1_06_ONE_CLICK_DISPLAY_SOURCE_HEAD=ca9e3b3bab1f416f4de5a460b01f62daaed2065d
@@ -155,7 +157,7 @@ S1_06_SOFTWARE_EXIT_LOCAL_EVIDENCE_ID=EV-20261202-033
 S1_06_SOFTWARE_EXIT_CI_HEAD=b5b9c76726bf80bf71a559ec69ea500c07b9a3bd
 S1_06_SOFTWARE_EXIT_CI_EVIDENCE_ID=EV-20261202-034
 S1_06_PHYSICAL_STOP_EVIDENCE_ID=EV-20261202-035
-S1_06_PHYSICAL_ACCEPTANCE=NOT_RUN
+S1_06_PHYSICAL_ACCEPTANCE=PASS_SPARE_T1
 S1_06_SAFE_EJECT_STOP_EVIDENCE_ID=EV-20261202-024
 S1_RESUME_REVIEW_EVIDENCE_IDS=EV-20261202-004,EV-20261202-005,EV-20261202-006,EV-20261202-007,EV-20261202-008
 S1_02_D1_D2_CI_EVIDENCE_IDS=EV-20261201-002,EV-20261201-003,EV-20261201-004
