@@ -28,6 +28,20 @@ UNITS = (
     "n3w-t1-ha-recovery-retry.timer", "n3w-t1-updater-recovery.service", "n3w-t1-updater-recovery.timer",
 )
 RECORDS = ("updater-bootstrap.json", "updater-activation.json", "updater-installed.json", "updater-trust.json")
+FROZEN_PAYLOAD = {
+    "/etc/systemd/system/n3w-t1-ha-recovery-startup.service": "228ed9e8d5dea24f2a8b22e2be3f23b348156cded5ae78402ce362f9ee1957c1",
+    "/etc/systemd/system/n3w-t1-ha-recovery-retry.service": "9dfc2f62e243eac5406c1ed9832b6c511ec397340030b4638c4678472f5a017a",
+    "/etc/systemd/system/n3w-t1-ha-recovery-retry.timer": "28463790f935361a0b53935a2ef68620178c2b90cfbfafa209bbea1024660f8f",
+    "/etc/systemd/system/n3w-t1-ha-ota-ipc.socket": "3fe49568640fcd84b53e0b20b1c225b678855fbd28993adabab0fb9048cd5c49",
+    "/etc/systemd/system/n3w-t1-ha-ota-ipc.service": "101ae89088bf5749e3ec97e853e5c994f2622ac3b72826aba65d89c52a3c4538",
+    "/etc/systemd/system/n3wfc4-services-activation.service.d/ota-ha-recovery.conf": "56122da602fb46af0b3fba6b839dab9cd7ac54905b163a6ed18e124fc14910e2",
+    "/etc/systemd/system/n3wfc4-broker-activation.service.d/ota-broker-recovery.conf": "505345c5749906919542df4746c19a4c74f3ba6ddd9ace91e53ce32ca299bfdc",
+    "/etc/systemd/system/n3wfc4-broker-certificate-lifecycle.service.d/ota-broker-recovery.conf": "a2b1c31276986d1bfb6f46e6e016663cf95fdf7ad30558c5444f53d187954e20",
+    "/opt/n3w-t1-core-updater/ha-ota-candidate.compose.yml": "c6381d8cfa39ffb1fa82ef0bce7705cf7ff80f45ec2144a507cdfc5f69e2b9bd",
+    "/opt/n3w-t1-core-updater/ha-ota-monitoring.configuration.yaml": "97c26f3c46977fd0e3954dfbed3e87bdbedbe8c023bf897c2ebe3fa01460f003",
+    "/opt/n3w-t1-core-updater/n3w_ota_monitoring/__init__.py": "94347a2d183fa5ba2a0c3570f48f812f2cd686fecc4d966cc2f904df004b2d1a",
+    "/opt/n3w-t1-core-updater/n3w_ota_monitoring/manifest.json": "dabda554722edbc46fe98535e24591c3d0cd92f6a30a2800fff4a03a14b7d424",
+}
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 
 
@@ -40,21 +54,39 @@ def run(*command):
     return subprocess.run(command, capture_output=True, text=True, timeout=15)
 
 
-def protected_bytes(path, *, limit, private=False):
+def protected_bytes(path, *, limit, private=False, mode=None):
     mask = 0o077 if private else 0o022
     require(path.resolve(strict=True) == path, "unexpected_file_path")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         entry = os.fstat(stream.fileno())
         require(stat.S_ISREG(entry.st_mode) and entry.st_uid == 0 and not entry.st_mode & mask
+                and (mode is None or stat.S_IMODE(entry.st_mode) == mode)
                 and 0 < entry.st_size <= limit, "unexpected_file_metadata")
         content = stream.read(limit + 1)
         require(len(content) == entry.st_size, "unstable_file_size")
         return content
 
 
-def checksum(path):
-    return hashlib.sha256(protected_bytes(path, limit=32 * 1024 * 1024)).hexdigest()
+def checksum(path, *, mode=None):
+    return hashlib.sha256(protected_bytes(path, limit=32 * 1024 * 1024, mode=mode)).hexdigest()
+
+
+def frozen_payload_states():
+    states = {}
+    for name, expected in FROZEN_PAYLOAD.items():
+        path = Path(name)
+        try:
+            for ancestor in path.parents:
+                metadata = ancestor.lstat()
+                require(stat.S_ISDIR(metadata.st_mode) and metadata.st_uid == 0
+                        and not metadata.st_mode & 0o022, "unexpected_payload_directory")
+            states[name] = "MATCH" if checksum(path, mode=0o644) == expected else "DIFFERENT"
+        except FileNotFoundError:
+            states[name] = "MISSING"
+        except (OSError, RuntimeError):
+            states[name] = "UNVERIFIED"
+    return states
 
 
 def slot_for(entry_sha, report):
@@ -140,6 +172,7 @@ def collect(report):
     slot = slot_for(report["fixed_entry_sha256"], report)
     require(report["slot_sha256"] in KNOWN_SLOTS, "unrecognized_updater_slot")
     report["slot_binding"] = KNOWN_SLOTS[report["slot_sha256"]]
+    report["non_pyz_payload"] = frozen_payload_states()
     pid = report["services"]["n3w-t1-ha-ota-ipc.service"].get("MainPID", "0")
     if re.fullmatch(r"[1-9][0-9]*", pid):
         argv = (Path("/proc") / pid / "cmdline").read_bytes().split(b"\0")
