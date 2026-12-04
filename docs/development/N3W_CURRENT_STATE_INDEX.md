@@ -1,6 +1,6 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S2 (2026-12-05)
 
-UOTA-06 已进入只读预检。云实例缺少到备用 T1 的私网和 SSH 路径，采集入口已验证，等待备用机回传实装摘要、能力、服务和事务 JSON。直升写入仍受阻。 [UOTA-06 现场采样](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-readonly-entry.md)
+UOTA-06 已收到备用 T1 只读回执。实装为归档 R2，IPC 正在运行这一字节版本，业务事务空闲。R2 缺少试运行准备和 Manager 目标验收能力，直接试运行已阻塞。下一项只读核对为 12 个现场非 PYZ 文件。 [现场回执与迁移门禁](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-r2-receipt-and-migration-gate.md)
 
 UOTA-05 已完成精确候选构建、源码复核、工件回验及适用组件回归。原 Manager 上游 ZIP 缺失，冻结 Pre-U1 已用复算通过的 S1 Manager 切片补验。UOTA-06 可开始只读预检，直升写入须先确认实装前代能力。 [UOTA-05 验收](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
 
@@ -18,7 +18,7 @@ S1-06（2026-12-04 出口通过）备用 T1 从真实可信 HTTPS 渠道自动�
 - Closed S1 task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.44, exact blob fb565e7626a59b7e51f361fdd79d04eed58eae89.
 - UOTA-03 trial arming and three prerequisite checks verified. [Evidence EV-20261204-052](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-trial-arming-constraints.md)
 - UOTA-03 predecessor selection and admission verified. [Evidence EV-20261204-048 and EV-20261204-049](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-independent-predecessor-selection.md)
-- Latest completed task is S2 / UOTA-05, exact candidate verification and component regression. UOTA-06 is ready for read-only preflight. [Evidence EV-20261205-009](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
+- Latest completed task is S2 / UOTA-05, exact candidate verification and component regression. UOTA-06 confirmed the R2 migration requirement during read-only preflight. [UOTA-05 exit evidence](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
 - UOTA-04 interruption and compatibility simulation passed. [Evidence EV-20261205-003](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-04-interruption-and-compatibility.md)
 - UOTA-03 candidate handoff and verified rollback passed. [Evidence EV-20261204-054](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-activation-and-recovery.md)
 - UOTA-02 signed package and local trust passed. [Evidence EV-20261204-046](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-02-signed-package-and-local-trust.md)
