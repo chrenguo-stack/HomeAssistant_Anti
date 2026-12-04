@@ -4,7 +4,7 @@
 
 ~~~text
 PLAN_ID=N3W_T1_UPDATER_SIGNED_SELF_UPDATE_S2
-PLAN_VERSION=1.0
+PLAN_VERSION=1.1
 PLAN_STATUS=ACTIVE
 LONG_TERM_GOAL=安全交付可恢复的 T1 单组件 OTA
 STAGE_GOAL=交付可验签、可自检、可恢复前代的独立 Updater 维护事务
@@ -24,17 +24,19 @@ TASK_CHAIN_MUTATION_ALLOWED=false
 - 切换前在隔离环境验证候选、systemd 配套、正常/损坏/旧格式账本和现有只读协议。持久记录试运行责任后才允许切换，只有实际装载和自检通过才提交。切换、重启和回退路径必须保有能够独立读到维护记录、找到并启用前代的可信入口，覆盖候选根本无法启动的情况。确有活动恢复责任时继续阻止新写入。
 - checker/status 附加判定失败时保留核心阶段。业务 OTA 的现有签名版本/能力条件保持有效，升级 Updater 后重新准备业务包。V1.4.1 §7 的受限在途修复须走独立签名、兼容性审查和受控恢复，常规入口遇到在途责任应拒绝。正式的实机自更新、故障注入、生产部署及发布需要各自授权。
 
+UOTA-03 实施按 [UOTA-01 架构冻结](N3W_T1_UPDATER_SELF_UPDATE_UOTA_01_DESIGN_20261204.md)。冻结内容包括独立回退入口、首次迁移、双向互斥、文件与 IPC 边界及签名密钥隔离。
+
 ## 任务链
 
 ### UOTA-01 · 架构设计与计划
 
 ~~~text
 TASK_ID=UOTA-01
-GOAL=绑定 S1 精确候选、恢复包和已知宿主接口，冻结 S2 任务链与验证边界
+GOAL=绑定 S1 精确候选、恢复包和已知宿主接口，冻结 S2 任务链以及独立切换、回退和互斥设计
 PRECONDITIONS=S1-08 源码与实验室收口已归档
 ACTIONS=只读复核 PR/分支、源树、工件、签名、互斥、账本、systemd 和恢复路径；复核现有安装器的保护及可复用原语；建立本计划和状态坐标
 EXIT_CRITERIA=计划和状态对齐；精确基线、可复用逻辑和源码差距有证据；宿主实际装载和验收债务可追溯
-EVIDENCE=UOTA-01 进场复核与基线测试台账
+EVIDENCE=UOTA-01 进场复核、基线测试和 v1.1 架构冻结台账
 NEXT_TASK=UOTA-02
 STOP_BOUNDARY=本任务只读核对源码及本地隔离测试，产品源码和实机运行状态无写入
 ~~~
@@ -57,7 +59,7 @@ STOP_BOUNDARY=实验测试签名仅在隔离环境使用，正式签名及安装
 ~~~text
 TASK_ID=UOTA-03
 GOAL=由一个独立维护事务切换 Updater，并保住可验证和可启动的前代
-PRECONDITIONS=UOTA-02 签名包和本地验证成立
+PRECONDITIONS=UOTA-01 架构冻结已归档，UOTA-02 签名包和本地验证成立
 ACTIONS=集成共享互斥和持久维护责任；在候选启用前自检；以可恢复的持久顺序切换；核对真实装载与状态后提交；失败由可靠恢复入口启用并验证前代
 EXIT_CRITERIA=活跃事务和坏账本 fail closed；一次授权只执行一个切换；候选启动前失败、启动失败及提交前中断可恢复；前代健康确认后才解除恢复责任；业务账本不被清除或误报
 EVIDENCE=共享互斥、进程交接、前代保留、启动和回退单元/隔离证据
