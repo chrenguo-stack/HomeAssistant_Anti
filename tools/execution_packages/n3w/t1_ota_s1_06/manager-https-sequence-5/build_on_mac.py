@@ -101,7 +101,8 @@ def build(args):
     manifest = json.loads((PACKAGE / "release.draft.json").read_bytes())
 
     with tempfile.TemporaryDirectory(prefix="n3w-s1-06-mac-signer-") as temporary:
-        stage = Path(temporary)
+        # macOS can provide TMPDIR through the /var symlink.
+        stage = Path(temporary).resolve(strict=True)
         tar = verified_tar(args.artifact, manifest, stage)
         candidate = stage / "candidate"
         candidate.mkdir()
