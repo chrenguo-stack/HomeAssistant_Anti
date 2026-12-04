@@ -23,6 +23,12 @@ from n3w_t1_core_updater_v2_common import (
 )
 
 STATE_ROOT_V2 = Path("/var/lib/n3w-t1-core-updater")
+UPDATER_MIGRATION_RECORD = "updater-migration.json"
+UPDATER_MIGRATION_SCHEMA = "gh.n3w-t1-updater-migration/1"
+UPDATER_MIGRATION_FIELDS = frozenset({
+    "schema", "phase", "authorization_sha256", "manifest_sha256", "boot_sha256",
+    "device_sha256", "baseline_sha256",
+})
 HA_USB_TX_SCHEMA_GUARD = "gh.n3w-t1-core-updater-homeassistant-usb-transaction/1"
 HA_USB_ACTIVE_FILE_GUARD = "homeassistant-usb-upgrade.json"
 BROKER_TX_SCHEMA_GUARD = "gh.n3w-t1-core-updater-broker-transaction/1"
@@ -261,6 +267,24 @@ class V2StateStore:
 
     def require_updater_idle(self) -> None:
         """Reject a new business write while the host Updater has recovery responsibility."""
+        if os.path.lexists(self.root / UPDATER_MIGRATION_RECORD):
+            from n3w_t1_core_updater_bootstrap import BootstrapError, _private_directory, _read_record
+
+            try:
+                directory = _private_directory(self.root)
+                try:
+                    migration = _read_record(directory, UPDATER_MIGRATION_RECORD)
+                    if (
+                        migration is None or migration.keys() != UPDATER_MIGRATION_FIELDS
+                        or migration["schema"] != UPDATER_MIGRATION_SCHEMA or migration["phase"] != "COMMITTED"
+                    ):
+                        raise UpdaterV2Error("updater_first_migration_pending")
+                    # A terminal rename can become visible before its directory sync succeeds.
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+            except (OSError, BootstrapError) as error:
+                raise UpdaterV2Error("updater_first_migration_unavailable") from error
         try:
             (self.root / "updater-activation.json").lstat()
         except FileNotFoundError:
