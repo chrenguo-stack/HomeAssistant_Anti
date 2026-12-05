@@ -10,6 +10,10 @@
 - 在同一实验场景中停止 HA、确认 HTTP 已不可达、再启动 HA。重开 T1 设备页后显示「Home Assistant 升级失败，已恢复升级前的版本」及 `2026.10.0-0c73235a`。总计三次真实 MQTT 点击对应三次 IPC 提交。状态读回维持宿主账本不变。
 - 冻结 Updater PYZ 摘要为 `3f3d275d7e2839fe29d06ce4b69603d2a60339ad0768fce4357cb32d3db8fa05`。设备身份、USB 枚举、镜像切换与隔离目标版本来自 R9-02 夹具。页面、MQTT、签名校验、IPC、恢复 worker 和 HA 进程重启实际运行。本轮本地测试覆盖产品源码和用户路径，备用 T1、正式签名及候选镜像实机切换仍需对应范围的验证。
 
+## ARM64 工件
+
+原生 ARM64 构建执行 CLI、依赖校验、Ruff 和全量回归，1,580 项通过、1 项跳过。工件 `15944516210` 绑定精确源码及固定基础镜像。第二个独立 Runner 重新下载原始 ZIP，核对 SHA-256 和 CRC，解出并复算 TAR，重新装载核对容器镜像身份，再从实际镜像读取升级提醒和运行 CLI。两项作业均通过。 [镜像构建](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47547284440/job/145758647205) · [独立回验](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47547493619/job/145759317465) · [工件绑定](artifacts/r9-03-maintenance/manager-arm64-binding.json)
+
 ## 复跑与交接
 
 复跑入口接受现有 HA、Chromium 和冻结工件路径，复用固定提交 `43735060eec716350262ed2847f65beea7b08d33` 的隔离回退夹具。临时凭据及详细日志留在隔离运行目录。 [浏览器复跑入口](artifacts/r9-03-maintenance/run-browser.sh)
@@ -18,4 +22,4 @@
 
 归档入口复跑通过。回滚终态与重启后读回的事务 ID 相同，宿主记录逐项一致。 [脱敏事件](artifacts/r9-03-maintenance/browser-events.jsonl)
 
-`TEST_EVIDENCE_IDS=EV-20261206-005,EV-20261206-006`
+`TEST_EVIDENCE_IDS=EV-20261206-005,EV-20261206-006,EV-20261206-007,EV-20261206-008`

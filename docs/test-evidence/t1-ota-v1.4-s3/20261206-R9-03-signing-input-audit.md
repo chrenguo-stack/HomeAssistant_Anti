@@ -2,6 +2,8 @@
 
 2026-12-06（新加坡时间）。从 `a57022fb4798a497aaec590d22f35df94b1b249a` 继续，产品源码仍绑定 `c79e0b9bf3f0e4a08bd9121bdc9e6003fb7a587f`。审计使用工程证据目录中的冻结 Updater 0.2.0。 [统一候选冻结清单](../../development/N3W_T1_OTA_V1_4_1_R9_03_FREEZE_CHECKLIST_20261205.md)
 
+本文记录调整范围之前的工件和演练。用户批准的现行冻结清单移除了独立状态页站点门禁，并使用新版 Manager 工件。 [当前冻结清单](../../development/N3W_T1_OTA_V1_4_1_R9_03_FREEZE_CHECKLIST_20261205.md)
+
 ## 可交给签名方的工件身份
 
 | 对象 | 本轮确认 |

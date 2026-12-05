@@ -4,7 +4,7 @@ R9-03 本轮交付范围经用户批准调整。用户在升级前通过 HA 现�
 
 上一批 R9-03 工件已通过离线签名和独立回验，五项错误输入均被拒绝。冻结 Updater 拒绝直接使用仓库参考发布中的历史 Compose 路径和未匹配的运行绑定。正式签名继续以获准的目标机前代、单组件范围、S1 下载通道和受控签名入口为准。 [签名前审计与回验](../test-evidence/t1-ota-v1.4-s3/20261206-R9-03-signing-input-audit.md)
 
-R9-03 早期工作归档了独立状态页宿主包和同轮 Manager 的 ARM64 构建、隔离 TLS 与 systemd 恢复验收。更新维护提示和结果展示后的 Manager 需要独立的新工件绑定。 [原型包验收](../test-evidence/t1-ota-v1.4-s3/20261205-R9-03-status-product-delivery.md)
+R9-03 早期工作归档了独立状态页宿主包和同轮 Manager 的 ARM64 构建、隔离 TLS 与 systemd 恢复验收。采用维护提示和恢复结果的新 Manager 工件 `15944516210` 已经原生构建。真实 HA 隔离测试在重启后读回同一笔回滚结果及原运行版本。 [维护结果验收](../test-evidence/t1-ota-v1.4-s3/20261206-R9-03-maintenance-journey.md) [原型包验收](../test-evidence/t1-ota-v1.4-s3/20261205-R9-03-status-product-delivery.md)
 
 R9-02 在已确认的重建 Manager A 隔离基线上收口。真实 HA 控件完成原生 A→B，再发起 HA 准备与安装。冻结宿主在隔离夹具内完成故障回退，两个状态入口一致，Manager B 的已接纳发布记录、账本和登记均保留。停在 R9-03 候选冻结前。 [R9-02 收口](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-confirmed-baseline-host-rollback.md)
 

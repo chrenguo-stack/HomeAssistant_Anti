@@ -6,7 +6,7 @@
 
 | 组件 | 候选绑定 | 冻结前工作 |
 | --- | --- | --- |
-| Manager | 上一候选 `fresh-c79e0b9bf3f0`，工件 `15931799235`，ZIP `8de5e641fd4b708350ff63c37a47431fc3037952285025ed615cc346c8cb497d`，TAR `ea899108015053d80617de8001e9168895c4e4d8b5d4cb9a8fe2ad1b30a81320`，config ID `sha256:f925711782b5aa88f144c22dc9777bf394537283ddb8cb3a52939222c41a8252` | 升级提示和结果展示有源码变更，按新源码重新构建并绑定 ARM64 工件。以真实 HA 控件及批准前代验证进入和恢复结果。 [上一轮原生构建](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47519471505/artifacts/15931799235) · [上一轮原生验收](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47538552943/job/145731381765) |
+| Manager | `fresh-dc1b3bde17ff`，工件 `15944516210`，ZIP `9115802ff9a2d69789796aa640c07fd9fde5af5cb9f65eb3e56591f2e44f8193`，TAR `2a13b87995924a8d2f105dfe67042ce6bf47eee3f0fad26b0a939361bb586976`，config ID `sha256:45143264ec71d9e6064074ee0d21cba6e41c9d540eab03a4b66c60f78b988602` | 源码 `dc1b3bde17ffb7f15f0695194b0e40afe0f16498`，本地真实 HA 用户路径、原生 ARM64 回归和独立工件回验通过。待按实际前代绑定正式单组件签名。 [原生构建](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47547284440) · [HA 恢复结果](../test-evidence/t1-ota-v1.4-s3/20261206-R9-03-maintenance-journey.md) |
 | Home Assistant | `2026.10.4-5881590f`，OCI manifest `sha256:5881590fca108a6e6b5eb9fff1718baeddda9d6dd5b52d1594e3386fe33b4d66`，config ID `sha256:59160fc724d82aa83186f577f46aa8c8abe40af4052502eb32b621943582a5f6`。现验重封装 TAR.GZ `3c9105d222a280a50fbbf99901e4383e593cb91ed3b9dd67aa39f0e7268a8782` | 原 Actions ZIP `13391983948` 已不可取。将通过冻结装载器的传输字节作为新绑定，按批准前代和兼容组合作正式验签。 [HA 传输复验](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-exact-input-recovery.md) |
 | Broker | `2.1.4-5d96ab48`，OCI manifest `sha256:5d96ab48dab65f1198659af538139d999ab474dd78ee1c231ffff0f4d52552e0`，config ID `sha256:7242e9c4722390ce92de3f4a9fb4f21ae8b2d4ed27783f4613d431d128f3af3f`，TAR `e20fd5e3abbc9715d82a8f5d3821e746d71ef1b530e3b146053423e8bb133a8c` | 固定导出器重建的 27,893,760 字节与旧摘要逐字节匹配。按拟开放的 Manager/HA 同伴组合闭合兼容证据。 [Broker 目标清单](../../infra/n3w-t1/upgrades/broker-2.1.4.json) |
 | Updater | `0.2.0`，工件 `15860198124`，外层 ZIP `1871eaf5b1ea3a52d2ecf2e85a4210b812ed6759f5a42dfc58e9d17a94c431ce`，PYZ `3f3d275d7e2839fe29d06ce4b69603d2a60339ad0768fce4357cb32d3db8fa05` | 同时绑定恢复 ZIP 与独立底座 ZIP。签名复核按独立更新轴和批准信任根办理。 [独立验签证据](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md) |
@@ -27,3 +27,7 @@
 - [ ] 从真实 HA 控件发出一次获准安装。以状态读回和持久账本分别核实正常提交、自动恢复旧版，以及 HA 恢复后显示的组件终态和实际运行版本。状态未知和等待原 U 盘期间继续显示相应进展，不能提前显示已恢复。原 U 盘安全拔除仍以宿主确认结果为准。
 - [ ] 为获准迁移提供维护指引。升级后等待服务自行恢复，然后从 T1 设备页打开「系统更新状态」。等待时间以代表性实测为依据，超过窗口后检查 T1 供电和局域网，保留原 U 盘并联系维护人员。宿主事务记录决定结果。
 - [ ] 准备同一冻结候选的 R9-04 备用 T1 只读检查输入。实机写入、故障注入与发布仍在各自授权阶段执行。
+
+## 正式冻结前的只读输入
+
+沿用同一台备用 T1、S1 测试下载通道及原受控签名入口。优先以 Manager 单组件候选做核对。在同一份现行快照内核对已接纳 Stack release ID、三个实际 Docker 镜像 ID、Compose 路径及绑定模式、业务通道当前索引高水位和设备信任指纹。用设备的实际前代生成候选兼容性材料，然后提交相应单组件范围与签名。历史 S1/S2 回执用于复核和预填。HA、Broker 及 Updater 是否有适用迁移，以实际前代和已批准范围为准。
