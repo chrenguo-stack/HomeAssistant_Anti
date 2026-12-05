@@ -1,0 +1,76 @@
+name: N3W T1 R9-02 native ARM64 image continuity
+
+on:
+  push:
+    branches: [verify/n3w-t1-r9-02-artifact-recovery-20261205]
+    paths:
+      - .github/workflows/n3w-t1-r9-02-native-image-continuity.yml
+      - tests/tools/test_n3w_ha_mqtt_bootstrap_isolated_runtime.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  native-runtime:
+    if: github.repository == 'chrenguo-stack/HomeAssistant_Anti'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    env:
+      HA_PREDECESSOR: ghcr.io/home-assistant/home-assistant@sha256:0c73235a9140a9b02e4bf618d06d8c496b12ae70656ecddb0e02ad31ad122be4
+      HA_CANDIDATE: ghcr.io/home-assistant/home-assistant@sha256:5881590fca108a6e6b5eb9fff1718baeddda9d6dd5b52d1594e3386fe33b4d66
+      N3W_OTA_TEST_HA_IMAGE: local/n3w-homeassistant:2026.10.0-0c73235a
+      N3W_OTA_TEST_HA_TARGET_IMAGE: local/n3w-homeassistant:2026.10.4-5881590f
+      N3W_OTA_TEST_BROKER_IMAGE: eclipse-mosquitto:2.1.4-alpine@sha256:5d96ab48dab65f1198659af538139d999ab474dd78ee1c231ffff0f4d52552e0
+      N3W_OTA_TEST_MANAGER_IMAGE: n3w-r9-02-r9-manager:arm64
+      FROZEN_MANAGER_IMAGE: local/greenhouse-manager:fresh-5b32e1ae8210
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify and execute exact Manager, HA and Broker images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          test "$(git rev-parse HEAD:host/greenhouse-manager)" = e31a66f3fdf6439c9c226cbd520393bf18f97ba3
+          test "$(git rev-parse HEAD:tools)" = f70c3f6ce51d9e04e714646b2835d1102976a226
+          download() {
+            if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" > "$2" 2> "$RUNNER_TEMP/download-error"; then
+              sed -E 's@https://([^/]+)/[^" ]+@https://\1/[redacted]@g' "$RUNNER_TEMP/download-error" >&2
+              return 1
+            fi
+            printf '%s  %s\n' "$3" "$2" | sha256sum --check
+          }
+          download 15830168737 "$RUNNER_TEMP/manager.zip" 8f57243168f2d0c4861352e195e284875b862a53886081ab513d5e8501edd7c4
+          unzip -p "$RUNNER_TEMP/manager.zip" greenhouse-manager-arm64.tar > "$RUNNER_TEMP/manager.tar"
+          printf '%s  %s\n' 2de1705096b9dfcecbc260f5acb95898b4df059510b7bc4ae6ea6b60debb23fa "$RUNNER_TEMP/manager.tar" | sha256sum --check
+          docker load -i "$RUNNER_TEMP/manager.tar"
+          test "$(docker image inspect "$FROZEN_MANAGER_IMAGE" --format '{{.Id}} {{.Architecture}}')" = 'sha256:80d34358094638ce9c8ce5fb2635fe0a5c75ee7cc5e8c628b38ab223134e585f arm64'
+          docker run --rm --network none --entrypoint greenhouse-manager "$FROZEN_MANAGER_IMAGE" --help
+          docker pull --platform linux/arm64 "$HA_PREDECESSOR"
+          docker pull --platform linux/arm64 "$HA_CANDIDATE"
+          docker tag "$HA_PREDECESSOR" "$N3W_OTA_TEST_HA_IMAGE"
+          docker tag "$HA_CANDIDATE" "$N3W_OTA_TEST_HA_TARGET_IMAGE"
+          test "$(docker image inspect "$HA_CANDIDATE" --format '{{.Id}} {{.Architecture}}')" = 'sha256:59160fc724d82aa83186f577f46aa8c8abe40af4052502eb32b621943582a5f6 arm64'
+          docker pull --platform linux/arm64 "$N3W_OTA_TEST_BROKER_IMAGE"
+          test "$(docker image inspect "$N3W_OTA_TEST_BROKER_IMAGE" --format '{{.Id}} {{.Architecture}}')" = 'sha256:7242e9c4722390ce92de3f4a9fb4f21ae8b2d4ed27783f4613d431d128f3af3f arm64'
+          download 15860198124 "$RUNNER_TEMP/updater.zip" 1871eaf5b1ea3a52d2ecf2e85a4210b812ed6759f5a42dfc58e9d17a94c431ce
+          unzip -p "$RUNNER_TEMP/updater.zip" recovery.zip > "$RUNNER_TEMP/recovery.zip"
+          printf '%s  %s\n' a68b2f6a572b8287a07318e18fb69a3633ed70e66528c40bc5d6975aa2820f1b "$RUNNER_TEMP/recovery.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/recovery.zip" -d "$RUNNER_TEMP/recovery"
+          printf '%s  %s\n' 3f3d275d7e2839fe29d06ce4b69603d2a60339ad0768fce4357cb32d3db8fa05 "$RUNNER_TEMP/recovery/ha-recovery.pyz" | sha256sum --check
+          echo "N3W_OTA_TEST_RECOVERY_PACKAGE=$RUNNER_TEMP/recovery" >> "$GITHUB_ENV"
+          echo 'R9_02_ARM64_IMAGE_IDENTITIES=PASS'
+
+      - name: Switch and return HA while the isolated Manager and Broker keep running
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install 'pytest>=8,<9'
+          docker build --tag "$N3W_OTA_TEST_MANAGER_IMAGE" host/greenhouse-manager
+          python -m pytest -q -s tests/tools/test_n3w_ha_mqtt_bootstrap_isolated_runtime.py

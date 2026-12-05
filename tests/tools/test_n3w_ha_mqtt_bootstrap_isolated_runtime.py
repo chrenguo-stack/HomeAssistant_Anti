@@ -18,7 +18,7 @@ COMPONENT = (
     / "infra/n3w-t1/homeassistant/custom_components"
     / "n3w_mqtt_bootstrap"
 )
-HA_IMAGE = "ghcr.io/home-assistant/home-assistant:2026.10.0"
+HA_IMAGE = os.environ.get("N3W_OTA_TEST_HA_IMAGE", "ghcr.io/home-assistant/home-assistant:2026.10.0")
 BROKER_IMAGE = os.environ.get("N3W_OTA_TEST_BROKER_IMAGE", "eclipse-mosquitto:2.1.2-alpine")
 USERNAME = "ghs_greenhouse_homeassistant"
 CLIENT_ID = "gh-homeassistant-greenhouse"
@@ -823,6 +823,17 @@ def _assert_broker_probe_noninterference(manager_name, broker_name, ha_name, rep
     assert not probe_writes
 
 
+def _native_container_ids(*names: str) -> tuple[str, ...]:
+    return tuple(_run(["docker", "inspect", "--format", "{{.Id}} {{.Image}} {{.State.Running}}",
+                       name]).stdout.strip() for name in names)
+
+
+def _require_native_ha_image(container: str, image: str) -> None:
+    image_id = _run(["docker", "image", "inspect", image, "--format", "{{.Id}}"]).stdout.strip()
+    actual = _native_container_ids(container)[0].split()
+    assert actual[1:] == [image_id, "true"]
+
+
 def test_exact_homeassistant_image_bootstrap_and_recreate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -833,6 +844,9 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
     manager_image = os.environ.get("N3W_OTA_TEST_MANAGER_IMAGE")
     recovery_package = os.environ.get("N3W_OTA_TEST_RECOVERY_PACKAGE")
     assert (manager_image is None) == (recovery_package is None)
+    switch_image = os.environ.get("N3W_OTA_TEST_HA_TARGET_IMAGE")
+    if switch_image is not None:
+        assert manager_image is not None and switch_image != HA_IMAGE
     broker_dir = tmp_path / "broker"
     ha_config = tmp_path / "ha-config"
     secrets = tmp_path / "secrets"
@@ -1104,6 +1118,12 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
             ])
             _assert_monitoring_self_test(manager_name, broker_name, ha_name)
 
+        if switch_image is not None:
+            _require_native_ha_image(ha_name, HA_IMAGE)
+            peers = _native_container_ids(manager_name, broker_name)
+            assert all(peer.endswith(" true") for peer in peers)
+            common[-1] = switch_image
+
         _run(
             [
                 "docker",
@@ -1140,6 +1160,27 @@ def test_exact_homeassistant_image_bootstrap_and_recreate(
             _assert_broker_probe_noninterference(
                 manager_name, broker_name, ha_name, tmp_path / "n3w" / "replay.sqlite3", monkeypatch,
             )
+        if switch_image is not None:
+            _require_native_ha_image(ha_name, switch_image)
+            assert _native_container_ids(manager_name, broker_name) == peers
+            assert _recorder_states(ha_name, [24.5, 25.5]) == [24.5, 25.5]
+            print("R9_02_HA_ARM64_SWITCH_AND_RECORDING=PASS", flush=True)
+
+            _run(["docker", "rm", "-f", ha_name])
+            reconnect = _broker_client_event_count(broker_name)
+            common[-1] = HA_IMAGE
+            _run(common)
+            restored = _wait_config_entry(
+                entry_path, 120.0, ha_name=ha_name, expected_bootstrap_class="existing_match",
+            )
+            _assert_entry(restored)
+            assert restored["entry_id"] == first["entry_id"]
+            _wait_broker_client_connected(broker_name, minimum_event_count=reconnect + 1, timeout_s=60.0)
+            _require_native_ha_image(ha_name, HA_IMAGE)
+            assert _native_container_ids(manager_name, broker_name) == peers
+            assert _recorder_states(ha_name, [24.5, 25.5]) == [24.5, 25.5]
+            _assert_monitoring_self_test(manager_name, broker_name, ha_name)
+            print("R9_02_HA_ARM64_PREDECESSOR_RETURN_AND_HISTORY=PASS", flush=True)
     finally:
         if manager_image is not None:
             _run(["docker", "rm", "-f", manager_name], check=False)
