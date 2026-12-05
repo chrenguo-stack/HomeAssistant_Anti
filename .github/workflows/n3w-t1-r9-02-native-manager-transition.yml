@@ -94,11 +94,11 @@ jobs:
           export R902_NATIVE_HA_CONFIG="$R902_LAB_ROOT/ha-config"
           export R902_FROZEN_MANAGER_DIR="$RUNNER_TEMP/manager"
           export R902_FROZEN_PYZ="$RUNNER_TEMP/recovery/ha-recovery.pyz"
-          python tests/tools/r9_02_native_lab/prepare_browser.py "$R902_REPO" "$R902_LAB_ROOT/browser"
+          python tests/tools/r9_02_native_lab/prepare_browser.py "$R902_REPO" "$R902_LAB_ROOT/browser" --host-rollback
           python tests/tools/r9_02_native_lab/start_lab.py "$R902_REPO" "$R902_LAB_ROOT"
           python "$R902_LAB_ROOT/browser/browser_ota.py" manager native_manager | tee "$R902_LAB_ROOT/browser.log"
-          jq -cs 'map(select(.event == "native_manager_committed" or .event == "native_followup_ha_failure_returned")) | if length == 2 then . else error("Missing paired result") end' "$R902_LAB_ROOT/browser.log" > "$R902_LAB_ROOT/evidence/browser-result.json"
-          echo 'R9_02_NATIVE_MANAGER_PAIRED_RESULT=PASS'
+          jq -cs 'map(select(.event == "native_manager_committed" or .event == "frozen_host_ha_rollback")) | if length == 2 then . else error("Missing paired result") end' "$R902_LAB_ROOT/browser.log" > "$R902_LAB_ROOT/evidence/browser-result.json"
+          echo 'R9_02_HA_FROZEN_HOST_ROLLBACK=PASS'
 
       - uses: actions/upload-artifact@v4
         with:

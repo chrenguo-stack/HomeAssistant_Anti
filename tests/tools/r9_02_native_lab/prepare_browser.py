@@ -58,6 +58,29 @@ def prepare(repo, destination):
                 elif scenario == "unknown_outcome":''')
     source = replace_once(source, 'executable_path="/usr/bin/chromium"',
                           'executable_path=os.environ["R902_CHROMIUM"]')
+    if "--host-rollback" in sys.argv:
+        from prepare_rollback import prepare as prepare_rollback
+
+        prepare_rollback(repo, destination)
+        shutil.copyfile(Path(__file__).with_name("browser_rollback.py"), destination / "browser_rollback.py")
+        source = replace_once(
+            source, "from native_manager_host import NativeManagerHost",
+            "from native_manager_host import NativeManagerHost\nfrom browser_rollback import verify_host_rollback",
+        )
+        source = replace_once(
+            source, '        executor = HaUsbIpcExecutor(store=ha_store, admission_resolver=resolver)',
+            '        patch.setattr("n3w_t1_core_updater_ha_ipc.observe_bound_usb_mounts",\n'
+            '                      lambda *_: ("OBSERVED", "MOUNT_SEEN") if media_present[0] else ("NOT_OBSERVED", "UNKNOWN"))\n'
+            '        executor = HaUsbIpcExecutor(store=ha_store, admission_resolver=resolver)',
+        )
+        source = replace_once(source, '''                    failed, restored = host.check_failed_ha_candidate(store.path)
+                    evidence(event="native_followup_ha_failure_returned", failed_image_id=failed,
+                             restored_image_id=restored, manager_commit_retained=True,
+                             new_registration_preserved=True, trigger="isolated Docker fixture")''',
+                              '''                    verify_host_rollback(
+                        work, host, store, executor, page, patch, ipc_observations, media_present,
+                        click_button, close_dialog, until, page_result,
+                    )''')
     (destination / "browser_ota.py").write_text(source)
 
 

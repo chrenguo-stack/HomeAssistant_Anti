@@ -158,6 +158,12 @@ class NativeManagerHost(FakeHost):
         self.record_registration("node_r902_new", "00000000000b", "41")
         assert self.registrations() == ["node_ci_receipt", "node_r902_new"]
 
+    def check_peers_after_host_lab(self, peers):
+        assert self.peer_identity() == self.peer_before
+        for component, container in (("manager", BUSINESS_NAME), ("broker", BROKER_NAME)):
+            runtime = inspected(container)
+            assert runtime["State"]["Running"] and runtime["Image"] == peers[component][1]
+
     def check_failed_ha_candidate(self, current):
         business = inspected(BUSINESS_NAME)
         broker = inspected(BROKER_NAME)
