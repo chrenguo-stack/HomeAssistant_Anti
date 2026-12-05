@@ -1,4 +1,4 @@
-### 2026-12-05 — KF-167 备用 T1 迁移探针加载完整模块超过时限（隔离回归通过，实机预检待复验）
+### 2026-12-05 — KF-167 备用 T1 迁移探针加载完整模块超过时限（实机预检通过，迁移待验）
 
 - 精确迁移执行器在备用机 `plan` 阶段返回 `updater_ipc_health_unverified`，授权未进入认领。现场原因需要单独核对进程身份、监听 FD、Manager UID 状态回执和暂存执行器权限。
 - 已用归档 R2 隔离验证只读分项收集。先取得现场回执，再决定是否修复执行器或现场准备。 [现场停止与取证](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-ipc-preflight-stop.md)
@@ -12,6 +12,8 @@
 - 备用机在同一 IPC 进程下确认完整导入用时 4,178 毫秒，仅加载底座的完整探针耗时 861 毫秒。将探针分流提前到迁移 ZIP 入口，保留既有 UID、状态校验和 4 秒门限。 [现场分段计时](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-ipc-preflight-stop.md#备用机计时确认导入开销)
 
 - `b56285dc` 修复完成精确构建和独立 Runner 回归，现场使用新清单重新执行只读计划。 [修复及工件](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-migration-probe-startup-repair.md)
+
+- 修复工件 `15907502860` 在同一备用机通过完整只读 `plan`，以新清单重新绑定已获批准的首次迁移。 [新版现场回执](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-repaired-migration-plan-pass.md)
 
 ### 2026-12-05 — KF-166 迁移探针在严格 umask 下无法读取公开执行器（隔离回归通过，实机待验）
 
