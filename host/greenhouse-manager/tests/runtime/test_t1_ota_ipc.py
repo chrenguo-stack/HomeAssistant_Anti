@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import socket
 import threading
+from http import HTTPStatus
+from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +31,7 @@ from greenhouse_manager.runtime.t1_ota_manager import (
     OtaControlIntent,
     OtaRuntimeSnapshot,
 )
+from greenhouse_manager.runtime.t1_ota_status_page import StatusPageServer
 
 
 def _serve_once(
@@ -138,6 +141,54 @@ def test_bridge_reads_product_status_through_separate_schema(tmp_path):
     assert UnixSocketOtaBridge(path).get_product_ota_status() == response
     thread.join(2)
     assert captured == [{"schema": PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA, "operation": "status"}]
+
+
+def test_independent_http_page_uses_only_the_read_only_unix_status_operation(tmp_path):
+    path = tmp_path / "ota.sock"
+    captured = []
+    ipc = _serve_once(path, _product_status(), captured)
+    bridge = UnixSocketOtaBridge(path, timeout_s=0.25)
+    with StatusPageServer(0, bridge.get_product_ota_status) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        connection = HTTPConnection(*server.server_address, timeout=2)
+        try:
+            for method, target, headers in (
+                ("POST", "/", {}),
+                ("GET", "/install", {}),
+                ("GET", "/", {"Host": "different.example"}),
+            ):
+                connection.request(method, target, headers=headers)
+                rejected = connection.getresponse()
+                assert rejected.status >= 400
+                rejected.read()
+            assert captured == []
+
+            connection.request("GET", "/")
+            response = connection.getresponse()
+            assert response.status == HTTPStatus.OK
+            assert response.headers["Cache-Control"] == "no-store"
+            page = response.read().decode()
+            assert "当前更新 · Broker" in page
+            assert "正在恢复" in page
+            assert "服务暂不可用" in page
+            assert "升级失败，已恢复升级前的版本" in page
+            assert "2026.10.0-0c73235a" in page
+            assert "请在系统更新状态中确认 U 盘可以安全拔除" in page
+            assert str(path) not in page
+            ipc.join(2)
+            assert captured == [{"schema": PRODUCT_STATUS_MOUNT_REQUEST_SCHEMA, "operation": "status"}]
+
+            connection.request("GET", "/")
+            unavailable = connection.getresponse()
+            assert unavailable.status == HTTPStatus.SERVICE_UNAVAILABLE
+            page = unavailable.read().decode()
+            assert "状态不可用" in page
+            assert "升级失败" not in page
+        finally:
+            connection.close()
+            server.shutdown()
+            worker.join(2)
 
 
 @pytest.mark.parametrize(("schema", "older_request"), [

@@ -133,6 +133,9 @@ def test_state_and_attributes_expose_only_public_projection() -> None:
         )
     )
     state = messages["gh/v1/system-001/state/t1/homeassistant/ota"].payload
+    notice = state.pop("release_summary")
+    assert "保持供电和 U 盘连接" in notice
+    assert "维护期曲线可能有缺口" in notice
     attributes = messages[
         "gh/v1/system-001/state/t1/homeassistant/ota/attributes"
     ].payload
@@ -293,3 +296,33 @@ def test_system_entry_displays_observed_upgrade_status(active, status, intent, m
     assert "command_topic" not in system.payload
     attributes = messages["gh/v1/system-001/state/t1/homeassistant/ota/attributes"].payload
     assert attributes["product_ota_message"] == message
+
+
+@pytest.mark.parametrize(("active", "ha_status", "phase", "media", "presence", "message"), [
+    (None, "COMMITTED", "U13A_COMMITTED", "EJECT_NOT_VERIFIED", "OBSERVED", "升级成功"),
+    (None, "ROLLED_BACK", "U13B_ROLLED_BACK", "EJECT_NOT_VERIFIED", "OBSERVED",
+     "升级失败，已恢复升级前的版本"),
+    ("homeassistant", "RECOVERING", "U11_TARGET_INSTALLED_STARTED", "BINDING_RECORDED", "NOT_OBSERVED",
+     "正在恢复，请插回本次升级使用的 U 盘"),
+    ("homeassistant", "ACTIVE", "U4_READY_TO_INSTALL", "BINDING_RECORDED", "OBSERVED", "准备完成，等待安装"),
+])
+def test_system_entry_preserves_ha_terminal_and_steps(active, ha_status, phase, media, presence, message):
+    projected = projection("DISCOVERED")
+    snapshot = ProductOtaSnapshot({
+        "schema": "gh.n3w-t1-ota-status/4",
+        "active_component": active,
+        "transaction_state_available": True,
+        "components": {
+            "manager": {"transaction_status": "IDLE"},
+            "broker": {"transaction_status": "IDLE"},
+            "homeassistant": {
+                "transaction_status": ha_status, "phase": phase, "media_state": media,
+                "bound_media_presence": presence,
+            },
+        },
+    }, datetime.now(UTC))
+    messages = by_topic(HomeAssistantUpdateSurface(system_id="system-001").messages(
+        manifest=projected.manifest, status=projected.status, product_status=snapshot,
+    ))
+    attributes = messages["gh/v1/system-001/state/t1/homeassistant/ota/attributes"].payload
+    assert attributes["product_ota_message"] == f"Home Assistant {message}"
