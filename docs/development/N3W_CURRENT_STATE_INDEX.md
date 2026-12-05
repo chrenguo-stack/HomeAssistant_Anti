@@ -1,6 +1,8 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S3 (2026-12-05)
 
-R9-02 已完成真实 HA 设备页到 MQTT、Manager、冻结 Updater IPC 和隔离账本的验证。补齐 HA 恢复标志与原盘提示的回归。精确业务镜像替换仍待验证，当前保留 R9-02，R9-03 候选冻结暂停。 [R9-02 验收与阻塞](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-isolated-ha-product-acceptance.md)
+R9-02 补验取回 Manager 目标 ZIP 原件，并确认 HA ARM64 镜像内容可用。真实 HA 已复验两项输入的准入，原生 ARM64 夹具完成 HA 镜像切换及前代恢复。精确 Manager 前代 A 工件仍不可取得，R9-03 候选冻结暂停。 [R9-02 补验](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-exact-input-recovery.md)
+
+R9-02 首轮验证了真实 HA 设备页到 MQTT、Manager、冻结 Updater IPC 和隔离账本的链路，并补齐 HA 恢复标志与原盘提示的回归。 [R9-02 验收与阻塞](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-isolated-ha-product-acceptance.md)
 
 R9-01 已完成本地源码和协议入口验收。HA 系统更新状态补齐三组件终态、使用原盘恢复和过期快照处理。独立浏览器状态入口通过与冻结 Updater 的真实 HTTP → Unix IPC 联调。产品网络访问与持久运行绑定列入 R9-03。 [R9-01 本地验收](../test-evidence/t1-ota-v1.4-s3/20261205-R9-01-product-entry-and-local-status.md)
 

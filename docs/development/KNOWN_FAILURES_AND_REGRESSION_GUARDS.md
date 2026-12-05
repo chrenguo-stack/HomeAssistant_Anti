@@ -1,3 +1,7 @@
+### 2026-12-05 — KF-171 HA 的上游 zstd OCI 布局超出冻结装载格式（实验传输已验证）
+
+- GHCR HA 2026.10.4 ARM64 的 22 个层使用 zstd。冻结装载校验拒绝该 OCI 传输。按原 config 和每层 diff ID 重封装为 Docker save tar.gz 后，单标签校验及实验签名准入通过。新传输使用自己的 SHA-256。 [EV-20261205-048、049](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-exact-input-recovery.md)
+
 ### 2026-12-05 — KF-169 HA 原盘恢复被显示为普通升级（隔离浏览器回归通过）
 
 - 冻结 HA USB 账本在 U11 保留 `ACTIVE` 并设置 `recovery_required=true`。旧状态卡和独立页遗漏这一组合，原盘缺失时显示“升级进行中”。
@@ -44,6 +48,7 @@
 - 邻接验证明确绑定 S1 收口采用的 Manager 切片 `15830168737`。核对源 run、源提交、原始 ZIP 摘要与大小，再用同一 S2 候选执行冻结模拟。旧上游工件缺失单独记录。 [UOTA-05 验证](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
 
 - R9-02 可读取 S1 替代切片 `15830168737` 的元数据。执行机的文件传输大小和出站策略阻断本轮精确 ZIP 复核。 [EV-20261205-046](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-isolated-ha-product-acceptance.md)
+- R9-02 续验已复算 S1 替代切片原字节。该包指定的前代 Manager A 工件 `13206763644` 在原仓库及迁移仓库均返回 404。保持按前代运行身份核验的门禁。 [EV-20261205-047、051](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-exact-input-recovery.md)
 
 ### 2026-12-05 — KF-162 Updater 重试可能使用尚未同步的候选槽位
 
