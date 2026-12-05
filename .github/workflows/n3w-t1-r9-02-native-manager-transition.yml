@@ -1,0 +1,113 @@
+name: N3W T1 R9-02 native Manager transition
+
+on:
+  push:
+    branches: [verify/n3w-t1-r9-02-artifact-recovery-20261205]
+    paths:
+      - .github/workflows/n3w-t1-r9-02-native-manager-transition.yml
+      - tests/tools/r9_02_native_lab/**
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  native-manager:
+    if: github.repository == 'chrenguo-stack/HomeAssistant_Anti'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    env:
+      HA_A: ghcr.io/home-assistant/home-assistant@sha256:0c73235a9140a9b02e4bf618d06d8c496b12ae70656ecddb0e02ad31ad122be4
+      HA_B: ghcr.io/home-assistant/home-assistant@sha256:5881590fca108a6e6b5eb9fff1718baeddda9d6dd5b52d1594e3386fe33b4d66
+      R902_NATIVE_HA_A: local/n3w-homeassistant:2026.10.0-0c73235a
+      R902_NATIVE_HA_B: local/n3w-homeassistant:2026.10.4-5881590f
+      R902_NATIVE_MANAGER_A: local/greenhouse-manager:r9-02-a-b863ddd95909
+      R902_NATIVE_MANAGER_B: local/greenhouse-manager:fresh-5b32e1ae8210
+      R902_NATIVE_BROKER_A: eclipse-mosquitto:2.1.2-alpine@sha256:3184566df484a083411a0e70e92c87a264b8f0648df632f10eb23d54d99f4549
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Bind the rebuilt Manager A and frozen target artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          test "$(git rev-parse HEAD:host/greenhouse-manager)" = e31a66f3fdf6439c9c226cbd520393bf18f97ba3
+          test "$(git rev-parse HEAD:tools)" = f70c3f6ce51d9e04e714646b2835d1102976a226
+          cd "$RUNNER_TEMP"
+          mkdir r902 r902/logs r902/evidence rebuilt manager recovery
+          download() {
+            if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" > "$2" 2> download-error; then
+              sed -E 's@https://([^/]+)/[^" ]+@https://\1/[redacted]@g' download-error >&2
+              return 1
+            fi
+            printf '%s  %s\n' "$3" "$2" | sha256sum --check
+          }
+          download 15928338545 rebuilt.zip 52d9742760ccdaf55451e88d8f8b9810ed665600ff54312e42d85bae6aef6910
+          unzip -q rebuilt.zip rebuilt-A.tar.gz binding.json runtime-packages.txt -d rebuilt
+          gzip -dc rebuilt/rebuilt-A.tar.gz > rebuilt/rebuilt-A.tar
+          printf '%s  %s\n' cbe01c8f4348b2d31aacae37d3e51cbd8fa66d15e358d392f8588c1148e82d4b rebuilt/rebuilt-A.tar | sha256sum --check
+          docker load -i rebuilt/rebuilt-A.tar
+          test "$(docker image inspect "$R902_NATIVE_MANAGER_A" --format '{{.Id}} {{.Architecture}}')" = 'sha256:1db20157f0e1a86e03c4404951ce3e851c9800fb66dbd28d3a37c5769d5f5b67 arm64'
+          jq -e '.source_head == "b863ddd959090ca139af76bd68dbef31d773e6de" and (.matches_historical_config_id | not) and (.matches_historical_tar | not)' rebuilt/binding.json
+          cp rebuilt/binding.json rebuilt/runtime-packages.txt r902/evidence/
+          download 15830168737 manager.zip 8f57243168f2d0c4861352e195e284875b862a53886081ab513d5e8501edd7c4
+          unzip -q manager.zip greenhouse-manager-arm64.tar manager-target-v2.json package-binding.json -d manager
+          printf '%s  %s\n' 2de1705096b9dfcecbc260f5acb95898b4df059510b7bc4ae6ea6b60debb23fa manager/greenhouse-manager-arm64.tar | sha256sum --check
+          docker load -i manager/greenhouse-manager-arm64.tar
+          test "$(docker image inspect "$R902_NATIVE_MANAGER_B" --format '{{.Id}} {{.Architecture}}')" = 'sha256:80d34358094638ce9c8ce5fb2635fe0a5c75ee7cc5e8c628b38ab223134e585f arm64'
+          download 15860198124 updater.zip 1871eaf5b1ea3a52d2ecf2e85a4210b812ed6759f5a42dfc58e9d17a94c431ce
+          unzip -p updater.zip recovery.zip > recovery.zip
+          printf '%s  %s\n' a68b2f6a572b8287a07318e18fb69a3633ed70e66528c40bc5d6975aa2820f1b recovery.zip | sha256sum --check
+          unzip -q recovery.zip ha-recovery.pyz -d recovery
+          printf '%s  %s\n' 3f3d275d7e2839fe29d06ce4b69603d2a60339ad0768fce4357cb32d3db8fa05 recovery/ha-recovery.pyz | sha256sum --check
+          docker pull --platform linux/arm64 "$HA_A"
+          docker pull --platform linux/arm64 "$HA_B"
+          docker tag "$HA_A" "$R902_NATIVE_HA_A"
+          docker tag "$HA_B" "$R902_NATIVE_HA_B"
+          docker pull --platform linux/arm64 "$R902_NATIVE_BROKER_A"
+          test "$(docker image inspect "$HA_B" --format '{{.Id}} {{.Architecture}}')" = 'sha256:59160fc724d82aa83186f577f46aa8c8abe40af4052502eb32b621943582a5f6 arm64'
+          echo 'R9_02_NATIVE_LAB_INPUTS=PASS'
+
+      - name: Exercise the HA user control and inspect native Manager transition and follow-up failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install --disable-pip-version-check -e './host/greenhouse-manager[dev]' playwright
+          python -m playwright install --with-deps chromium
+          export R902_CHROMIUM="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          export R902_HA_PASSWORD="$(openssl rand -hex 16)"
+          export R902_MQTT_PASSWORD="$(openssl rand -hex 16)"
+          echo "::add-mask::$R902_HA_PASSWORD"
+          echo "::add-mask::$R902_MQTT_PASSWORD"
+          export R902_REPO="$GITHUB_WORKSPACE"
+          export R902_LAB_ROOT="$RUNNER_TEMP/r902"
+          export R902_NATIVE_HA_CONFIG="$R902_LAB_ROOT/ha-config"
+          export R902_FROZEN_MANAGER_DIR="$RUNNER_TEMP/manager"
+          export R902_FROZEN_PYZ="$RUNNER_TEMP/recovery/ha-recovery.pyz"
+          python tests/tools/r9_02_native_lab/prepare_browser.py "$R902_REPO" "$R902_LAB_ROOT/browser"
+          python tests/tools/r9_02_native_lab/start_lab.py "$R902_REPO" "$R902_LAB_ROOT"
+          python "$R902_LAB_ROOT/browser/browser_ota.py" manager native_manager | tee "$R902_LAB_ROOT/browser.log"
+          jq -cs 'map(select(.event == "native_manager_committed" or .event == "native_followup_ha_failure_returned")) | if length == 2 then . else error("Missing paired result") end' "$R902_LAB_ROOT/browser.log" > "$R902_LAB_ROOT/evidence/browser-result.json"
+          echo 'R9_02_NATIVE_MANAGER_PAIRED_RESULT=PASS'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: n3w-r9-02-native-manager-transition
+          path: ${{ runner.temp }}/r902/evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Remove disposable lab containers
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f n3w-r902-business-manager n3w-r902-ha n3w-r902-broker || true
+          docker network rm n3w-r902-network || true
