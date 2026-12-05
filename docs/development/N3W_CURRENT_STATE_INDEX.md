@@ -1,6 +1,8 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S3 (2026-12-05)
 
-R9-01 已完成本地源码和协议入口验收。HA 系统更新状态补齐三组件终态、使用原盘恢复和过期快照处理。独立浏览器状态入口通过与冻结 Updater 的真实 HTTP → Unix IPC 联调。下一步为 R9-02 本地端到端和成对故障测试。产品网络访问与持久运行绑定列入 R9-03。 [R9-01 本地验收](../test-evidence/t1-ota-v1.4-s3/20261205-R9-01-product-entry-and-local-status.md)
+R9-02 已完成真实 HA 设备页到 MQTT、Manager、冻结 Updater IPC 和隔离账本的验证。补齐 HA 恢复标志与原盘提示的回归。精确业务镜像替换仍待验证，当前保留 R9-02，R9-03 候选冻结暂停。 [R9-02 验收与阻塞](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-isolated-ha-product-acceptance.md)
+
+R9-01 已完成本地源码和协议入口验收。HA 系统更新状态补齐三组件终态、使用原盘恢复和过期快照处理。独立浏览器状态入口通过与冻结 Updater 的真实 HTTP → Unix IPC 联调。产品网络访问与持久运行绑定列入 R9-03。 [R9-01 本地验收](../test-evidence/t1-ota-v1.4-s3/20261205-R9-01-product-entry-and-local-status.md)
 
 UOTA-07 完成 S2 限定范围收口，交接 S3 / R9-01。备用 T1 的首次迁移及冻结 Updater `0.2.0` 签名试运行均已提交，实装与水位一致，业务基线和 IPC 回读均匹配。回退与中断由精确隔离证据覆盖。实机断电、强制回退及生产放行仍待各自验收。 [UOTA-07 收口](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-07-stage-closure-and-s3-handoff.md) · [备用 T1 签名试运行](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-signed-trial-accepted.md)
 

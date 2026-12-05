@@ -1,3 +1,12 @@
+### 2026-12-05 — KF-169 HA 原盘恢复被显示为普通升级（隔离浏览器回归通过）
+
+- 冻结 HA USB 账本在 U11 保留 `ACTIVE` 并设置 `recovery_required=true`。旧状态卡和独立页遗漏这一组合，原盘缺失时显示“升级进行中”。
+- 从真实 HA 控件发起后，以冻结 Updater 的同笔夹具账本复现。修复依据宿主恢复标志和观察到的原盘状态显示提示。增加缺盘、原盘已见与正常 U11 的回归。 [EV-20261205-044、045](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-isolated-ha-product-acceptance.md)
+
+### 2026-12-05 — KF-170 Cloud Docker 的 vfs 存储限制阻断 HA 镜像解包（环境约束）
+
+- 在隔离 Cloud Linux 拉取 HA 2026.10.4 时，层下载后在解包阶段返回 `no space left on device`。采用同版本 HA Core 的原生前端验证产品控件，镜像切换仍需精确业务工件和足够的容器存储。 [EV-20261205-046](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-isolated-ha-product-acceptance.md)
+
 ### 2026-12-05 — KF-168 统一状态卡漏报 HA 终态并可显示过期状态（本地回归通过）
 
 - 原卡片只按 Manager 和 Broker 汇总空闲时的终态。HA 已提交或已恢复时可能没有相应结果。MQTT 保留快照再次送达时，单靠接收时限也可能显示陈旧结果。
@@ -33,6 +42,8 @@
 
 - 同提交的 Manager 源码和 KF-144 通过。原 Manager 精确包作业指定 `13319777217`，上游 API 返回 404，依赖该 ZIP 的 Pre-U1 跳过。
 - 邻接验证明确绑定 S1 收口采用的 Manager 切片 `15830168737`。核对源 run、源提交、原始 ZIP 摘要与大小，再用同一 S2 候选执行冻结模拟。旧上游工件缺失单独记录。 [UOTA-05 验证](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
+
+- R9-02 可读取 S1 替代切片 `15830168737` 的元数据。执行机的文件传输大小和出站策略阻断本轮精确 ZIP 复核。 [EV-20261205-046](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-isolated-ha-product-acceptance.md)
 
 ### 2026-12-05 — KF-162 Updater 重试可能使用尚未同步的候选槽位
 

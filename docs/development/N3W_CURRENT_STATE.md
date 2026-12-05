@@ -1,6 +1,8 @@
 ## Current T1 Core Stack OTA authority — V1.4.1 / S3 (2026-12-05)
 
-R9-01 已完成本地源码和协议入口验收。HA 系统更新状态补齐三组件终态、使用原盘恢复和过期快照处理。独立浏览器状态入口通过与冻结 Updater 的真实 HTTP → Unix IPC 联调。下一步为 R9-02 本地端到端和成对故障测试。产品网络访问与持久运行绑定列入 R9-03。 [R9-01 本地验收](../test-evidence/t1-ota-v1.4-s3/20261205-R9-01-product-entry-and-local-status.md)
+R9-02 已完成真实 HA 设备页到 MQTT、Manager、冻结 Updater IPC 和隔离账本的验证。补齐 HA 恢复标志与原盘提示的回归。精确业务镜像替换仍待验证，当前保留 R9-02，R9-03 候选冻结暂停。 [R9-02 验收与阻塞](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-isolated-ha-product-acceptance.md)
+
+R9-01 已完成本地源码和协议入口验收。HA 系统更新状态补齐三组件终态、使用原盘恢复和过期快照处理。独立浏览器状态入口通过与冻结 Updater 的真实 HTTP → Unix IPC 联调。产品网络访问与持久运行绑定列入 R9-03。 [R9-01 本地验收](../test-evidence/t1-ota-v1.4-s3/20261205-R9-01-product-entry-and-local-status.md)
 
 UOTA-07 完成 S2 限定范围收口，交接 S3 / R9-01。备用 T1 的首次迁移及冻结 Updater `0.2.0` 签名试运行均已提交，实装与水位一致，业务基线和 IPC 回读均匹配。回退与中断由精确隔离证据覆盖。实机断电、强制回退及生产放行仍待各自验收。 [UOTA-07 收口](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-07-stage-closure-and-s3-handoff.md) · [备用 T1 签名试运行](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-signed-trial-accepted.md)
 
@@ -47,9 +49,9 @@ S2_MASTER_TASK_DOCUMENT_SHA=962b4853f5f60d167abc129d8454763ea206ce7b
 S1_MASTER_TASK_DOCUMENT_SHA=fb565e7626a59b7e51f361fdd79d04eed58eae89
 S1_CLOSURE_ARCHIVE_COMMIT=2b42a294161e8ba0bdd7c2579bb4fdf7c89d683f
 ACTIVE_STAGE_ID=N3W_T1_CORE_STACK_OTA_V1_4_1_R9_PRODUCT_ACCEPTANCE
-CURRENT_TASK_ID=R9-01
-NEXT_TASK_ID=R9-02
-NEXT_TASK_BLOCKED=false
+CURRENT_TASK_ID=R9-02
+NEXT_TASK_ID=R9-03
+NEXT_TASK_BLOCKED=true
 S2_STATUS=CLOSED_PASS_SCOPED_LIVE_AND_ISOLATED
 S2_PRODUCTION_RELEASE_READY=false
 S3_ENTRY_TASK_ID=R9-01
@@ -58,6 +60,10 @@ R9_01_STATUS=COMPLETE_SCOPED_LOCAL
 R9_01_SOURCE_HEAD=add51b6e836cd0b5f5f175877833a00ffda16380
 R9_01_SOURCE_TREE=3675bc1250b2137175180958f60dfde893b0a8bf
 R9_01_TEST_EVIDENCE_IDS=EV-20261205-039,EV-20261205-040,EV-20261205-041
+R9_02_STATUS=PARTIAL_EXACT_ARTIFACTS_BLOCKED
+R9_02_SOURCE_HEAD=323baf0a0916d5f3fe72af2b566ce7ba792bd6b4
+R9_02_SOURCE_TREE=f568a9e070c2cd411e81e6b2604e74fdc5dd6c89
+R9_02_TEST_EVIDENCE_IDS=EV-20261205-042,EV-20261205-043,EV-20261205-044,EV-20261205-045,EV-20261205-046
 R9_STATUS_PAGE_PRODUCT_ROUTE=R9_03_CANDIDATE_GATE
 UOTA_01_STATUS=COMPLETE_SOURCE_BASELINE
 UOTA_01_DESIGN_STATUS=FROZEN
