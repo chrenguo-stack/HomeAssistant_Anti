@@ -3,6 +3,8 @@
 - 精确迁移执行器在备用机 `plan` 阶段返回 `updater_ipc_health_unverified`，授权未进入认领。现场原因需要单独核对进程身份、监听 FD、Manager UID 状态回执和暂存执行器权限。
 - 已用归档 R2 隔离验证只读分项收集。先取得现场回执，再决定是否修复执行器或现场准备。 [现场停止与取证](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-ipc-preflight-stop.md)
 
+- 后续同一开机周期的实机采样通过全部 IPC 判据，R2 仍实装，首次迁移认领日志缺席。聚合失败的原因未复现，保留完整 `plan` 重试门禁。 [备用机回执](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-ipc-preflight-stop.md#后续备用机只读回执)
+
 ### 2026-12-05 — KF-166 迁移探针在严格 umask 下无法读取公开执行器（隔离回归通过，实机待验）
 
 - 构建目录和执行器继承 `077` umask 时，Manager UID 无法执行旧 IPC 回执探针，迁移预检会停止。
