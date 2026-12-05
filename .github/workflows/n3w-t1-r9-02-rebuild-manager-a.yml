@@ -53,13 +53,13 @@ jobs:
           assert text.startswith("FROM python:3.11-slim AS runtime\n")
           assert text.count("RUN python -m pip install --upgrade pip") == 1
           text = text.replace("FROM python:3.11-slim AS runtime", f"FROM {os.environ['BASE']} AS runtime")
-          text = text.replace(
-              "RUN python -m pip install --upgrade pip\n    && python -m pip install '.[pairing]'",
+          install = text.index("RUN python -m pip install --upgrade pip")
+          end = text.index("\n\nUSER greenhouse", install)
+          text = text[:install] + (
               "RUN --mount=type=bind,source=runtime-constraints.txt,target=/tmp/runtime-constraints.txt "
-              "python -m pip install pip==26.3 setuptools==80.9.0 wheel==0.45.1\n"
-              "    && python -m pip install --no-build-isolation -c /tmp/runtime-constraints.txt '.[pairing]'",
-          )
-          assert "--no-build-isolation" in text
+              "python -m pip install pip==26.3 setuptools==80.9.0 wheel==0.45.1 "
+              "&& python -m pip install --no-build-isolation -c /tmp/runtime-constraints.txt '.[pairing]'"
+          ) + text[end:]
           p.write_text(text)
           PY
           docker buildx build --platform linux/arm64 --tag "$LAB_IMAGE" --load .
