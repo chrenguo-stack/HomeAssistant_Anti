@@ -1,0 +1,32 @@
+name: N3W T1 R9-03 isolated status delivery
+
+on:
+  push:
+    branches: [verify/n3w-t1-r9-03-candidate-20261205]
+    paths:
+      - .github/workflows/n3w-t1-r9-03-status-delivery.yml
+      - tests/tools/r9_03_candidate/verify_status_delivery.sh
+      - tests/tools/r9_03_candidate/status_fixture.py
+      - tests/tools/r9_03_candidate/trusted_status_proxy.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  independent-status:
+    if: github.repository == 'chrenguo-stack/HomeAssistant_Anti'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Exercise a supervised host status process from a separate user network
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:host/greenhouse-manager)" = e31a66f3fdf6439c9c226cbd520393bf18f97ba3
+          bash tests/tools/r9_03_candidate/verify_status_delivery.sh
