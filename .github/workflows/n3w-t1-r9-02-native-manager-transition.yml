@@ -23,7 +23,8 @@ jobs:
       R902_NATIVE_HA_B: local/n3w-homeassistant:2026.10.4-5881590f
       R902_NATIVE_MANAGER_A: local/greenhouse-manager:r9-02-a-b863ddd95909
       R902_NATIVE_MANAGER_B: local/greenhouse-manager:fresh-5b32e1ae8210
-      R902_NATIVE_BROKER_A: eclipse-mosquitto:2.1.2-alpine@sha256:3184566df484a083411a0e70e92c87a264b8f0648df632f10eb23d54d99f4549
+      BROKER_A: eclipse-mosquitto:2.1.2-alpine@sha256:3184566df484a083411a0e70e92c87a264b8f0648df632f10eb23d54d99f4549
+      R902_NATIVE_BROKER_A: local/n3w-mosquitto:2.1.2-3184566d
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -70,7 +71,8 @@ jobs:
           docker pull --platform linux/arm64 "$HA_B"
           docker tag "$HA_A" "$R902_NATIVE_HA_A"
           docker tag "$HA_B" "$R902_NATIVE_HA_B"
-          docker pull --platform linux/arm64 "$R902_NATIVE_BROKER_A"
+          docker pull --platform linux/arm64 "$BROKER_A"
+          docker tag "$BROKER_A" "$R902_NATIVE_BROKER_A"
           test "$(docker image inspect "$HA_B" --format '{{.Id}} {{.Architecture}}')" = 'sha256:59160fc724d82aa83186f577f46aa8c8abe40af4052502eb32b621943582a5f6 arm64'
           echo 'R9_02_NATIVE_LAB_INPUTS=PASS'
 
