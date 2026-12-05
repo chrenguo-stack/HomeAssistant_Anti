@@ -88,6 +88,45 @@ class ProductComponentStatus(TypedDict):
     bound_media_mounts: NotRequired[str]
 
 
+PRODUCT_COMPONENT_NAMES = {"manager": "Manager", "homeassistant": "Home Assistant", "broker": "Broker"}
+_TERMINAL_MESSAGES = {
+    "COMMITTED": "升级成功",
+    "ROLLED_BACK": "升级失败，已恢复升级前的版本",
+    "PREPARE_REJECTED": "升级未开始",
+}
+_RECOVERY_STATUSES = {"ROLLING_BACK", "RECOVERING", "FAILED_EMERGENCY"}
+
+
+def product_component_message(record: ProductComponentStatus, *, active: bool) -> str | None:
+    status = record["transaction_status"]
+    if active:
+        # HA's USB ledger can keep ACTIVE while recording a pending recovery.
+        ha_recovery_pending = (
+            status == "ACTIVE"
+            and record["media_state"] == "BINDING_RECORDED"
+            and record["recovery_required"] is True
+        )
+        if status in _RECOVERY_STATUSES or ha_recovery_pending:
+            if record.get("bound_media_presence") == "NOT_OBSERVED":
+                return "正在恢复，请插回本次升级使用的 U 盘"
+            return "正在恢复"
+        if record["media_state"] == "CAPACITY_BLOCKED":
+            return "等待 U 盘空间"
+        if record["media_state"] == "AWAITING_BINDING":
+            return "等待本次升级使用的 U 盘"
+        if record["phase"] in {"U4_READY_TO_INSTALL", "B3_READY_TO_INSTALL"}:
+            return "准备完成，等待安装"
+        if record["phase"] in {"U3_TARGET_DOWNLOADING_VERIFYING", "B2_TARGET_STAGING_VERIFYING"}:
+            return "正在下载并校验更新"
+        return "升级进行中"
+    if status in _TERMINAL_MESSAGES:
+        return _TERMINAL_MESSAGES[status]
+    archived = record.get("archived_terminal")
+    if status == "IDLE" and archived is not None:
+        return f"上次{_TERMINAL_MESSAGES[archived['transaction_status']]}"
+    return None
+
+
 class ProductOtaStatus(TypedDict):
     schema: str
     transaction_state_available: bool

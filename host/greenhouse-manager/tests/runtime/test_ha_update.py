@@ -333,3 +333,23 @@ def test_system_entry_preserves_ha_terminal_and_steps(
     ))
     attributes = messages["gh/v1/system-001/state/t1/homeassistant/ota/attributes"].payload
     assert attributes["product_ota_message"] == f"Home Assistant {message}"
+
+
+def test_status_url_appears_before_install_without_changing_controls() -> None:
+    surface = HomeAssistantUpdateSurface(system_id="system-001")
+    projected = projection("DISCOVERED")
+    url = "https://status.example.test/"
+    messages = by_topic(surface.messages(
+        manifest=projected.manifest, status=projected.status, status_url=url,
+    ))
+    discovery = messages[surface.update_discovery_topic].payload
+    assert discovery["device"]["configuration_url"] == url
+    assert "command_topic" not in discovery
+    assert messages[surface.prepare_discovery_topic].payload["device"]["configuration_url"] == url
+    assert messages[surface.product_discovery_topic].payload["device"]["configuration_url"] == url
+    assert messages[discovery["state_topic"]].payload["release_summary"].endswith(
+        f"[查看独立更新状态]({url})"
+    )
+
+    default = by_topic(surface.messages(manifest=projected.manifest, status=projected.status))
+    assert "configuration_url" not in default[surface.update_discovery_topic].payload["device"]

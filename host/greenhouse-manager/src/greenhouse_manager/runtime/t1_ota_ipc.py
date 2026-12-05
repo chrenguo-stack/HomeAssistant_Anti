@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import ipaddress
 import json
+import os
 import re
 import socket
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from .t1_ota_manager import (
     PRODUCT_INTENT_ACTIONS,
@@ -191,6 +195,47 @@ def _read_frame(connection: socket.socket) -> bytes:
     if not payload:
         raise OtaControlError("ota_ipc_response_invalid")
     return bytes(payload)
+
+
+STATUS_URL_FILENAME = "status-url"
+_HTTPS_ORIGIN = re.compile(r"https://[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?/?")
+_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def read_public_status_url(path: Path) -> str | None:
+    """Read an optional HTTPS origin published by the host, never from MQTT."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as source:
+            metadata = os.fstat(source.fileno())
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0 or metadata.st_mode & 0o022:
+                return None
+            raw = source.read(322)
+            if len(raw) > 321:
+                return None
+            url = raw.decode("ascii").removesuffix("\n")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if len(url) > 320 or _HTTPS_ORIGIN.fullmatch(url) is None:
+        return None
+    try:
+        origin = urlsplit(url)
+        host = origin.hostname
+        if host is None or origin.port == 0 or host == "localhost" or host.endswith(".localhost"):
+            return None
+    except ValueError:
+        return None
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        if host.replace(".", "").isdigit() or not all(
+            _DNS_LABEL.fullmatch(label) for label in host.split(".")
+        ):
+            return None
+    else:
+        if address.is_loopback or address.is_unspecified or address.is_multicast:
+            return None
+    return f"https://{origin.netloc}/"
 
 
 class ApprovedManifestFileProvider:

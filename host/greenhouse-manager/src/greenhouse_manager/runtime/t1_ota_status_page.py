@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 import argparse
+import os
+import tempfile
 from collections.abc import Callable
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
-from .ha_update import PRODUCT_COMPONENT_NAMES, product_component_message
-from .t1_ota_ipc import UnixSocketOtaBridge
-from .t1_ota_manager import OtaControlError, ProductOtaStatus
+from .t1_ota_ipc import STATUS_URL_FILENAME, UnixSocketOtaBridge, read_public_status_url
+from .t1_ota_manager import (
+    PRODUCT_COMPONENT_NAMES,
+    OtaControlError,
+    ProductOtaStatus,
+    product_component_message,
+)
 
 _LOOPBACK = "127.0.0.1"
 _IPC_SOCKET = "/run/n3w/t1-ota/ha-ota.sock"
+_SITE_STATUS_URL = Path("/etc/n3w-t1-ota-status/public-url")
 
 
 def render_page(status: ProductOtaStatus | None) -> tuple[HTTPStatus, bytes]:
@@ -126,11 +134,33 @@ class StatusRequestHandler(BaseHTTPRequestHandler):
         return
 
 
+def publish_status_url(source: Path, target: Path) -> None:
+    """Mirror the site's public origin into the existing read-only Manager bind."""
+    if (url := read_public_status_url(source)) is None:
+        target.unlink(missing_ok=True)
+        return
+    with tempfile.NamedTemporaryFile(
+        mode="w", dir=target.parent, encoding="ascii", delete=False,
+    ) as pending:
+        temporary = Path(pending.name)
+        try:
+            pending.write(f"{url}\n")
+            pending.flush()
+            os.fchmod(pending.fileno(), 0o644)
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--socket", default=_IPC_SOCKET)
+    parser.add_argument("--publish-configured-url", action="store_true")
     args = parser.parse_args()
+    if args.publish_configured_url:
+        publish_status_url(_SITE_STATUS_URL, Path(_IPC_SOCKET).with_name(STATUS_URL_FILENAME))
+        return 0
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
     read_status = UnixSocketOtaBridge(args.socket).get_product_ota_status

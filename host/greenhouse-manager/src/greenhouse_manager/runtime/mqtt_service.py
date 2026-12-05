@@ -28,6 +28,7 @@ from .pairing_intake import (
     redacted_pairing_id,
 )
 from .registration import NodeIdLeaseState, RegistrationRegistry
+from .t1_ota_ipc import STATUS_URL_FILENAME, read_public_status_url
 from .t1_ota_manager import OtaControlError, T1OtaManager
 from .topics import (
     canonical_telemetry_subscription,
@@ -258,11 +259,13 @@ class ManagerMqttService:
         if self.ota_manager is None or self.ha_update is None:
             return
         projection = self.ota_manager.project()
+        url_path = Path(self.settings.n3w_t1_ota_manifest_path).expanduser().with_name(STATUS_URL_FILENAME)
         for outgoing in self.ha_update.messages(
             manifest=projection.manifest,
             status=projection.status,
             product_status=projection.product_status,
             product_intents=projection.product_intents,
+            status_url=read_public_status_url(url_path),
         ):
             if not self._publish(outgoing):
                 _LOGGER.warning(

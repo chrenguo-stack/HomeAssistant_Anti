@@ -8,14 +8,15 @@ from typing import Any
 from .ha_discovery import _manager_version
 from .ingest import PublishMessage
 from .t1_ota_manager import (
+    PRODUCT_COMPONENT_NAMES,
     PRODUCT_INTENT_ACTIONS,
     PRODUCT_INTENT_COMPONENTS,
     PRODUCT_INTENT_REQUEST_SCHEMA,
     ApprovedManifest,
     OtaStatus,
-    ProductComponentStatus,
     ProductIntentPanel,
     ProductOtaSnapshot,
+    product_component_message,
 )
 from .topics import (
     t1_homeassistant_ota_attributes_topic,
@@ -23,12 +24,6 @@ from .topics import (
     t1_homeassistant_ota_state_topic,
 )
 
-PRODUCT_COMPONENT_NAMES = {"manager": "Manager", "homeassistant": "Home Assistant", "broker": "Broker"}
-_TERMINAL_MESSAGES = {
-    "COMMITTED": "升级成功",
-    "ROLLED_BACK": "升级失败，已恢复升级前的版本",
-    "PREPARE_REJECTED": "升级未开始",
-}
 _PENDING_MESSAGES = {
     "QUEUED": "已排队",
     "RUNNING": "正在处理",
@@ -36,7 +31,6 @@ _PENDING_MESSAGES = {
     "NEEDS_RECOVERY": "正在恢复",
     "OUTCOME_UNKNOWN": "结果待核对",
 }
-_RECOVERY_STATUSES = {"ROLLING_BACK", "RECOVERING", "FAILED_EMERGENCY"}
 _HA_UPGRADE_NOTICE = (
     "准备时需要 U 盘。安装期间监测页面可能暂停，维护期曲线可能有缺口。"
     "请保持供电和 U 盘连接，直到系统确认可以安全拔除。"
@@ -58,36 +52,6 @@ _CAPACITY_STATUS_MESSAGES = {
         "USB 剩余空间不足，系统已恢复原版本。请释放 U 盘空间或更换容量更大的 U 盘后重新准备升级。"
     ),
 }
-
-
-def product_component_message(record: ProductComponentStatus, *, active: bool) -> str | None:
-    status = record["transaction_status"]
-    if active:
-        # HA's USB ledger can keep ACTIVE while recording a pending recovery.
-        ha_recovery_pending = (
-            status == "ACTIVE"
-            and record["media_state"] == "BINDING_RECORDED"
-            and record["recovery_required"] is True
-        )
-        if status in _RECOVERY_STATUSES or ha_recovery_pending:
-            if record.get("bound_media_presence") == "NOT_OBSERVED":
-                return "正在恢复，请插回本次升级使用的 U 盘"
-            return "正在恢复"
-        if record["media_state"] == "CAPACITY_BLOCKED":
-            return "等待 U 盘空间"
-        if record["media_state"] == "AWAITING_BINDING":
-            return "等待本次升级使用的 U 盘"
-        if record["phase"] in {"U4_READY_TO_INSTALL", "B3_READY_TO_INSTALL"}:
-            return "准备完成，等待安装"
-        if record["phase"] in {"U3_TARGET_DOWNLOADING_VERIFYING", "B2_TARGET_STAGING_VERIFYING"}:
-            return "正在下载并校验更新"
-        return "升级进行中"
-    if status in _TERMINAL_MESSAGES:
-        return _TERMINAL_MESSAGES[status]
-    archived = record.get("archived_terminal")
-    if status == "IDLE" and archived is not None:
-        return f"上次{_TERMINAL_MESSAGES[archived['transaction_status']]}"
-    return None
 
 
 def _status_message(error_code: str | None) -> str | None:
@@ -123,13 +87,16 @@ class HomeAssistantUpdateSurface:
     def product_discovery_topic(self) -> str:
         return f"{self.prefix}/sensor/n3w_t1_system_ota/config"
 
-    def _device_info(self) -> dict[str, Any]:
-        return {
+    def _device_info(self, status_url: str | None) -> dict[str, Any]:
+        device = {
             "identifiers": [f"gh_{self.system_id}_t1"],
             "name": "N3-W T1",
             "manufacturer": "Greenhouse Monitoring System",
             "model": "N3-W T1 Edge Host",
         }
+        if status_url is not None:
+            device["configuration_url"] = status_url
+        return device
 
     @staticmethod
     def _origin() -> dict[str, str]:
@@ -143,11 +110,12 @@ class HomeAssistantUpdateSurface:
         *,
         manifest: ApprovedManifest | None,
         status: OtaStatus,
+        status_url: str | None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "name": "Home Assistant",
             "unique_id": f"n3w_{self.system_id}_t1_homeassistant_update",
-            "device": self._device_info(),
+            "device": self._device_info(status_url),
             "origin": self._origin(),
             "state_topic": t1_homeassistant_ota_state_topic(self.system_id),
             "json_attributes_topic": t1_homeassistant_ota_attributes_topic(
@@ -170,11 +138,12 @@ class HomeAssistantUpdateSurface:
         self,
         *,
         manifest: ApprovedManifest,
+        status_url: str | None,
     ) -> dict[str, Any]:
         return {
             "name": "准备 Home Assistant 升级",
             "unique_id": f"n3w_{self.system_id}_t1_homeassistant_prepare",
-            "device": self._device_info(),
+            "device": self._device_info(status_url),
             "origin": self._origin(),
             "entity_category": "config",
             "command_topic": t1_homeassistant_ota_control_topic(self.system_id),
@@ -186,12 +155,12 @@ class HomeAssistantUpdateSurface:
             "retain": False,
         }
 
-    def _product_discovery(self) -> dict[str, Any]:
+    def _product_discovery(self, status_url: str | None) -> dict[str, Any]:
         topic = t1_homeassistant_ota_attributes_topic(self.system_id)
         return {
             "name": "系统更新状态",
             "unique_id": f"n3w_{self.system_id}_t1_system_ota",
-            "device": self._device_info(),
+            "device": self._device_info(status_url),
             "origin": self._origin(),
             "state_topic": topic,
             "value_template": (
@@ -223,14 +192,17 @@ class HomeAssistantUpdateSurface:
         }
 
     @staticmethod
-    def _state_payload(status: OtaStatus) -> dict[str, Any]:
+    def _state_payload(status: OtaStatus, status_url: str | None) -> dict[str, Any]:
+        summary = _HA_UPGRADE_NOTICE if status.update_available else ""
+        if summary and status_url is not None:
+            summary += f"\n\n[查看独立更新状态]({status_url})"
         return {
             "installed_version": status.installed_version,
             "latest_version": status.latest_approved_version,
             "title": "Home Assistant",
             "in_progress": status.in_progress,
             "update_percentage": status.progress_percent_or_null,
-            "release_summary": _HA_UPGRADE_NOTICE if status.update_available else "",
+            "release_summary": summary,
         }
 
     @staticmethod
@@ -251,7 +223,9 @@ class HomeAssistantUpdateSurface:
             },
         }
 
-    def _product_actions(self, panel: ProductIntentPanel | None) -> list[PublishMessage]:
+    def _product_actions(
+        self, panel: ProductIntentPanel | None, status_url: str | None,
+    ) -> list[PublishMessage]:
         messages = []
         for component in PRODUCT_INTENT_COMPONENTS:
             offer = panel["offers"].get(component) if panel else None
@@ -265,7 +239,7 @@ class HomeAssistantUpdateSurface:
                     payload = {
                         "name": f"升级 {label} {target}（{notice}）",
                         "unique_id": f"n3w_{self.system_id}_t1_{component}_{action.lower()}",
-                        "device": self._device_info(),
+                        "device": self._device_info(status_url),
                         "origin": self._origin(),
                         "command_topic": t1_homeassistant_ota_control_topic(self.system_id),
                         "payload_press": json.dumps({
@@ -306,6 +280,7 @@ class HomeAssistantUpdateSurface:
         status: OtaStatus,
         product_status: ProductOtaSnapshot | None = None,
         product_intents: ProductIntentPanel | None = None,
+        status_url: str | None = None,
     ) -> tuple[PublishMessage, ...]:
         messages: list[PublishMessage] = [
             PublishMessage(
@@ -313,13 +288,14 @@ class HomeAssistantUpdateSurface:
                 payload=self._update_discovery(
                     manifest=manifest,
                     status=status,
+                    status_url=status_url,
                 ),
                 qos=1,
                 retain=True,
             ),
             PublishMessage(
                 topic=self.product_discovery_topic,
-                payload=self._product_discovery(),
+                payload=self._product_discovery(status_url),
                 qos=1,
                 retain=True,
             ),
@@ -336,7 +312,7 @@ class HomeAssistantUpdateSurface:
             messages.append(
                 PublishMessage(
                     topic=self.prepare_discovery_topic,
-                    payload=self._prepare_discovery(manifest=manifest),
+                    payload=self._prepare_discovery(manifest=manifest, status_url=status_url),
                     qos=1,
                     retain=True,
                 )
@@ -351,7 +327,7 @@ class HomeAssistantUpdateSurface:
                 )
             )
 
-        messages.extend(self._product_actions(product_intents))
+        messages.extend(self._product_actions(product_intents, status_url))
         attributes = self._attributes_payload(status, product_status)
         product_message = self._product_message(product_status, product_intents)
         if product_message is not None:
@@ -364,7 +340,7 @@ class HomeAssistantUpdateSurface:
             (
                 PublishMessage(
                     topic=t1_homeassistant_ota_state_topic(self.system_id),
-                    payload=self._state_payload(status),
+                    payload=self._state_payload(status, status_url),
                     qos=1,
                     retain=True,
                 ),
