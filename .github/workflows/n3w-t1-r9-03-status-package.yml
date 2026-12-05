@@ -82,7 +82,8 @@ jobs:
           docker save "$CANDIDATE_TAG" > "$RUNNER_TEMP/manager-candidate/manager-arm64.tar"
           docker image inspect "$CANDIDATE_TAG" > "$RUNNER_TEMP/manager-image.json"
           python tests/tools/r9_03_status_delivery/bind_manager.py "$RUNNER_TEMP/manager-candidate" "$RUNNER_TEMP/manager-image.json"
-          cd "$context"
+          test "$(git rev-parse HEAD:host/greenhouse-manager)" = "$CANDIDATE_MANAGER_TREE"
+          cd "$GITHUB_WORKSPACE/host/greenhouse-manager"
           umask 022
           python -m pip install -e '.[dev]'
           ruff check src/greenhouse_manager/runtime/{ha_update,mqtt_service,t1_ota_ipc,t1_ota_manager,t1_ota_status_page}.py tests/runtime/test_ha_update.py
