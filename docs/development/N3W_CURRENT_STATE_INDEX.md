@@ -1,5 +1,7 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S3 (2026-12-05)
 
+R9-03 已完成签名前工件复核。冻结 Updater 拒绝仓库参考发布中的历史 Compose 路径，Manager 构建 ID 与历史实机运行 ID 也产生不同绑定。正式签名需获准的目标机前代记录、正式站点和受控签名入口。 [R9-03 签名前审计](../test-evidence/t1-ota-v1.4-s3/20261206-R9-03-signing-input-audit.md)
+
 R9-03 已从精确源码构建并回下载复核独立状态页宿主包，并完成新版 Manager 的原生 ARM64 构建与完整回归。正式站点 HTTPS 地址、访问策略及与设备对应的受控签名仍待确认。 [产品包验收](../test-evidence/t1-ota-v1.4-s3/20261205-R9-03-status-product-delivery.md)
 
 R9-03 已核对四个组件的候选身份，并通过了独立状态页的隔离 TLS 访问与 systemd 恢复验收。统一冻结清单已建立，正式签名、拟开放前代组合和产品状态页交付仍待完成。 [R9-03 冻结清单](N3W_T1_OTA_V1_4_1_R9_03_FREEZE_CHECKLIST_20261205.md)

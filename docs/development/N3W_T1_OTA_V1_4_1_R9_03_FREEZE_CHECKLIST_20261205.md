@@ -15,6 +15,8 @@
 
 历史 Manager A 重建镜像 `r9-02-a-b863ddd95909` 的用户确认范围为 R9-02 隔离前代。当前仓库生产参考组合为 Manager `fresh-5b32e1ae8210`、HA `2026.10.0-0c73235a`、Broker `2.1.2-3184566d`。备用 T1 历史记录采用另一产品组合，在 R9-04 以只读现场采样确认实际组合。 [当前生产权威](../../infra/n3w-t1/production/t1-core-stack-current.json) · [备用 T1 历史记录](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-signed-trial-accepted.md)
 
+2026-12-06 的签名前复核确认，冻结 Updater 会拒绝直接使用仓库参考发布的历史 Compose 路径。必须以获准的实际前代读回为准，并用批准的站点及受控签名入口完成正式绑定。 [签名前审计与交接输入](../test-evidence/t1-ota-v1.4-s3/20261206-R9-03-signing-input-audit.md)
+
 ## 冻结门禁
 
 - [ ] 统一包含冻结工件、签名索引、每个获准的单组件迁移及确切前代。每条迁移声明另外两个组件的身份、兼容性及失败回退边界。实机预检使用同一套可核验输入。
