@@ -1,4 +1,6 @@
-## Current T1 Core Stack OTA authority index — V1.4.1 / S2 (2026-12-05)
+## Current T1 Core Stack OTA authority index — V1.4.1 / S3 (2026-12-05)
+
+R9-01 已完成本地源码和协议入口验收。HA 系统更新状态补齐三组件终态、使用原盘恢复和过期快照处理。独立浏览器状态入口通过与冻结 Updater 的真实 HTTP → Unix IPC 联调。下一步为 R9-02 本地端到端和成对故障测试。产品网络访问与持久运行绑定列入 R9-03。 [R9-01 本地验收](../test-evidence/t1-ota-v1.4-s3/20261205-R9-01-product-entry-and-local-status.md)
 
 UOTA-07 完成 S2 限定范围收口，交接 S3 / R9-01。备用 T1 的首次迁移及冻结 Updater `0.2.0` 签名试运行均已提交，实装与水位一致，业务基线和 IPC 回读均匹配。回退与中断由精确隔离证据覆盖。实机断电、强制回退及生产放行仍待各自验收。 [UOTA-07 收口](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-07-stage-closure-and-s3-handoff.md) · [备用 T1 签名试运行](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-signed-trial-accepted.md)
 
@@ -13,12 +15,12 @@ S1-06（2026-12-04 出口通过）备用 T1 从真实可信 HTTPS 渠道自动�
 - Current accepted stack authority: [t1-core-stack-current.json](../../infra/n3w-t1/production/t1-core-stack-current.json), blob 07ceb3b352f21d925127caa71304cc3b29827fdb; product source 5b32e1ae82104a42f9e4e6907fe44d9172e87615; Manager local/greenhouse-manager:fresh-5b32e1ae8210; Home Assistant local/n3w-homeassistant:2026.10.0-0c73235a; Broker local/n3w-mosquitto:2.1.2-3184566d; live state APPLIED_ACCEPTED (Live upgrade accepted), HEALTHY, COMMITTED. Production authority is unchanged and not aligned to V1.4.1.
 - Historical clean reference: source 24382caae4a1f5d459297f86e8d18f10a848ca64; Manager local/greenhouse-manager:fresh-24382caae4a1; immutable history.
 - Product design authority: [T1 Core Stack OTA V1.4.1](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4.1_20261130.md), commit efd9865e34d16a748b079d99735e72054912a9e0, blob 88d1443ca95384d5277a8491c5c7d81af6e94e34. V1.4.1 supersedes V1.4 and V1.2; not merged to main.
-- Active task-chain authority is S2 plan v1.2, blob `962b4853f5f60d167abc129d8454763ea206ce7b`. [S2 Updater Signed Self-Update Stage Execution Plan](N3W_T1_UPDATER_SIGNED_SELF_UPDATE_S2_STAGE_EXECUTION_PLAN_20261204.md)
-- UOTA-01 design freeze `EV-20261204-047`. The archived S1 v1.44 header is historical. S2 is the current task-chain authority.
+- Archived S2 task-chain authority is S2 plan v1.2, blob `962b4853f5f60d167abc129d8454763ea206ce7b`. [S2 Updater Signed Self-Update Stage Execution Plan](N3W_T1_UPDATER_SIGNED_SELF_UPDATE_S2_STAGE_EXECUTION_PLAN_20261204.md)
+- UOTA-01 design freeze `EV-20261204-047`. The archived S1 v1.44 header is historical. The current S3 sequence follows the roadmap under V1.4.1 §§8 and 9.2.
 - Closed S1 task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.44, exact blob fb565e7626a59b7e51f361fdd79d04eed58eae89.
 - UOTA-03 trial arming and three prerequisite checks verified. [Evidence EV-20261204-052](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-trial-arming-constraints.md)
 - UOTA-03 predecessor selection and admission verified. [Evidence EV-20261204-048 and EV-20261204-049](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-independent-predecessor-selection.md)
-- 最新完成任务为 UOTA-07。S2 下一阶段为 S3，入口 R9-01。证据分支为 `exec/n3w-t1-uota06-spare-trial-20261205`，集成分支交接指针为 `9c7b5a649469f5f406af9691e1490723db81edbb`。 [S2 收口](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-07-stage-closure-and-s3-handoff.md)
+- S2 已在 UOTA-07 收口，随后启动 S3 / R9-01。证据分支为 `exec/n3w-t1-uota06-spare-trial-20261205`，集成分支交接指针为 `9c7b5a649469f5f406af9691e1490723db81edbb`。 [S2 收口](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-07-stage-closure-and-s3-handoff.md)
 - UOTA-04 interruption and compatibility simulation passed. [Evidence EV-20261205-003](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-04-interruption-and-compatibility.md)
 - UOTA-03 candidate handoff and verified rollback passed. [Evidence EV-20261204-054](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-activation-and-recovery.md)
 - UOTA-02 signed package and local trust passed. [Evidence EV-20261204-046](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-02-signed-package-and-local-trust.md)
