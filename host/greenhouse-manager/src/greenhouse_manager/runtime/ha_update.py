@@ -32,9 +32,11 @@ _PENDING_MESSAGES = {
     "OUTCOME_UNKNOWN": "结果待核对",
 }
 _HA_UPGRADE_NOTICE = (
-    "准备时需要 U 盘。安装期间监测页面可能暂停，维护期曲线可能有缺口。"
+    "升级前请准备 U 盘。安装期间 Home Assistant 可能暂时打不开，维护期曲线可能有缺口。"
     "请保持供电和 U 盘连接，直到系统确认可以安全拔除。"
+    "升级只需点击一次。请等待服务恢复，再打开 T1 设备页的「系统更新状态」查看结果。"
 )
+_PRODUCT_STATE_LIMIT = 255 - len(" · USB 可安全拔除")
 _COMPONENT_UPGRADE_NOTICE = {
     "manager": "监测页面和告警可能暂停",
     "broker": "收数和告警可能暂停",
@@ -237,7 +239,10 @@ class HomeAssistantUpdateSurface:
                     target = offer["target_tag"]
                     notice = _COMPONENT_UPGRADE_NOTICE[component]
                     payload = {
-                        "name": f"升级 {label} {target}（{notice}）",
+                        "name": (
+                            f"升级 {label} {target}（{notice}。请保持供电，"
+                            "服务恢复后查看「系统更新状态」）"
+                        ),
                         "unique_id": f"n3w_{self.system_id}_t1_{component}_{action.lower()}",
                         "device": self._device_info(status_url),
                         "origin": self._origin(),
@@ -265,13 +270,21 @@ class HomeAssistantUpdateSurface:
             return f"{PRODUCT_COMPONENT_NAMES[active]} {message}"
 
         results = []
+        versions = []
         for component, name in PRODUCT_COMPONENT_NAMES.items():
             offer = panel["offers"].get(component) if panel else None
             pending = _PENDING_MESSAGES.get(offer["last_result"]) if offer and offer["last_result"] else None
-            message = pending or product_component_message(components[component], active=False)
+            record = components[component]
+            message = pending or product_component_message(record, active=False)
             if message:
-                results.append(f"{name} {message}")
-        return " · ".join(results) or None
+                result = f"{name} {message}"
+                results.append(result)
+                tag = record.get("running_image_tag")
+                if pending is None and record.get("running") is True and tag:
+                    result += f"（当前运行 {tag}）"
+                versions.append(result)
+        detailed = " · ".join(versions)
+        return (detailed if len(detailed) <= _PRODUCT_STATE_LIMIT else " · ".join(results)) or None
 
     def messages(
         self,

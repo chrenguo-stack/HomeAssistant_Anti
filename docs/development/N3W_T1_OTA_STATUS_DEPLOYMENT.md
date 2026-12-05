@@ -1,5 +1,7 @@
 # N3-W T1 独立更新状态页交付
 
+本文保留独立「OTA 进程状态页」原型的部署与隔离验收方式。2026-12-06 经用户确认，本轮交付采用升级前告知、宿主自动恢复和 HA 恢复后查结果。 [当前 R9-03 冻结清单](N3W_T1_OTA_V1_4_1_R9_03_FREEZE_CHECKLIST_20261205.md)
+
 独立宿主包复用 `greenhouse-t1-ota-status` 的页面、冻结 Updater 的 Unix IPC 脱敏读回及现有 Manager 只读挂载。状态进程由 `n3w-t1-ota-status.service` 启动和恢复，监听 `127.0.0.1:8765`。IPC 暂不可用时，原网址返回带提示的 503。 [OTA 产品架构](N3W_T1_CORE_STACK_OTA_PRODUCT_ARCHITECTURE_V1.4.1_20261130.md#8-统一产品入口与用户提示)
 
 ## 部署输入

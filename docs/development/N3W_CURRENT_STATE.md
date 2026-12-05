@@ -1,12 +1,10 @@
 ## Current T1 Core Stack OTA authority — V1.4.1 / S3 (2026-12-05)
 
-R9-03 已完成精确候选的离线签名和独立验签演练。三种业务镜像和独立 Updater 的实验签名通过，五项错误输入均被拒绝。正式冻结仍依赖批准的站点、目标机前代和受控签名入口。 [签名与回验记录](../test-evidence/t1-ota-v1.4-s3/20261206-R9-03-signing-input-audit.md#精确候选离线签名与回验演练)
+R9-03 本轮交付范围经用户批准调整。用户在升级前通过 HA 现有入口了解维护影响和操作要求，宿主独立执行并自动恢复，HA 恢复可用后由「系统更新状态」展示真实终态和运行版本。独立「OTA 进程状态页」保留隔离原型记录。本轮冻结门禁以更新后的清单为准。 [R9-03 冻结清单](N3W_T1_OTA_V1_4_1_R9_03_FREEZE_CHECKLIST_20261205.md)
 
-R9-03 已完成签名前工件复核。冻结 Updater 拒绝仓库参考发布中的历史 Compose 路径，Manager 构建 ID 与历史实机运行 ID 也产生不同绑定。正式签名需获准的目标机前代记录、正式站点和受控签名入口。 [R9-03 签名前审计](../test-evidence/t1-ota-v1.4-s3/20261206-R9-03-signing-input-audit.md)
+上一批 R9-03 工件已通过离线签名和独立回验，五项错误输入均被拒绝。冻结 Updater 拒绝直接使用仓库参考发布中的历史 Compose 路径和未匹配的运行绑定。正式签名继续以获准的目标机前代、单组件范围、S1 下载通道和受控签名入口为准。 [签名前审计与回验](../test-evidence/t1-ota-v1.4-s3/20261206-R9-03-signing-input-audit.md)
 
-R9-03 已从精确源码构建并回下载复核独立状态页宿主包，并完成新版 Manager 的原生 ARM64 构建与完整回归。正式站点 HTTPS 地址、访问策略及与设备对应的受控签名仍待确认。 [产品包验收](../test-evidence/t1-ota-v1.4-s3/20261205-R9-03-status-product-delivery.md)
-
-R9-03 已核对四个组件的候选身份，并通过了独立状态页的隔离 TLS 访问与 systemd 恢复验收。统一冻结清单已建立，正式签名、拟开放前代组合和产品状态页交付仍待完成。 [R9-03 冻结清单](N3W_T1_OTA_V1_4_1_R9_03_FREEZE_CHECKLIST_20261205.md)
+R9-03 早期工作归档了独立状态页宿主包和同轮 Manager 的 ARM64 构建、隔离 TLS 与 systemd 恢复验收。更新维护提示和结果展示后的 Manager 需要独立的新工件绑定。 [原型包验收](../test-evidence/t1-ota-v1.4-s3/20261205-R9-03-status-product-delivery.md)
 
 R9-02 在已确认的重建 Manager A 隔离基线上收口。真实 HA 控件完成原生 A→B，再发起 HA 准备与安装。冻结宿主在隔离夹具内完成故障回退，两个状态入口一致，Manager B 的已接纳发布记录、账本和登记均保留。停在 R9-03 候选冻结前。 [R9-02 收口](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-confirmed-baseline-host-rollback.md)
 

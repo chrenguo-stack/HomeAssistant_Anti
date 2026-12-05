@@ -135,7 +135,10 @@ def test_state_and_attributes_expose_only_public_projection() -> None:
     state = messages["gh/v1/system-001/state/t1/homeassistant/ota"].payload
     notice = state.pop("release_summary")
     assert "保持供电和 U 盘连接" in notice
+    assert "Home Assistant 可能暂时打不开" in notice
     assert "维护期曲线可能有缺口" in notice
+    assert "升级只需点击一次" in notice
+    assert "服务恢复，再打开 T1 设备页的「系统更新状态」查看结果" in notice
     attributes = messages[
         "gh/v1/system-001/state/t1/homeassistant/ota/attributes"
     ].payload
@@ -234,6 +237,8 @@ def test_system_entry_exposes_one_upgrade_button_per_approved_component() -> Non
             assert button.qos == 1 and button.retain is True
             if action == "upgrade":
                 assert button.payload["name"].startswith("升级 ")
+                assert "请保持供电" in button.payload["name"]
+                assert "服务恢复后查看「系统更新状态」" in button.payload["name"]
                 assert "entity_category" not in button.payload
                 assert button.payload["command_topic"] == "gh/v1/system-001/control/t1/homeassistant/ota"
                 assert button.payload["retain"] is False
@@ -259,8 +264,8 @@ def test_system_entry_exposes_one_upgrade_button_per_approved_component() -> Non
     (None, "IDLE", "RUNNING", "Manager 正在处理"),
     ("manager", "APPLYING", "RUNNING", "Manager 升级进行中"),
     ("manager", "ROLLING_BACK", "RUNNING", "Manager 正在恢复"),
-    (None, "COMMITTED", None, "Manager 升级成功"),
-    (None, "ROLLED_BACK", None, "Manager 升级失败，已恢复升级前的版本"),
+    (None, "COMMITTED", None, "Manager 升级成功（当前运行 fresh-observed）"),
+    (None, "ROLLED_BACK", None, "Manager 升级失败，已恢复升级前的版本（当前运行 fresh-observed）"),
     (None, "IDLE", "REJECTED", "Manager 升级未开始"),
     (None, "IDLE", "OUTCOME_UNKNOWN", "Manager 结果待核对"),
 ])
@@ -275,7 +280,7 @@ def test_system_entry_displays_observed_upgrade_status(active, status, intent, m
             component: {
                 "transaction_status": status if component == "manager" else "IDLE", "phase": None,
                 "recovery_required": None, "media_state": "NOT_APPLICABLE", "running": True,
-                "running_image_tag": None,
+                "running_image_tag": "fresh-observed" if component == "manager" else None,
             }
             for component in ("manager", "homeassistant", "broker")
         },
@@ -296,6 +301,29 @@ def test_system_entry_displays_observed_upgrade_status(active, status, intent, m
     assert "command_topic" not in system.payload
     attributes = messages["gh/v1/system-001/state/t1/homeassistant/ota/attributes"].payload
     assert attributes["product_ota_message"] == message
+
+
+def test_long_image_tags_keep_terminal_messages_within_ha_sensor_limit() -> None:
+    surface = HomeAssistantUpdateSurface(system_id="system-001")
+    projected = projection("DISCOVERED")
+    snapshot = ProductOtaSnapshot({
+        "schema": "gh.n3w-t1-ota-product-status/4",
+        "active_component": None,
+        "transaction_state_available": True,
+        "components": {
+            component: {
+                "transaction_status": "ROLLED_BACK", "phase": None,
+                "recovery_required": False, "media_state": "NOT_APPLICABLE",
+                "running": True, "running_image_tag": "a" * 128,
+            }
+            for component in ("manager", "homeassistant", "broker")
+        },
+    }, datetime.now(UTC))
+    messages = by_topic(surface.messages(manifest=None, status=projected.status, product_status=snapshot))
+    attributes = messages["gh/v1/system-001/state/t1/homeassistant/ota/attributes"].payload
+    assert attributes["product_ota_message"].count("升级失败，已恢复升级前的版本") == 3
+    assert len(attributes["product_ota_message"] + " · USB 可安全拔除") <= 255
+    assert attributes["product_ota_status"]["components"]["manager"]["running_image_tag"] == "a" * 128
 
 
 @pytest.mark.parametrize(("active", "ha_status", "phase", "media", "presence", "recovery", "message"), [
@@ -325,6 +353,7 @@ def test_system_entry_preserves_ha_terminal_and_steps(
             "homeassistant": {
                 "transaction_status": ha_status, "phase": phase, "media_state": media,
                 "bound_media_presence": presence, "recovery_required": recovery,
+                "running": True, "running_image_tag": "2026.10.0-0c73235a",
             },
         },
     }, datetime.now(UTC))
@@ -332,7 +361,8 @@ def test_system_entry_preserves_ha_terminal_and_steps(
         manifest=projected.manifest, status=projected.status, product_status=snapshot,
     ))
     attributes = messages["gh/v1/system-001/state/t1/homeassistant/ota/attributes"].payload
-    assert attributes["product_ota_message"] == f"Home Assistant {message}"
+    version = "（当前运行 2026.10.0-0c73235a）" if active is None else ""
+    assert attributes["product_ota_message"] == f"Home Assistant {message}{version}"
 
 
 def test_status_url_appears_before_install_without_changing_controls() -> None:
