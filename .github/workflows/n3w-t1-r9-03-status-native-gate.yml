@@ -1,0 +1,90 @@
+name: N3W T1 R9-03 revised Manager native gate and HA status link
+
+on:
+  push:
+    branches: [verify/n3w-t1-r9-03-status-package-20261205]
+    paths: [.github/workflows/n3w-t1-r9-03-status-native-gate.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  manager-native-gate:
+    if: github.repository == 'chrenguo-stack/HomeAssistant_Anti'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    env:
+      R902_NATIVE_MANAGER_A: local/greenhouse-manager:fresh-5b32e1ae8210
+      R902_NATIVE_MANAGER_B: local/greenhouse-manager:fresh-c79e0b9bf3f0
+      R902_NATIVE_HA_A: local/n3w-homeassistant:2026.10.0-0c73235a
+      R902_NATIVE_HA_B: local/n3w-homeassistant:2026.10.4-5881590f
+      R902_NATIVE_BROKER_A: local/n3w-mosquitto:2.1.2-3184566d
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Bind and test the new Manager archive against the recorded predecessor stack
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          test "$(git rev-parse HEAD:host/greenhouse-manager)" = e9e4ab3809f505653ab4672fe0f9bc2f2217801b
+          git fetch --depth=1 origin 43735060eec716350262ed2847f65beea7b08d33
+          mkdir "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/r9" "$RUNNER_TEMP/manager" "$RUNNER_TEMP/recovery"
+          git archive FETCH_HEAD tests/tools/r9_02_native_lab | tar -x -C "$RUNNER_TEMP/fixture"
+          export R902_REPO="$GITHUB_WORKSPACE"
+          cd "$RUNNER_TEMP"
+          download() {
+            if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" > "$2" 2> download-error; then
+              sed -E 's@https://([^/]+)/[^" ]+@https://\1/[redacted]@g' download-error >&2
+              return 1
+            fi
+            printf '%s  %s\n' "$3" "$2" | sha256sum --check
+          }
+          download 15830168737 previous.zip 8f57243168f2d0c4861352e195e284875b862a53886081ab513d5e8501edd7c4
+          unzip -p previous.zip greenhouse-manager-arm64.tar > previous.tar
+          printf '%s  %s\n' 2de1705096b9dfcecbc260f5acb95898b4df059510b7bc4ae6ea6b60debb23fa previous.tar | sha256sum --check
+          docker load -i previous.tar
+          test "$(docker image inspect "$R902_NATIVE_MANAGER_A" --format '{{.Id}}')" = 'sha256:80d34358094638ce9c8ce5fb2635fe0a5c75ee7cc5e8c628b38ab223134e585f'
+          download 15931799235 target.zip 8de5e641fd4b708350ff63c37a47431fc3037952285025ed615cc346c8cb497d
+          unzip -p target.zip manager-arm64.tar > manager/greenhouse-manager-arm64.tar
+          printf '%s  %s\n' ea899108015053d80617de8001e9168895c4e4d8b5d4cb9a8fe2ad1b30a81320 manager/greenhouse-manager-arm64.tar | sha256sum --check
+          docker load -i manager/greenhouse-manager-arm64.tar
+          test "$(docker image inspect "$R902_NATIVE_MANAGER_B" --format '{{.Id}}')" = 'sha256:f925711782b5aa88f144c22dc9777bf394537283ddb8cb3a52939222c41a8252'
+          jq -n --arg id 'sha256:f925711782b5aa88f144c22dc9777bf394537283ddb8cb3a52939222c41a8252' '{manager_build_image_id:$id}' > manager/package-binding.json
+          jq -n --arg image "$R902_NATIVE_MANAGER_B" --arg tar 'ea899108015053d80617de8001e9168895c4e4d8b5d4cb9a8fe2ad1b30a81320' --arg zip '8de5e641fd4b708350ff63c37a47431fc3037952285025ed615cc346c8cb497d' '{target_image_ref:$image,target_archive_sha256:$tar,artifact_identity:{artifact_id:15931799235,artifact_digest_sha256:$zip,artifact_name:"n3w-r9-03-manager-with-status-url"}}' > manager/manager-target-v2.json
+          download 15860198124 updater.zip 1871eaf5b1ea3a52d2ecf2e85a4210b812ed6759f5a42dfc58e9d17a94c431ce
+          unzip -p updater.zip recovery.zip > recovery.zip
+          unzip -q recovery.zip ha-recovery.pyz -d recovery
+          printf '%s  %s\n' 3f3d275d7e2839fe29d06ce4b69603d2a60339ad0768fce4357cb32d3db8fa05 recovery/ha-recovery.pyz | sha256sum --check
+          pull_and_tag() {
+            docker pull --platform linux/arm64 "$1"
+            docker tag "$1" "$2"
+          }
+          pull_and_tag ghcr.io/home-assistant/home-assistant@sha256:0c73235a9140a9b02e4bf618d06d8c496b12ae70656ecddb0e02ad31ad122be4 "$R902_NATIVE_HA_A"
+          pull_and_tag ghcr.io/home-assistant/home-assistant@sha256:5881590fca108a6e6b5eb9fff1718baeddda9d6dd5b52d1594e3386fe33b4d66 "$R902_NATIVE_HA_B"
+          pull_and_tag eclipse-mosquitto:2.1.2-alpine@sha256:3184566df484a083411a0e70e92c87a264b8f0648df632f10eb23d54d99f4549 "$R902_NATIVE_BROKER_A"
+          python -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install -e "$R902_REPO/host/greenhouse-manager[dev]" playwright
+          python -m playwright install --with-deps chromium
+          export R902_CHROMIUM="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          export R902_HA_PASSWORD="$(openssl rand -hex 16)" R902_MQTT_PASSWORD="$(openssl rand -hex 16)"
+          echo "::add-mask::$R902_HA_PASSWORD"
+          echo "::add-mask::$R902_MQTT_PASSWORD"
+          export R902_LAB_ROOT="$RUNNER_TEMP/r9" R902_FROZEN_MANAGER_DIR="$RUNNER_TEMP/manager"
+          export R902_NATIVE_HA_CONFIG="$R902_LAB_ROOT/ha-config" R902_FROZEN_PYZ="$RUNNER_TEMP/recovery/ha-recovery.pyz"
+          lab_scripts="$RUNNER_TEMP/fixture/tests/tools/r9_02_native_lab"
+          python "$lab_scripts/prepare_browser.py" "$R902_REPO" "$R902_LAB_ROOT/browser"
+          python "$R902_REPO/tests/tools/r9_03_status_delivery/add_browser_probe.py" "$R902_LAB_ROOT/browser/browser_ota.py"
+          python "$lab_scripts/start_lab.py" "$R902_REPO" "$R902_LAB_ROOT"
+          python "$R902_LAB_ROOT/browser/browser_ota.py" manager native_manager | tee browser.log
+          jq -se 'any(.[]; .event == "native_manager_committed" and .peers_unchanged and .old_registration_preserved and .new_registration_written) and any(.[]; .event == "native_followup_ha_failure_returned" and .manager_commit_retained)' browser.log
+          echo R9_03_PACKAGED_STATUS_MANAGER_NATIVE_GATE=PASS
+      - name: Remove isolated services
+        if: always()
+        run: |
+          docker rm -f n3w-r902-business-manager n3w-r902-ha n3w-r902-broker || true
+          docker network rm n3w-r902-network || true
