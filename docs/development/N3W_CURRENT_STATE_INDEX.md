@@ -1,5 +1,7 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S3 (2026-12-05)
 
+R9-03 已核对四个组件的候选身份，并通过了独立状态页的隔离 TLS 访问与 systemd 恢复验收。统一冻结清单已建立，正式签名、拟开放前代组合和产品状态页交付仍待完成。 [R9-03 冻结清单](N3W_T1_OTA_V1_4_1_R9_03_FREEZE_CHECKLIST_20261205.md)
+
 R9-02 在已确认的重建 Manager A 隔离基线上收口。真实 HA 控件完成原生 A→B，再发起 HA 准备与安装。冻结宿主在隔离夹具内完成故障回退，两个状态入口一致，Manager B 的已接纳发布记录、账本和登记均保留。停在 R9-03 候选冻结前。 [R9-02 收口](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-confirmed-baseline-host-rollback.md)
 
 R9-02 已按历史源码重建隔离 Manager 前代 A。原生 ARM64 从真实 HA 控件将 A 升级到冻结的 B。随后注入 HA 启动故障并由隔离夹具恢复前代，Manager 的提交账本和新旧登记均保留。历史 A 的工件身份仍缺失，R9-03 候选冻结暂停。 [R9-02 重建补验](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-rebuilt-manager-predecessor.md)
