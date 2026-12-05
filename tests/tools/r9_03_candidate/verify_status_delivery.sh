@@ -18,9 +18,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir "$lab/state" "$lab/frozen"
-chmod 0700 "$lab/state"
-sudo chown root:root "$lab/state"
+mkdir "$lab/ipc" "$lab/ipc/state" "$lab/frozen"
+chmod 0755 "$lab/ipc"
+chmod 0700 "$lab/ipc/state"
+sudo chown root:root "$lab/ipc" "$lab/ipc/state"
 cd "$lab"
 if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15860198124/zip" > updater.zip 2> download-error; then
   sed -E 's@https://([^/]+)/[^" ]+@https://\1/[redacted]@g' download-error >&2
@@ -53,14 +54,14 @@ for component in manager homeassistant broker; do
   sudo systemd-run --unit "n3w-r903-lab-$component" /usr/bin/sleep 300
 done
 start_ipc() {
-  sudo rm -f -- "$lab/status.sock"
+  sudo rm -f -- "$lab/ipc/status.sock"
   sudo systemd-run --unit n3w-r903-ipc --collect \
-    --setenv="PYTHONPATH=$lab/frozen/ha-recovery.pyz" "$lab/venv/bin/python" "$code/status_fixture.py" "$lab"
+    --setenv="PYTHONPATH=$lab/frozen/ha-recovery.pyz" "$lab/venv/bin/python" "$code/status_fixture.py" "$lab/ipc"
 }
 start_ipc
-sudo systemd-run --unit "${status_unit%.service}" --property User=999 --property Group=999 \
+sudo systemd-run --unit "${status_unit%.service}" \
   --property NoNewPrivileges=yes --property Restart=on-failure --property RestartSec=1s \
-  "$lab/venv/bin/greenhouse-t1-ota-status" --port 18765 --socket "$lab/status.sock"
+  /usr/bin/setpriv --reuid=999 --regid=999 --clear-groups "$lab/venv/bin/greenhouse-t1-ota-status" --port 18765 --socket "$lab/ipc/status.sock"
 sudo systemd-run --unit n3w-r903-proxy --property "User=$(id -u)" --property "Group=$(id -g)" \
   "$lab/venv/bin/python" "$code/trusted_status_proxy.py" "$lab"
 
@@ -78,6 +79,7 @@ wait_status() {
     sleep 0.25
   done
   sudo systemctl status "$status_unit" n3w-r903-ipc.service n3w-r903-proxy.service --no-pager || true
+  sudo journalctl -u n3w-r903-ipc.service -u "$status_unit" --no-pager -n 24 || true
   return 1
 }
 
