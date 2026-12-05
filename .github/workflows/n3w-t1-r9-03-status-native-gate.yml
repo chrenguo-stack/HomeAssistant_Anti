@@ -81,7 +81,7 @@ jobs:
           python "$R902_REPO/tests/tools/r9_03_status_delivery/add_browser_probe.py" "$R902_LAB_ROOT/browser/browser_ota.py"
           python "$lab_scripts/start_lab.py" "$R902_REPO" "$R902_LAB_ROOT"
           python "$R902_LAB_ROOT/browser/browser_ota.py" manager native_manager | tee browser.log
-          jq -se 'any(.[]; .event == "native_manager_committed" and .peers_unchanged and .old_registration_preserved and .new_registration_written) and any(.[]; .event == "native_followup_ha_failure_returned" and .manager_commit_retained)' browser.log
+          jq -se 'any(.[]; .event == "status_link_before_upgrade" and .observed) and any(.[]; .event == "native_manager_committed" and .peers_unchanged and .old_registration_preserved and .new_registration_written) and any(.[]; .event == "native_followup_ha_failure_returned" and .manager_commit_retained)' browser.log
           echo R9_03_PACKAGED_STATUS_MANAGER_NATIVE_GATE=PASS
       - name: Remove isolated services
         if: always()
