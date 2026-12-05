@@ -59,6 +59,23 @@ def prepare(repo, destination):
     source = replace_once(source, 'executable_path="/usr/bin/chromium"',
                           'executable_path=os.environ["R902_CHROMIUM"]')
     if "--host-rollback" in sys.argv:
+        source = replace_once(
+            source,
+            "            prepare_offer(work, store, host, before, proposal, patch, archive=archive)",
+            "            lab_signer = prepare_offer(work, store, host, before, proposal, patch, archive=archive)",
+        )
+        source = replace_once(
+            source,
+            "    proposal, published, release, _ = write_install_bundle(\n"
+            '        work / "publisher", proposal, host.inspect_v2(), canonical_sha256(before.public()), make_signer(work),',
+            "    signer = make_signer(work)\n"
+            "    proposal, published, release, _ = write_install_bundle(\n"
+            '        work / "publisher", proposal, host.inspect_v2(), canonical_sha256(before.public()), signer,',
+        )
+        source = replace_once(
+            source, '    assert not (store.root / "product-user-intent.json").exists()',
+            '    assert not (store.root / "product-user-intent.json").exists()\n    return signer',
+        )
         from prepare_rollback import prepare as prepare_rollback
 
         prepare_rollback(repo, destination)
@@ -79,7 +96,7 @@ def prepare(repo, destination):
                              new_registration_preserved=True, trigger="isolated Docker fixture")''',
                               '''                    verify_host_rollback(
                         work, host, store, executor, page, patch, ipc_observations, media_present,
-                        click_button, close_dialog, until, page_result,
+                        click_button, close_dialog, until, page_result, lab_signer,
                     )''')
     (destination / "browser_ota.py").write_text(source)
 

@@ -3,12 +3,14 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import shutil
 import sys
 from types import SimpleNamespace
 
 from playwright.sync_api import expect
 
 from rollback_fixture import exercise_browser_rollback
+from test_n3w_t1_core_updater_release_contract import write_install_bundle
 
 
 class OutputCapture:
@@ -23,11 +25,25 @@ class OutputCapture:
 
 
 def verify_host_rollback(work, host, store, executor, page, patch, observations, media_present,
-                         click_button, close_dialog, until, page_result):
+                         click_button, close_dialog, until, page_result, signer):
     ledger = store.path.read_bytes()
     registrations = host.registrations()
     peers = {name: (host.bindings[name], host.image_ids[host.bindings[name]]) for name in ("manager", "broker")}
     state = store.root
+    signed_root = state / "signed-releases"
+    accepted_file = signed_root / "accepted-release.json"
+    accepted = accepted_file.read_bytes()
+    predecessor = json.loads(accepted)
+    assert predecessor["components"]["manager"]["image"] == peers["manager"][0]
+
+    def stage_offer(tmp_path, target, snapshot, baseline_sha, payload):
+        target, staged, release, _ = write_install_bundle(
+            tmp_path / "publisher", target, snapshot, baseline_sha, signer, archive=payload,
+            predecessor=predecessor, stack_version="1.0.2",
+        )
+        assert (staged.parent / "trust.json").read_bytes() == (signed_root / "trust.json").read_bytes()
+        shutil.copytree(staged, signed_root / "homeassistant")
+        return target, release
     scratch = Path(work) / "full-host-rollback"
     scratch.mkdir(mode=0o700)
     manifest = Path(work) / "approved-homeassistant.json"
@@ -70,14 +86,15 @@ def verify_host_rollback(work, host, store, executor, page, patch, observations,
         )
 
     control = SimpleNamespace(state=state, manifest=manifest, peers=peers, prepare=prepare,
-                              install=install, terminal=terminal)
+                              install=install, terminal=terminal, stage_offer=stage_offer)
     capture = OutputCapture()
     with patch.context() as worker_patch, redirect_stdout(capture.stream):
         exercise_browser_rollback(scratch, worker_patch, capture, "accept_failed", single_image=True, browser=control)
-    assert store.path.read_bytes() == ledger
+    assert store.path.read_bytes() == ledger and accepted_file.read_bytes() == accepted
     assert host.registrations() == registrations
     host.check_peers_after_host_lab(peers)
     outcome["manager_ledger_preserved"] = True
     outcome["manager_registrations_preserved"] = True
     outcome["native_peers_preserved"] = True
+    outcome["accepted_manager_release_preserved"] = True
     print(json.dumps(outcome, ensure_ascii=False, sort_keys=True), flush=True)

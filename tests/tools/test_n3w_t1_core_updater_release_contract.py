@@ -351,7 +351,10 @@ def test_updater_cli_verifies_local_cache_without_constructing_host(signer, tmp_
     assert json.loads(capsys.readouterr().out)["reason"] == "signed_release_local_input_unavailable"
 
 
-def write_install_bundle(state_root, component_target, snapshot, baseline_sha, signer, *, archive=None):
+def write_install_bundle(
+    state_root, component_target, snapshot, baseline_sha, signer, *,
+    archive=None, predecessor=None, stack_version="1.0.1",
+):
     from dataclasses import asdict
 
     from n3w_t1_core_updater_common import COMPOSE
@@ -359,18 +362,20 @@ def write_install_bundle(state_root, component_target, snapshot, baseline_sha, s
 
     component = component_target.component
     manifest, _ = make_manifest(component)
-    before = release_material(manifest["predecessor"])
+    before = release_material(predecessor or manifest["predecessor"])
     before["runtime_contract"]["live_compose_path"] = str(COMPOSE)
     before["runtime_contract"]["image_binding_modes"] = snapshot["image_binding_modes"]
     for name, record in before["components"].items():
         record["image"] = snapshot["image_bindings"][name]
     manifest["predecessor"] = make_release(before)
+    if predecessor is not None:
+        assert manifest["predecessor"] == predecessor
     manifest["predecessor_runtime_image_ids"] = {
         name: facts["image_id"] for name, facts in snapshot["runtime"].items()
     }
 
     after = release_material(manifest["predecessor"])
-    after["stack_version"] = "1.0.1"
+    after["stack_version"] = stack_version
     after["components"][component] = {
         "image": component_target.target_image_ref, "platform": component_target.target_platform,
         "identity": {"kind": "tar_sha256", "sha256": component_target.target_archive_sha256},

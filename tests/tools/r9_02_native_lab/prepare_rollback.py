@@ -8,6 +8,10 @@ from prepare_browser import replace_once
 def prepare(repo, browser):
     fixture = repo / "tests/tools/test_n3w_t1_core_updater_ha_usb_r2.py"
     source = fixture.read_text()
+    source = replace_once(source, 'CURRENT = "local/n3w-homeassistant:2026.10.0-aaaaaaaa"',
+                          'CURRENT = "local/n3w-homeassistant:2026.10.0-0c73235a"')
+    source = replace_once(source, 'TARGET = "local/n3w-homeassistant:2026.10.4-bbbbbbbb"',
+                          'TARGET = "local/n3w-homeassistant:2026.10.4-5881590f"')
     start = source.index("def _exercise_target_import(")
     end = source.index("\ndef ", start + 1)
     function = source[start:end]
@@ -31,6 +35,16 @@ def prepare(repo, browser):
     function = replace_once(function, '''        monkeypatch.setattr(socket, "create_connection", network_forbidden)
         monkeypatch.setattr(socket.socket, "connect", network_forbidden)
 ''', '')
+    function = replace_once(function, '''        selected, signed_directory, release, _ = write_install_bundle(
+            store.root, selected, signed_snapshot(),
+            sha256_bytes(canonical(prepared["current_image_identity"])), make_signer(tmp_path),
+            archive=target_path.read_bytes(),
+        )
+''', '''        selected, release = browser.stage_offer(
+            tmp_path, selected, signed_snapshot(), sha256_bytes(canonical(prepared["current_image_identity"])),
+            target_path.read_bytes(),
+        )
+''')
     function = replace_once(function, '''        raw_manifest = canonical({
             "schema": recovery_startup.APPROVED_MANIFEST_SCHEMA,
             "release_identity": release.pin.release_id, "target_archive_size_bytes": target.archive_size_bytes,
