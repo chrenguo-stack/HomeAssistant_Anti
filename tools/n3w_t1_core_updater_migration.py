@@ -473,9 +473,6 @@ class Migration:
 
 
 def main() -> int:
-    if sys.argv[1:] == ["--probe-updater-ipc"]:
-        bootstrap._read_ipc_status()
-        return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("plan", "apply", "rollback"))
     parser.add_argument("--package", type=Path, required=True)

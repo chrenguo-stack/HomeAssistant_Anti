@@ -110,7 +110,14 @@ def review(source, artifacts, original, receipt, r2):
     executor_code = archive(executor)
     assert executor_code.keys() == bridge_code.keys() | {"n3w_t1_core_updater_migration.py"}
     assert executor_code.pop("__main__.py") == (
-        b"from n3w_t1_core_updater_migration import main\nraise SystemExit(main())\n"
+        b"import sys\n"
+        b"\n"
+        b"if sys.argv[1:] == ['--probe-updater-ipc']:\n"
+        b"    from n3w_t1_core_updater_bootstrap import _read_ipc_status\n"
+        b"    _read_ipc_status()\n"
+        b"else:\n"
+        b"    from n3w_t1_core_updater_migration import main\n"
+        b"    raise SystemExit(main())\n"
     )
     for name, raw in executor_code.items():
         assert raw == git("show", f"{source}:tools/{name}"), name

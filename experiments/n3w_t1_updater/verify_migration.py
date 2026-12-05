@@ -350,6 +350,19 @@ def run(case):
     apply = lambda: migration.run(rollback=False, authorization=auth)
     rollback = lambda: migration.run(rollback=True, authorization=None)
     try:
+        if case == "clean":
+            with migration.store.lock():
+                probe = subprocess.run(
+                    (sys.executable, "-I", "-X", "importtime", str(EXECUTOR), "--probe-updater-ipc"),
+                    capture_output=True, check=True, timeout=4, user=m.bootstrap.MANAGER_UID,
+                    group=m.bootstrap.MANAGER_UID, extra_groups=(),
+                )
+            modules = {
+                line.rsplit(b"|", 1)[-1].strip() for line in probe.stderr.splitlines()
+                if line.startswith(b"import time:")
+            }
+            assert b"n3w_t1_core_updater_bootstrap" in modules
+            assert b"n3w_t1_core_updater_migration" not in modules, "IPC probe loaded the migration engine"
         if case == "reject-preflight":
             bad = canonical({**baseline, "boot_sha256": "0" * 64, "expires_at_unix": int(time.time()) + 600})
             expect_rejected(lambda: migration.run(rollback=False, authorization=bad), "migration_authorization_invalid")

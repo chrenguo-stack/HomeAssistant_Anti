@@ -35,7 +35,14 @@ def build(source: str, bootstrap: Path, destination: Path) -> None:
                 subprocess.check_output(("git", "show", f"{source}:{source_path}"), cwd=REPO),
             )
         (executor / "__main__.py").write_bytes(
-            b"from n3w_t1_core_updater_migration import main\nraise SystemExit(main())\n",
+            b"import sys\n"
+            b"\n"
+            b"if sys.argv[1:] == ['--probe-updater-ipc']:\n"
+            b"    from n3w_t1_core_updater_bootstrap import _read_ipc_status\n"
+            b"    _read_ipc_status()\n"
+            b"else:\n"
+            b"    from n3w_t1_core_updater_migration import main\n"
+            b"    raise SystemExit(main())\n",
         )
         executable = deterministic_zip(executor)
         manifest = canonical({
