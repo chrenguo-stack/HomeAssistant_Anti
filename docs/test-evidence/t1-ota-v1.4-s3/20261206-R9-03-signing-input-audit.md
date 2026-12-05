@@ -30,4 +30,14 @@
 
 本轮完成签名前材料归档。正式站点、目标设备批准快照及受控签名入口仍待提供。
 
-`TEST_EVIDENCE_IDS=EV-20261206-001,EV-20261206-002`
+## 精确候选离线签名与回验演练
+
+同仓库验证作业重新下载 Manager 原始 ZIP `15931799235`，按 24 MiB 分段后回传。重新合并的 62,446,579 字节通过原始 ZIP SHA-256 与 CRC 校验。独立复核使用冻结的 Updater 0.2.0，不依赖业务发布网站。 [精确 ZIP 回下载](https://github.com/chrenguo-stack/HomeAssistant_Anti/actions/runs/47540482322/job/145737407203)
+
+- 同一索引下分别验证 Manager、HA 与 Broker 的单组件签名清单和精确目标 TAR，均通过。Updater 用另一把临时信任密钥验证实际恢复 ZIP、检查器、候选 PYZ 和匹配的 0.1.0 兼容前代。状态页 Debian 包摘要匹配。
+- 篡改的业务签名、低于水位的索引、修改一个字节的镜像档案、业务与 Updater 共用信任密钥、重复接纳 Updater 0.2.0，五项均被拒绝。
+- 测试使用临时密钥、临时工作区及隔离前代模型，测试签名在结束后随工作区移除。记录中的实验清单摘要及 release ID 只供复现。正式冻结仍需部署方批准的站点、实际前代和受控签名。
+
+[演练脚本](https://github.com/chrenguo-stack/HomeAssistant_Anti/blob/6390a55768c1629adf2c3f89b5f35a0a79148989/tests/tools/r9_03_offline_signing/rehearse.py) · [验签结果](artifacts/r9-03/offline-signing-rehearsal.json)
+
+`TEST_EVIDENCE_IDS=EV-20261206-001,EV-20261206-002,EV-20261206-003,EV-20261206-004`
