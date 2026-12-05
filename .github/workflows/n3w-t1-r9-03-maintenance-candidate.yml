@@ -1,0 +1,96 @@
+name: N3W T1 R9-03 maintenance candidate ARM64
+
+on:
+  push:
+    branches: [verify/n3w-t1-r9-03-maintenance-20261206]
+    paths: [.github/workflows/n3w-t1-r9-03-maintenance-candidate.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  manager-candidate:
+    if: github.repository == 'chrenguo-stack/HomeAssistant_Anti'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      CANDIDATE_SOURCE: dc1b3bde17ffb7f15f0695194b0e40afe0f16498
+      CANDIDATE_TREE: 013257231a8fa963a601e34c48089100c2abd998
+      CANDIDATE_MANAGER_TREE: 6f04e218906cc876c73b3a224a1bfcd6234f89f5
+      CANDIDATE_TAG: local/greenhouse-manager:fresh-dc1b3bde17ff
+      BASE_IMAGE: python:3.11-slim@sha256:db20d8506e2f15b6db39b40b6015ca46bae855dec6dd326d462cfe79ae972893
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and bind the Manager candidate
+        run: |
+          set -euo pipefail
+          umask 022
+          test "$(uname -m)" = aarch64
+          test "$(git rev-parse "$CANDIDATE_SOURCE^{tree}")" = "$CANDIDATE_TREE"
+          test "$(git rev-parse HEAD:host/greenhouse-manager)" = "$CANDIDATE_MANAGER_TREE"
+          test "$(git rev-parse "$CANDIDATE_SOURCE:host/greenhouse-manager")" = "$CANDIDATE_MANAGER_TREE"
+          mkdir "$RUNNER_TEMP/source" "$RUNNER_TEMP/manager"
+          git archive "$CANDIDATE_SOURCE" host/greenhouse-manager | tar -x -C "$RUNNER_TEMP/source"
+          context="$RUNNER_TEMP/source/host/greenhouse-manager"
+          python - "$context/Dockerfile" <<'PY'
+          import os
+          from pathlib import Path
+          import sys
+
+          dockerfile = Path(sys.argv[1])
+          source = dockerfile.read_text()
+          base = "FROM python:3.11-slim AS runtime\n"
+          assert source.startswith(base)
+          dockerfile.write_text(source.replace(base, f"FROM {os.environ['BASE_IMAGE']} AS runtime\n", 1))
+          PY
+          docker buildx build --platform linux/arm64 --tag "$CANDIDATE_TAG" --load "$context"
+          docker run --rm --network none "$CANDIDATE_TAG" --help
+          docker run --rm --network none --entrypoint python "$CANDIDATE_TAG" -m pip check
+          docker run --rm --network none --entrypoint python "$CANDIDATE_TAG" -m pip list --format freeze > "$RUNNER_TEMP/manager/packages.txt"
+          docker save "$CANDIDATE_TAG" > "$RUNNER_TEMP/manager/manager-arm64.tar"
+          docker image inspect "$CANDIDATE_TAG" > "$RUNNER_TEMP/manager-image.json"
+          python - "$RUNNER_TEMP/manager" "$RUNNER_TEMP/manager-image.json" <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          root = Path(sys.argv[1])
+          image = json.loads(Path(sys.argv[2]).read_text())[0]
+          assert image["Architecture"] == "arm64" and image["Os"] == "linux"
+          assert image["Config"]["User"] == "greenhouse"
+          assert image["Config"]["Entrypoint"] == ["greenhouse-manager"]
+          archive = root / "manager-arm64.tar"
+          with archive.open("rb") as stream:
+              archive_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+          binding = {
+              "source_head": os.environ["CANDIDATE_SOURCE"],
+              "source_tree": os.environ["CANDIDATE_TREE"],
+              "manager_subtree": os.environ["CANDIDATE_MANAGER_TREE"],
+              "base_image": os.environ["BASE_IMAGE"],
+              "manager_image": os.environ["CANDIDATE_TAG"],
+              "config_id": image["Id"],
+              "archive_sha256": archive_sha256,
+              "archive_bytes": archive.stat().st_size,
+              "platform": "linux/arm64",
+          }
+          payload = json.dumps(binding, indent=2, sort_keys=True)
+          (root / "binding.json").write_text(payload + "\n")
+          print(payload)
+          PY
+          cd "$GITHUB_WORKSPACE/host/greenhouse-manager"
+          python -m pip install -e '.[dev]'
+          ruff check src/greenhouse_manager/runtime/ha_update.py tests/runtime/test_ha_update.py
+          python -m pytest -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: n3w-r9-03-manager-maintenance-arm64
+          path: ${{ runner.temp }}/manager/
+          if-no-files-found: error
+          retention-days: 30
