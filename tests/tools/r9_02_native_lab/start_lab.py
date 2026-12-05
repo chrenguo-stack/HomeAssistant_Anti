@@ -52,7 +52,7 @@ def start(repo, work):
             with urlopen("http://127.0.0.1:38123/api/onboarding", timeout=2) as response:
                 assert response.status == 200
                 return
-        except URLError:
+        except (URLError, ConnectionResetError, TimeoutError):
             time.sleep(.25)
     raise AssertionError("Home Assistant onboarding endpoint did not start")
 

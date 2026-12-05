@@ -109,7 +109,14 @@ class NativeManagerHost(FakeHost):
                "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{self.state}:/state",
                "-e", "R902_MQTT_PASSWORD", "--entrypoint", "python",
                self.bindings["manager"], "-c", START_MANAGER)
-        await_ready(lambda: "Subscribed to" in docker("logs", BUSINESS_NAME).stderr)
+        def mqtt_ready():
+            runtime = inspected(BUSINESS_NAME)
+            if not runtime["State"]["Running"]:
+                logs = docker("logs", "--tail", "20", BUSINESS_NAME)
+                raise AssertionError(f"Business Manager exited before MQTT readiness: {logs.stderr}")
+            return "Subscribed to" in docker("logs", BUSINESS_NAME).stderr
+
+        await_ready(mqtt_ready)
         runtime = inspected(BUSINESS_NAME)
         assert runtime["State"]["Running"] and runtime["Image"] == self.image_ids[self.bindings["manager"]]
 
@@ -157,11 +164,13 @@ class NativeManagerHost(FakeHost):
         ha = inspected(HA_NAME)
         ledger_before = current.read_bytes()
         config = Path(os.environ["R902_NATIVE_HA_CONFIG"])
-        entry_file = config / ".storage/core.config_entries"
-
         def mqtt_entry():
-            data = json.loads(entry_file.read_bytes())["data"]["entries"]
-            return next(item["entry_id"] for item in data if item["domain"] == "mqtt")
+            script = (
+                "import json; "
+                "entries=json.load(open('/config/.storage/core.config_entries'))['data']['entries']; "
+                "print(next(item['entry_id'] for item in entries if item['domain'] == 'mqtt'))"
+            )
+            return docker("exec", HA_NAME, "python", "-c", script).stdout.strip()
 
         entry_before = mqtt_entry()
         docker("stop", "-t", "12", HA_NAME)
@@ -182,7 +191,7 @@ class NativeManagerHost(FakeHost):
             try:
                 with urlopen("http://127.0.0.1:38123/auth/providers", timeout=2) as reply:
                     return reply.status == 200
-            except URLError:
+            except (URLError, ConnectionResetError, TimeoutError):
                 return False
 
         await_ready(ready, duration=120)
