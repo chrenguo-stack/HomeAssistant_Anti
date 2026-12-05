@@ -10,6 +10,7 @@ import runpy
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 EXECUTOR = "01581b572ca1bdafa18a4ebe031e8dc7998a56ceed6dc3e2cc7567aa50fba5c9"
@@ -25,6 +26,21 @@ PROBE_ERRORS = (
     b"PermissionError", b"can't open file", b"FileNotFoundError", b"TimeoutError",
     b"ConnectionRefusedError", b"ModuleNotFoundError", b"ImportError", b"can't find '__main__'",
 )
+PROFILE = """import sys, time
+
+def stamp(phase):
+    print(phase, time.monotonic_ns(), flush=True)
+
+stamp('python_started')
+sys.path.insert(0, sys.argv[1])
+if sys.argv[2] == 'full':
+    from n3w_t1_core_updater_migration import bootstrap
+else:
+    import n3w_t1_core_updater_bootstrap as bootstrap
+stamp('imports_ready')
+bootstrap._read_ipc_status()
+stamp('status_read')
+"""
 
 
 def checked(path, digest):
@@ -49,7 +65,7 @@ def describe(error):
     return type(error).__name__
 
 
-def inspect(report, stage):
+def verified_inputs(report, stage):
     if os.geteuid() != 0 or os.getegid() != 0 or platform.machine() not in {"aarch64", "arm64"}:
         raise RuntimeError("spare_root_arm64_required")
     key = subprocess.check_output(
@@ -76,6 +92,13 @@ def inspect(report, stage):
     for unit in ("n3w-t1-ha-ota-ipc.service", "n3w-t1-ha-ota-ipc.socket"):
         subprocess.run(("/usr/bin/systemctl", "is-active", "--quiet", unit), check=True, timeout=6)
 
+    os.chdir(stage)
+    os.umask(0o077)
+    return executor, package
+
+
+def inspect(report, stage):
+    executor, package = verified_inputs(report, stage)
     outcomes = collections.Counter()
     failures = collections.defaultdict(collections.Counter)
     paths = collections.Counter()
@@ -111,8 +134,6 @@ def inspect(report, stage):
             return local_trace
         return None
 
-    os.chdir(stage)
-    os.umask(0o077)
     sys.argv[:] = [str(executor), "plan", "--package", str(package), "--manifest-sha256", MANIFEST]
     subprocess.run = record_probe
     sys.settrace(trace)
@@ -128,10 +149,58 @@ def inspect(report, stage):
     return code
 
 
-if __name__ == "__main__":
-    result = {"scope": "exact plan, read-only", "status": "OBSERVED"}
+def timed_probe(command, timeout):
+    start = time.monotonic_ns()
     try:
-        exit_status = inspect(result, Path(sys.argv[1]))
+        child = subprocess.run(
+            command, timeout=timeout, check=False, user=999, group=999, extra_groups=(),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"},
+        )
+        output, error = child.stdout, child.stderr
+        result = {"exit_code": child.returncode}
+    except subprocess.TimeoutExpired as failure:
+        output, error = failure.stdout or b"", failure.stderr or b""
+        result = {"timeout": True}
+    result["elapsed_ms"] = (time.monotonic_ns() - start) // 1000000
+    result["markers_ms"] = {}
+    for line in output.splitlines():
+        match = re.fullmatch(rb"(python_started|imports_ready|status_read) ([0-9]{1,20})", line)
+        if match is not None:
+            key, moment = match.groups()
+            result["markers_ms"][key.decode()] = (int(moment) - start) // 1000000
+    if error:
+        labels = [marker.decode() for marker in PROBE_ERRORS if marker in error]
+        result["error"] = labels or ["stderr_sha256_" + hashlib.sha256(error).hexdigest()]
+    return result
+
+
+def measure(report, stage):
+    executor, _ = verified_inputs(report, stage)
+    sys.path.insert(0, str(executor))
+    from n3w_t1_core_updater_bootstrap import HostRuntime, _private_directory
+    from n3w_t1_core_updater_v2_state import V2StateStore
+
+    # Match the plan's existing-root and writer-lock checks, then keep the lock only for the comparison.
+    os.close(_private_directory(STATE))
+    runtime = HostRuntime()
+    identity = runtime._running_identity(ENTRY)
+    python = (sys.executable, "-I")
+    report["unlocked_exact"] = timed_probe((*python, str(executor), "--probe-updater-ipc"), 6)
+    with V2StateStore(STATE).lock():
+        command = (*python, "-c", PROFILE, str(executor))
+        report["locked_full"] = timed_probe((*command, "full"), 6)
+        report["locked_bootstrap_only"] = timed_probe((*command, "bootstrap_only"), 4)
+    runtime.require_same_process(ENTRY, identity)
+    report["ipc_process_unchanged"] = True
+    return 0
+
+
+if __name__ == "__main__":
+    timing = sys.argv[2:] == ["--measure"]
+    result = {"scope": "probe timing, read-only" if timing else "exact plan, read-only", "status": "OBSERVED"}
+    try:
+        exit_status = (measure if timing else inspect)(result, Path(sys.argv[1]))
     except (RuntimeError, OSError, IndexError, subprocess.SubprocessError) as error:
         result["status"] = "STOP"
         result["reason"] = str(error) if type(error) is RuntimeError else describe(error)
