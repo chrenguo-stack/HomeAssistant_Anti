@@ -1,0 +1,59 @@
+name: N3W T1 R9-03 Manager artifact round trip
+
+on:
+  push:
+    branches: [verify/n3w-t1-r9-03-maintenance-20261206]
+    paths: [.github/workflows/n3w-t1-r9-03-maintenance-roundtrip.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify-candidate:
+    if: github.repository == 'chrenguo-stack/HomeAssistant_Anti'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE_SOURCE: dc1b3bde17ffb7f15f0695194b0e40afe0f16498
+      CANDIDATE_MANAGER_TREE: 6f04e218906cc876c73b3a224a1bfcd6234f89f5
+      CANDIDATE_RUN: "47547284440"
+    steps:
+      - name: Download, inspect and reload the original candidate
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/artifacts"             --jq '.artifacts | map(select(.name == "n3w-r9-03-manager-maintenance-arm64" and .expired == false)) | if length == 1 then .[0] else error("candidate artifact missing or ambiguous") end' > artifact.json
+          candidate_id="$(jq -er '.id' artifact.json)"
+          candidate_digest="$(jq -er '.digest | split(":")[1]' artifact.json)"
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$candidate_id/zip" > candidate.zip 2>download-error; then
+            sed -E 's@https://([^/]+)/[^" ]+@https://\1/[redacted]@g' download-error >&2
+            exit 1
+          fi
+          printf '%s  %s\n' "$candidate_digest" candidate.zip | sha256sum --check
+          unzip -tq candidate.zip
+          unzip -p candidate.zip binding.json > binding.json
+          unzip -p candidate.zip manager-arm64.tar > manager-arm64.tar
+          test "$(jq -er '.source_head' binding.json)" = "$CANDIDATE_SOURCE"
+          test "$(jq -er '.manager_subtree' binding.json)" = "$CANDIDATE_MANAGER_TREE"
+          printf '%s  %s\n' "$(jq -er '.archive_sha256' binding.json)" manager-arm64.tar | sha256sum --check
+          docker load -i manager-arm64.tar
+          image="$(jq -er '.manager_image' binding.json)"
+          test "$(docker image inspect "$image" --format '{{.Id}}')" = "$(jq -er '.config_id' binding.json)"
+          test "$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')" = linux/arm64
+          docker run --rm -i --network none --entrypoint python "$image" - <<'PY'
+          from greenhouse_manager.runtime.ha_update import _HA_UPGRADE_NOTICE
+
+          assert "Home Assistant 可能暂时打不开" in _HA_UPGRADE_NOTICE
+          assert "升级只需点击一次" in _HA_UPGRADE_NOTICE
+          assert "「系统更新状态」查看结果" in _HA_UPGRADE_NOTICE
+          PY
+          docker run --rm --network none "$image" --help >/dev/null
+          jq -nc --arg id "$candidate_id" --arg zip "$candidate_digest" --slurpfile binding binding.json             '{artifact_id: ($id|tonumber),zip_sha256:$zip,manager:$binding[0],round_trip:"PASS"}' | tee roundtrip.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: n3w-r9-03-manager-maintenance-roundtrip
+          path: ${{ runner.temp }}/roundtrip.json
+          if-no-files-found: error
