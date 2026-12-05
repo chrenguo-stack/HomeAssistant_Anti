@@ -1,6 +1,8 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S3 (2026-12-05)
 
-R9-02 补验取回 Manager 目标 ZIP 原件，并确认 HA ARM64 镜像内容可用。真实 HA 已复验两项输入的准入，原生 ARM64 夹具完成 HA 镜像切换及前代恢复。精确 Manager 前代 A 工件仍不可取得，R9-03 候选冻结暂停。 [R9-02 补验](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-exact-input-recovery.md)
+R9-02 已按历史源码重建隔离 Manager 前代 A。原生 ARM64 从真实 HA 控件将 A 升级到冻结的 B。随后注入 HA 启动故障并由隔离夹具恢复前代，Manager 的提交账本和新旧登记均保留。历史 A 的工件身份仍缺失，R9-03 候选冻结暂停。 [R9-02 重建补验](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-rebuilt-manager-predecessor.md)
+
+R9-02 补验取回 Manager 目标 ZIP 原件，并确认 HA ARM64 镜像内容可用。真实 HA 已复验两项输入的准入，原生 ARM64 夹具完成 HA 镜像切换及前代恢复。当时的 Manager A 工件未取回。 [R9-02 补验](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-exact-input-recovery.md)
 
 R9-02 首轮验证了真实 HA 设备页到 MQTT、Manager、冻结 Updater IPC 和隔离账本的链路，并补齐 HA 恢复标志与原盘提示的回归。 [R9-02 验收与阻塞](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-isolated-ha-product-acceptance.md)
 

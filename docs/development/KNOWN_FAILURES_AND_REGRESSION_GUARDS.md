@@ -49,6 +49,7 @@
 
 - R9-02 可读取 S1 替代切片 `15830168737` 的元数据。执行机的文件传输大小和出站策略阻断本轮精确 ZIP 复核。 [EV-20261205-046](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-isolated-ha-product-acceptance.md)
 - R9-02 续验已复算 S1 替代切片原字节。该包指定的前代 Manager A 工件 `13206763644` 在原仓库及迁移仓库均返回 404。保持按前代运行身份核验的门禁。 [EV-20261205-047、051](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-exact-input-recovery.md)
+- R9-02 按历史源码、基础镜像摘要及已知依赖重建了隔离前代 A。重建 config ID 和 TAR 摘要均与历史值不同。已将构建方法和新旧身份一并归档，后续实验使用自己的摘要绑定。 [EV-20261205-052](../test-evidence/t1-ota-v1.4-s3/20261205-R9-02-rebuilt-manager-predecessor.md)
 
 ### 2026-12-05 — KF-162 Updater 重试可能使用尚未同步的候选槽位
 
