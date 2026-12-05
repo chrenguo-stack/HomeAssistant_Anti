@@ -65,12 +65,15 @@ jobs:
           docker buildx build --platform linux/arm64 --tag "$LAB_IMAGE" --load .
           docker run --rm --network none "$LAB_IMAGE" --help
           docker run --rm --network none --entrypoint python "$LAB_IMAGE" -m pip check
-          docker run --rm --network none --entrypoint python "$LAB_IMAGE" -m pip freeze --all > "$RUNNER_TEMP/output/runtime-packages.txt"
+          docker run --rm --network none --entrypoint python "$LAB_IMAGE" -m pip list --format freeze > "$RUNNER_TEMP/output/runtime-packages.txt"
           python3 - "$RUNNER_TEMP/output/runtime-packages.txt" <<'PY'
           import sys
           from pathlib import Path
           pinned = set(Path("runtime-constraints.txt").read_text().lower().splitlines())
-          installed = set(Path(sys.argv[1]).read_text().lower().splitlines())
+          installed = {
+              line.partition("==")[0].lower().replace("_", "-") + "==" + line.partition("==")[2]
+              for line in Path(sys.argv[1]).read_text().splitlines()
+          }
           assert pinned <= installed, sorted(pinned - installed)
           assert "pip==26.3" in installed
           assert "greenhouse-manager==0.4.99" in installed
