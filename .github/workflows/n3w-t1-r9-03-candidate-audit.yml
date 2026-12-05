@@ -1,0 +1,111 @@
+name: N3W T1 R9-03 candidate audit
+
+on:
+  push:
+    branches: [verify/n3w-t1-r9-03-candidate-20261205]
+    paths:
+      - .github/workflows/n3w-t1-r9-03-candidate-audit.yml
+      - tests/tools/r9_03_candidate/**
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  manager-candidate:
+    if: github.repository == 'chrenguo-stack/HomeAssistant_Anti'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    env:
+      CANDIDATE_SOURCE: 323baf0a0916d5f3fe72af2b566ce7ba792bd6b4
+      CANDIDATE_TREE: f568a9e070c2cd411e81e6b2604e74fdc5dd6c89
+      CANDIDATE_MANAGER_TREE: e31a66f3fdf6439c9c226cbd520393bf18f97ba3
+      CANDIDATE_TAG: local/greenhouse-manager:fresh-323baf0a0916
+      BASE_IMAGE: python:3.11-slim@sha256:db20d8506e2f15b6db39b40b6015ca46bae855dec6dd326d462cfe79ae972893
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the exact R9 Manager source on native ARM64
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          test "$(git rev-parse "$CANDIDATE_SOURCE^{tree}")" = "$CANDIDATE_TREE"
+          test "$(git rev-parse "$CANDIDATE_SOURCE:host/greenhouse-manager")" = "$CANDIDATE_MANAGER_TREE"
+          git merge-base --is-ancestor "$CANDIDATE_SOURCE" HEAD
+          mkdir "$RUNNER_TEMP/source" "$RUNNER_TEMP/manager-candidate"
+          git archive "$CANDIDATE_SOURCE" host/greenhouse-manager | tar -x -C "$RUNNER_TEMP/source"
+          context="$RUNNER_TEMP/source/host/greenhouse-manager"
+          python tests/tools/r9_03_candidate/pin_manager_base.py "$context/Dockerfile"
+          docker buildx build --platform linux/arm64 --tag "$CANDIDATE_TAG" --load "$context"
+          docker run --rm --network none "$CANDIDATE_TAG" --help
+          docker run --rm --network none --entrypoint python "$CANDIDATE_TAG" -m pip check
+          docker run --rm --network none --entrypoint greenhouse-t1-ota-status "$CANDIDATE_TAG" --help
+          docker run --rm --network none --entrypoint python "$CANDIDATE_TAG" -m pip list --format freeze > "$RUNNER_TEMP/manager-candidate/packages.txt"
+          docker image inspect "$CANDIDATE_TAG" > "$RUNNER_TEMP/manager-image.json"
+          docker save "$CANDIDATE_TAG" > "$RUNNER_TEMP/manager-candidate/manager-arm64.tar"
+          python tests/tools/r9_03_candidate/bind_manager.py "$RUNNER_TEMP/manager-candidate" "$RUNNER_TEMP/manager-image.json"
+      - name: Test the matching Manager OTA sources
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/source/host/greenhouse-manager"
+          python -m pip install -e '.[dev]'
+          ruff check src/greenhouse_manager/runtime/t1_ota_status_page.py src/greenhouse_manager/runtime/ha_update.py
+          python -m pytest -q tests/runtime/test_ha_update.py tests/runtime/test_t1_ota_ipc.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: n3w-r9-03-manager-source-candidate
+          path: ${{ runner.temp }}/manager-candidate/
+          if-no-files-found: error
+          retention-days: 30
+
+  frozen-existing-inputs:
+    if: github.repository == 'chrenguo-stack/HomeAssistant_Anti'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reverify original Updater bytes and immutable HA and Broker manifest config identities
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/frozen"
+          cd "$RUNNER_TEMP/frozen"
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15860198124/zip" > updater.zip 2> download-error; then
+            sed -E 's@https://([^/]+)/[^" ]+@https://\1/[redacted]@g' download-error >&2
+            exit 1
+          fi
+          printf '%s  %s\n' 1871eaf5b1ea3a52d2ecf2e85a4210b812ed6759f5a42dfc58e9d17a94c431ce updater.zip | sha256sum -c
+          PYTHONPATH="$GITHUB_WORKSPACE/docs/test-evidence/t1-ota-v1.4-s3/artifacts/r9-02" python - <<'PY'
+          from zipfile import ZipFile
+          from verify_artifacts import verify_package
+
+          record = {}
+          with ZipFile("updater.zip") as upstream:
+              assert upstream.testzip() is None
+              verify_package(upstream, record, "recovery.zip", 13,
+                             "a68b2f6a572b8287a07318e18fb69a3633ed70e66528c40bc5d6975aa2820f1b",
+                             "3f3d275d7e2839fe29d06ce4b69603d2a60339ad0768fce4357cb32d3db8fa05")
+              verify_package(upstream, record, "bootstrap.zip", 3,
+                             "83a469085a263adbba3f178932e3ade4fbafd26609f7b9ccf8aabb77fee9a9c2",
+                             "5be405c104cd1c72aaf21ab788666ceec77b10eca15fbe29d8776bb2e8b09e26")
+          print(record)
+          PY
+          ghcr="ghcr.io/home-assistant/home-assistant@sha256:5881590fca108a6e6b5eb9fff1718baeddda9d6dd5b52d1594e3386fe33b4d66"
+          mosquitto="docker.io/library/eclipse-mosquitto@sha256:5d96ab48dab65f1198659af538139d999ab474dd78ee1c231ffff0f4d52552e0"
+          verify_manifest() {
+            docker buildx imagetools inspect --raw "$1" > manifest.json
+            printf '%s  %s\n' "${1##*sha256:}" manifest.json | sha256sum --check || {
+              # The CLI terminates raw output with a newline on some versions.
+              python3 -c 'from pathlib import Path; p=Path("manifest.json"); p.write_bytes(p.read_bytes().removesuffix(b"\n"))'
+              printf '%s  %s\n' "${1##*sha256:}" manifest.json | sha256sum --check
+            }
+            test "$(jq -er '.config.digest' manifest.json)" = "$2"
+          }
+          verify_manifest "$ghcr" sha256:59160fc724d82aa83186f577f46aa8c8abe40af4052502eb32b621943582a5f6
+          verify_manifest "$mosquitto" sha256:7242e9c4722390ce92de3f4a9fb4f21ae8b2d4ed27783f4613d431d128f3af3f
+          echo R9_03_FROZEN_EXISTING_INPUTS=PASS
