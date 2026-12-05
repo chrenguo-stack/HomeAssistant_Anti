@@ -298,15 +298,22 @@ def test_system_entry_displays_observed_upgrade_status(active, status, intent, m
     assert attributes["product_ota_message"] == message
 
 
-@pytest.mark.parametrize(("active", "ha_status", "phase", "media", "presence", "message"), [
-    (None, "COMMITTED", "U13A_COMMITTED", "EJECT_NOT_VERIFIED", "OBSERVED", "升级成功"),
-    (None, "ROLLED_BACK", "U13B_ROLLED_BACK", "EJECT_NOT_VERIFIED", "OBSERVED",
+@pytest.mark.parametrize(("active", "ha_status", "phase", "media", "presence", "recovery", "message"), [
+    (None, "COMMITTED", "U13A_COMMITTED", "EJECT_NOT_VERIFIED", "OBSERVED", False, "升级成功"),
+    (None, "ROLLED_BACK", "U13B_ROLLED_BACK", "EJECT_NOT_VERIFIED", "OBSERVED", False,
      "升级失败，已恢复升级前的版本"),
-    ("homeassistant", "RECOVERING", "U11_TARGET_INSTALLED_STARTED", "BINDING_RECORDED", "NOT_OBSERVED",
+    ("homeassistant", "ACTIVE", "U11_TARGET_INSTALLED_STARTED", "BINDING_RECORDED", "NOT_OBSERVED", True,
      "正在恢复，请插回本次升级使用的 U 盘"),
-    ("homeassistant", "ACTIVE", "U4_READY_TO_INSTALL", "BINDING_RECORDED", "OBSERVED", "准备完成，等待安装"),
+    ("homeassistant", "ACTIVE", "U11_TARGET_INSTALLED_STARTED", "BINDING_RECORDED", "OBSERVED", True,
+     "正在恢复"),
+    ("homeassistant", "ACTIVE", "U11_TARGET_INSTALLED_STARTED", "BINDING_RECORDED", "OBSERVED", False,
+     "升级进行中"),
+    ("homeassistant", "ACTIVE", "U4_READY_TO_INSTALL", "BINDING_RECORDED", "OBSERVED", False,
+     "准备完成，等待安装"),
 ])
-def test_system_entry_preserves_ha_terminal_and_steps(active, ha_status, phase, media, presence, message):
+def test_system_entry_preserves_ha_terminal_and_steps(
+    active, ha_status, phase, media, presence, recovery, message,
+):
     projected = projection("DISCOVERED")
     snapshot = ProductOtaSnapshot({
         "schema": "gh.n3w-t1-ota-status/4",
@@ -317,7 +324,7 @@ def test_system_entry_preserves_ha_terminal_and_steps(active, ha_status, phase, 
             "broker": {"transaction_status": "IDLE"},
             "homeassistant": {
                 "transaction_status": ha_status, "phase": phase, "media_state": media,
-                "bound_media_presence": presence,
+                "bound_media_presence": presence, "recovery_required": recovery,
             },
         },
     }, datetime.now(UTC))

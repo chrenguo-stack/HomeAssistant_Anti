@@ -63,7 +63,13 @@ _CAPACITY_STATUS_MESSAGES = {
 def product_component_message(record: ProductComponentStatus, *, active: bool) -> str | None:
     status = record["transaction_status"]
     if active:
-        if status in _RECOVERY_STATUSES:
+        # HA's USB ledger can keep ACTIVE while recording a pending recovery.
+        ha_recovery_pending = (
+            status == "ACTIVE"
+            and record["media_state"] == "BINDING_RECORDED"
+            and record["recovery_required"] is True
+        )
+        if status in _RECOVERY_STATUSES or ha_recovery_pending:
             if record.get("bound_media_presence") == "NOT_OBSERVED":
                 return "正在恢复，请插回本次升级使用的 U 盘"
             return "正在恢复"
