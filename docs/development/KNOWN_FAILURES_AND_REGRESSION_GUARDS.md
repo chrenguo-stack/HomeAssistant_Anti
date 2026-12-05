@@ -5,6 +5,8 @@
 
 - 后续同一开机周期的实机采样通过全部 IPC 判据，R2 仍实装，首次迁移认领日志缺席。聚合失败的原因未复现，保留完整 `plan` 重试门禁。 [备用机回执](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-ipc-preflight-stop.md#后续备用机只读回执)
 
+- 完整 `plan` 使用同一精确工件和 root 非 PTY SSH 仍复现汇总错误。现有迁移执行器保持原准入判据，下一条现场诊断捕获完整计划内的实际 IPC 子错误。 [复测停止](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-ipc-preflight-stop.md#完整预检再次停止)
+
 ### 2026-12-05 — KF-166 迁移探针在严格 umask 下无法读取公开执行器（隔离回归通过，实机待验）
 
 - 构建目录和执行器继承 `077` umask 时，Manager UID 无法执行旧 IPC 回执探针，迁移预检会停止。
