@@ -1,12 +1,10 @@
 ## Current T1 Core Stack OTA authority — V1.4.1 / S2 (2026-12-05)
 
-UOTA-06 备用 T1 的 12 个非 PYZ 文件已全部比对通过。同一开机周期仍运行归档 R2，采样时业务事务空闲。首次迁移可限定在 Updater、配套状态及独立恢复单元。直升保持阻塞，下一步封装并隔离演练兼容桥接包与 R2 恢复。 [现场复核与迁移范围](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-payload-match-and-migration-scope.md)
+UOTA-06 备用 T1 的首次迁移已提交。兼容前代 `0.1.0` 实际接管旧 IPC，固定入口、前代槽位和 R2 备份三项摘要回读一致。迁移一次性授权已消费。下一项为冻结候选的独立签名、登记与实机试运行授权。 [实机迁移与试运行签名绑定](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-first-migration-accepted.md)
 
-UOTA-06 备用 T1 只读计时确认完整迁移模块在导入阶段超过原 IPC 探针时限。仅加载底座的同一判据通过。修复工件通过云端两次精确构建、独立读取器和 16 个隔离场景，GitHub 独立 Runner 已复验原件并通过 16 个隔离场景。备用 T1 的新版只读计划通过。下一项使用新版清单、设备、开机标记和现场基线绑定此前已批准的首次迁移。 [现场预检与迁移绑定](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-repaired-migration-plan-pass.md) [探针入口修复](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-migration-probe-startup-repair.md) [现场停止与只读取证](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-ipc-preflight-stop.md)
+已归档 R2 的 12 项配套文件和业务空闲基线。旧探针因加载完整迁移模块超过时限，修复进入原独立底座状态检查。新版通过 GitHub 独立复核和备用 T1 只读计划。 [迁移前现场基线](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-payload-match-and-migration-scope.md) · [修复工件与独立复核](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-migration-probe-startup-repair.md) · [迁移授权前的只读计划](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-repaired-migration-plan-pass.md)
 
-UOTA-06 评审分支完成兼容前代、首次迁移执行器和独立底座的精确构建。GitHub 独立 Runner 复验原件并通过 16 项隔离回归。实机迁移与签名试运行分别等待授权。 [首次迁移离线复核](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-exact-migration-review.md)
-
-UOTA-05 已完成精确候选构建、源码复核、工件回验及适用组件回归。原 Manager 上游 ZIP 缺失，冻结 Pre-U1 已用复算通过的 S1 Manager 切片补验。UOTA-06 可开始只读预检，直升写入须先确认实装前代能力。 [UOTA-05 验收](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
+UOTA-05 已完成精确候选构建、源码复核、工件回验及适用组件回归。原 Manager 上游 ZIP 缺失，冻结 Pre-U1 已用复算通过的 S1 Manager 切片补验。冻结候选保持原精确绑定。 [UOTA-05 验收](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
 
 UOTA-03 的独立启动器、IPC 接管和前代恢复已完成源码与隔离验收。备用 T1 首次安装和实机验收安排在 UOTA-06。 [UOTA-03 验收](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-activation-and-recovery.md) · [UOTA-01 v1.2 设计](N3W_T1_UPDATER_SELF_UPDATE_UOTA_01_DESIGN_20261204.md)
 
@@ -72,8 +70,8 @@ UOTA_05_SOURCE_HEAD=80e45af247bf260c2bd54e51acb7689a93d7bdeb
 UOTA_05_SOURCE_TREE=10c01f2a890de26def8cee35bc26430c8458384d
 UOTA_05_CANDIDATE_ARTIFACT_ID=15860198124
 UOTA_05_ORIGINAL_MANAGER_UPSTREAM=UNAVAILABLE_404
-UOTA_06_STATUS=READY_FOR_APPROVED_SPARE_MIGRATION
-UOTA_06_TEST_EVIDENCE_IDS=EV-20261205-010,EV-20261205-011,EV-20261205-012,EV-20261205-013,EV-20261205-014,EV-20261205-015,EV-20261205-016,EV-20261205-017,EV-20261205-018,EV-20261205-019,EV-20261205-020,EV-20261205-021,EV-20261205-022,EV-20261205-023,EV-20261205-024,EV-20261205-025,EV-20261205-026,EV-20261205-027,EV-20261205-028,EV-20261205-029,EV-20261205-030,EV-20261205-031,EV-20261205-032
+UOTA_06_STATUS=FIRST_MIGRATION_COMMITTED_BLOCKED_FIELD_SIGNED_TRIAL_AND_AUTHORIZATION
+UOTA_06_TEST_EVIDENCE_IDS=EV-20261205-010,EV-20261205-011,EV-20261205-012,EV-20261205-013,EV-20261205-014,EV-20261205-015,EV-20261205-016,EV-20261205-017,EV-20261205-018,EV-20261205-019,EV-20261205-020,EV-20261205-021,EV-20261205-022,EV-20261205-023,EV-20261205-024,EV-20261205-025,EV-20261205-026,EV-20261205-027,EV-20261205-028,EV-20261205-029,EV-20261205-030,EV-20261205-031,EV-20261205-032,EV-20261205-033,EV-20261205-034
 UOTA_06_SPARE_BASELINE_EVIDENCE_ID=EV-20261205-012
 UOTA_06_SPARE_BASELINE_PYZ_SHA256=5be82d4e9868fbcfc7ef63c991c06152c43ae6e227b4ce9dc036d25f3e756c28
 UOTA_06_COLLECTOR_SOURCE_HEAD=a7be162f0f2fac614c7c8ebd5b7752cbc503ae90

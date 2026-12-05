@@ -1,4 +1,4 @@
-### 2026-12-05 — KF-167 备用 T1 迁移探针加载完整模块超过时限（实机预检通过，迁移待验）
+### 2026-12-05 — KF-167 备用 T1 迁移探针加载完整模块超过时限（备用 T1 首次迁移通过）
 
 - 精确迁移执行器在备用机 `plan` 阶段返回 `updater_ipc_health_unverified`，授权未进入认领。现场原因需要单独核对进程身份、监听 FD、Manager UID 状态回执和暂存执行器权限。
 - 已用归档 R2 隔离验证只读分项收集。先取得现场回执，再决定是否修复执行器或现场准备。 [现场停止与取证](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-ipc-preflight-stop.md)
@@ -14,6 +14,8 @@
 - `b56285dc` 修复完成精确构建和独立 Runner 回归，现场使用新清单重新执行只读计划。 [修复及工件](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-migration-probe-startup-repair.md)
 
 - 修复工件 `15907502860` 在同一备用机通过完整只读 `plan`，以新清单重新绑定已获批准的首次迁移。 [新版现场回执](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-repaired-migration-plan-pass.md)
+
+- 备用 T1 使用修复工件完成首次迁移。现场 R2 固定入口预检、IPC 接管和原件保全均通过。 [实机迁移](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-first-migration-accepted.md)
 
 ### 2026-12-05 — KF-166 迁移探针在严格 umask 下无法读取公开执行器（隔离回归通过，实机待验）
 
@@ -39,6 +41,8 @@
 - 使用 R2 原构建器重建已记载基线。旧版拥有 Manager 恢复能力，缺少试运行准备子命令和 Manager 目标验收能力。当前 UOTA-05 隔离试运行绑定有上述能力的前代。UOTA-06 必须先只读复核实装字节与能力。实装若与所重建 R2 同一能力，停止直升并另行绑定可验证的迁移方案和授权。 [UOTA-05 复核](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
 - UOTA-06 操作员回执确认备用机实装与归档 R2 同一 SHA-256。最终启动器的健康检查在 R2 的目标验收能力上停止，自动回退也使用同一检查。首次迁移需保全 R2，再另行验证兼容前代。 [现场回执](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-r2-receipt-and-migration-gate.md)
 - 同一开机周期复核 12 个现场非 PYZ 文件均匹配。隔离复测 UOTA-04 的准备入口仍未满足 UOTA-05 的三项目录持久化和信任拒绝检查，不能直接将该入口作为现场桥接准备路径。 [比对与迁移范围](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-payload-match-and-migration-scope.md)
+
+- 备用 T1 已使用受控迁移路径切换至兼容前代 `0.1.0`，R2 原件完整保留。UOTA-05 冻结候选待此实装前代绑定的独立签名与实机试运行。 [实机迁移与试运行签名绑定](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-first-migration-accepted.md)
 
 ### 2026-12-05 — KF-160 Updater 终态目录未同步时误报成功（隔离回归通过，实机待验）
 
