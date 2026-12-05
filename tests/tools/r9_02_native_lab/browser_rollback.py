@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 from playwright.sync_api import expect
@@ -31,11 +32,14 @@ def verify_host_rollback(work, host, store, executor, page, patch, observations,
     scratch.mkdir(mode=0o700)
     manifest = Path(work) / "approved-homeassistant.json"
 
+    lab_stdout = sys.stdout
+
     def prepare(resolver):
         patch.setattr(executor, "admission_resolver", resolver)
         button = page.get_by_text("准备 Home Assistant 升级", exact=False).first
         expect(button).to_be_visible(timeout=30000)
-        click_button(page, button)
+        with redirect_stdout(lab_stdout):
+            click_button(page, button)
         until(lambda: len(observations) == 2)
         assert observations[-1]["request"]["action"] == "PREPARE" and observations[-1]["accepted"]
         close_dialog(page)
