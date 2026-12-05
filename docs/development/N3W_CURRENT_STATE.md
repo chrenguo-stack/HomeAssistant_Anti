@@ -2,6 +2,8 @@
 
 UOTA-06 备用 T1 的 12 个非 PYZ 文件已全部比对通过。同一开机周期仍运行归档 R2，采样时业务事务空闲。首次迁移可限定在 Updater、配套状态及独立恢复单元。直升保持阻塞，下一步封装并隔离演练兼容桥接包与 R2 恢复。 [现场复核与迁移范围](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-payload-match-and-migration-scope.md)
 
+UOTA-06 备用 T1 的首次迁移在 `plan` 阶段因旧 IPC 健康检查失败停止。操作命令未生成授权文件，也未进入 `apply`。先区分进程身份、监听 FD、UID 999 直接状态查询与暂存探针。 [现场停止与只读取证](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-ipc-preflight-stop.md)
+
 UOTA-06 评审分支完成兼容前代、首次迁移执行器和独立底座的精确构建。GitHub 独立 Runner 复验原件并通过 16 项隔离回归。实机迁移与签名试运行分别等待授权。 [首次迁移离线复核](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-exact-migration-review.md)
 
 UOTA-05 已完成精确候选构建、源码复核、工件回验及适用组件回归。原 Manager 上游 ZIP 缺失，冻结 Pre-U1 已用复算通过的 S1 Manager 切片补验。UOTA-06 可开始只读预检，直升写入须先确认实装前代能力。 [UOTA-05 验收](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
@@ -70,8 +72,8 @@ UOTA_05_SOURCE_HEAD=80e45af247bf260c2bd54e51acb7689a93d7bdeb
 UOTA_05_SOURCE_TREE=10c01f2a890de26def8cee35bc26430c8458384d
 UOTA_05_CANDIDATE_ARTIFACT_ID=15860198124
 UOTA_05_ORIGINAL_MANAGER_UPSTREAM=UNAVAILABLE_404
-UOTA_06_STATUS=BLOCKED_MIGRATION_AUTHORIZATION_AND_FIELD_ACCEPTANCE
-UOTA_06_TEST_EVIDENCE_IDS=EV-20261205-010,EV-20261205-011,EV-20261205-012,EV-20261205-013,EV-20261205-014,EV-20261205-015,EV-20261205-016,EV-20261205-017,EV-20261205-018,EV-20261205-019,EV-20261205-020
+UOTA_06_STATUS=BLOCKED_SPARE_IPC_PREFLIGHT_DIAGNOSIS
+UOTA_06_TEST_EVIDENCE_IDS=EV-20261205-010,EV-20261205-011,EV-20261205-012,EV-20261205-013,EV-20261205-014,EV-20261205-015,EV-20261205-016,EV-20261205-017,EV-20261205-018,EV-20261205-019,EV-20261205-020,EV-20261205-021,EV-20261205-022
 UOTA_06_SPARE_BASELINE_EVIDENCE_ID=EV-20261205-012
 UOTA_06_SPARE_BASELINE_PYZ_SHA256=5be82d4e9868fbcfc7ef63c991c06152c43ae6e227b4ce9dc036d25f3e756c28
 UOTA_06_COLLECTOR_SOURCE_HEAD=a7be162f0f2fac614c7c8ebd5b7752cbc503ae90
