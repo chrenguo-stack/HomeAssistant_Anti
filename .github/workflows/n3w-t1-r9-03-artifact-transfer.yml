@@ -1,0 +1,73 @@
+name: N3W T1 R9-03 Manager archive readback
+
+on:
+  push:
+    branches: [verify/n3w-t1-r9-03-offline-signing-20261206]
+    paths: [.github/workflows/n3w-t1-r9-03-artifact-transfer.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  manager-zip:
+    if: github.repository == 'chrenguo-stack/HomeAssistant_Anti'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ARTIFACT_ID: "15931799235"
+      SOURCE_RUN: "47519471505"
+      SOURCE_HEAD: f934d5b29f724c3445c0625fdb1cf5eab5d429c5
+      EXPECTED_SHA256: 8de5e641fd4b708350ff63c37a47431fc3037952285025ed615cc346c8cb497d
+    steps:
+      - name: Recover and verify original Actions ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > artifact.json
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          item = json.loads(Path("artifact.json").read_bytes())
+          assert item["id"] == int(os.environ["ARTIFACT_ID"])
+          assert item["workflow_run"]["id"] == int(os.environ["SOURCE_RUN"])
+          assert item["workflow_run"]["head_sha"] == os.environ["SOURCE_HEAD"]
+          assert item["expired"] is False
+          assert item["size_in_bytes"] == 62446579
+          assert item["digest"] == "sha256:" + os.environ["EXPECTED_SHA256"]
+          PY
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > manager.zip 2> download-error; then
+            sed -E 's@https://([^/]+)/[^" ]+@https://\1/[redacted]@g' download-error >&2
+            exit 1
+          fi
+          test "$(wc -c < manager.zip)" -eq 62446579
+          printf '%s  manager.zip\n' "$EXPECTED_SHA256" | sha256sum --check
+          unzip -tq manager.zip
+          split --bytes=24M --numeric-suffixes=0 --suffix-length=2 manager.zip manager-segment-
+          sha256sum manager-segment-*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: n3w-r9-03-manager-raw-00
+          path: ${{ runner.temp }}/manager-segment-00
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: n3w-r9-03-manager-raw-01
+          path: ${{ runner.temp }}/manager-segment-01
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: n3w-r9-03-manager-raw-02
+          path: ${{ runner.temp }}/manager-segment-02
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
