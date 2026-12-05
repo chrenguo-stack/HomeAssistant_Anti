@@ -40,7 +40,14 @@ def prepare(repo, browser):
             sha256_bytes(canonical(prepared["current_image_identity"])), make_signer(tmp_path),
             archive=target_path.read_bytes(),
         )
-''', '''        selected, release = browser.stage_offer(
+''', '''        compatibility = json.loads(
+            (Path(os.environ["R902_REPO"]) / "infra/n3w-t1/upgrades/homeassistant-2026.10.4.json").read_bytes()
+        )["compatibility_evidence"]
+        selected = replace(selected, compatibility_evidence={
+            **selected.compatibility_evidence,
+            **{field: compatibility[field] for field in ("predecessor_source_head", "target_source_head")},
+        })
+        selected, release = browser.stage_offer(
             tmp_path, selected, signed_snapshot(), sha256_bytes(canonical(prepared["current_image_identity"])),
             target_path.read_bytes(),
         )
@@ -57,6 +64,9 @@ def prepare(repo, browser):
             "verification_status": "PASS", "release_identity": release.pin.release_id,
             "target_archive_size_bytes": target.archive_size_bytes, "target": selected.public(),
         })
+        from greenhouse_manager.runtime.t1_ota_manager import normalize_approved_manifest
+
+        normalize_approved_manifest(json.loads(raw_manifest))
         endpoint = browser.manifest.with_name("worker.sock")
 ''')
     function = replace_once(function, '''        ipc = HaUsbIpcDispatcher(HaUsbIpcExecutor(
