@@ -1,0 +1,95 @@
+name: N3W T1 R9-03 status package and Manager build
+
+on:
+  push:
+    branches: [verify/n3w-t1-r9-03-status-package-20261205]
+    paths:
+      - .github/workflows/n3w-t1-r9-03-status-package.yml
+      - tests/tools/r9_03_status_delivery/**
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  host-delivery:
+    if: github.repository == 'chrenguo-stack/HomeAssistant_Anti'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_HEAD: c79e0b9bf3f0e4a08bd9121bdc9e6003fb7a587f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and install the exact status package on disposable systemd
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "$SOURCE_HEAD^{tree}")" = dd1a10921b98aea4930c1d0bca6d5cff9f61bd77
+          mkdir "$RUNNER_TEMP/source" "$RUNNER_TEMP/bundle"
+          git archive "$SOURCE_HEAD" host/greenhouse-manager/src infra/n3w-t1/systemd/n3w-t1-ota-status.service tools/n3w_t1_ota_status_package.py | tar -x -C "$RUNNER_TEMP/source"
+          build="$RUNNER_TEMP/source/tools/n3w_t1_ota_status_package.py"
+          epoch="$(git show -s --format=%ct "$SOURCE_HEAD")"
+          python "$build" "$RUNNER_TEMP/bundle/n3w-t1-ota-status.deb" --source-head "$SOURCE_HEAD" --source-date-epoch "$epoch"
+          python "$build" "$RUNNER_TEMP/repeat.deb" --source-head "$SOURCE_HEAD" --source-date-epoch "$epoch"
+          cmp "$RUNNER_TEMP/repeat.deb" "$RUNNER_TEMP/bundle/n3w-t1-ota-status.deb"
+          cd "$RUNNER_TEMP/bundle"
+          sha256sum n3w-t1-ota-status.deb | tee SHA256SUMS
+          bash "$GITHUB_WORKSPACE/tests/tools/r9_03_status_delivery/verify_package.sh"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: n3w-r9-03-status-host-package
+          path: ${{ runner.temp }}/bundle/
+          if-no-files-found: error
+          retention-days: 30
+
+  manager-candidate:
+    if: github.repository == 'chrenguo-stack/HomeAssistant_Anti'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      CANDIDATE_SOURCE: c79e0b9bf3f0e4a08bd9121bdc9e6003fb7a587f
+      CANDIDATE_TREE: dd1a10921b98aea4930c1d0bca6d5cff9f61bd77
+      CANDIDATE_MANAGER_TREE: e9e4ab3809f505653ab4672fe0f9bc2f2217801b
+      CANDIDATE_TAG: local/greenhouse-manager:fresh-c79e0b9bf3f0
+      BASE_IMAGE: python:3.11-slim@sha256:db20d8506e2f15b6db39b40b6015ca46bae855dec6dd326d462cfe79ae972893
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the new source-bound Manager image on ARM64
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          test "$(git rev-parse "$CANDIDATE_SOURCE^{tree}")" = "$CANDIDATE_TREE"
+          test "$(git rev-parse "$CANDIDATE_SOURCE:host/greenhouse-manager")" = "$CANDIDATE_MANAGER_TREE"
+          mkdir "$RUNNER_TEMP/source" "$RUNNER_TEMP/manager-candidate"
+          git archive "$CANDIDATE_SOURCE" host/greenhouse-manager infra/n3w-t1/upgrades/homeassistant-2026.10.4.json | tar -x -C "$RUNNER_TEMP/source"
+          context="$RUNNER_TEMP/source/host/greenhouse-manager"
+          python tests/tools/r9_03_status_delivery/pin_manager_base.py "$context/Dockerfile"
+          docker buildx build --platform linux/arm64 --tag "$CANDIDATE_TAG" --load "$context"
+          docker run --rm --network none "$CANDIDATE_TAG" --help
+          docker run --rm --network none --entrypoint python "$CANDIDATE_TAG" -m pip check
+          docker run --rm --network none --entrypoint greenhouse-t1-ota-status "$CANDIDATE_TAG" --help
+          docker run --rm --network none --entrypoint python "$CANDIDATE_TAG" -m pip list --format freeze > "$RUNNER_TEMP/manager-candidate/packages.txt"
+          docker save "$CANDIDATE_TAG" > "$RUNNER_TEMP/manager-candidate/manager-arm64.tar"
+          docker image inspect "$CANDIDATE_TAG" > "$RUNNER_TEMP/manager-image.json"
+          python tests/tools/r9_03_status_delivery/bind_manager.py "$RUNNER_TEMP/manager-candidate" "$RUNNER_TEMP/manager-image.json"
+          cd "$context"
+          umask 022
+          python -m pip install -e '.[dev]'
+          ruff check src/greenhouse_manager/runtime/{ha_update,mqtt_service,t1_ota_ipc,t1_ota_manager,t1_ota_status_page}.py tests/runtime/test_ha_update.py
+          python -m pytest -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: n3w-r9-03-manager-with-status-url
+          path: ${{ runner.temp }}/manager-candidate/
+          if-no-files-found: error
+          retention-days: 30
