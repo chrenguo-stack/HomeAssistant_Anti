@@ -3,11 +3,11 @@ import argparse
 import base64
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 from zipfile import ZipFile
 
 from n3w_t1_core_stack_release import make_release, release_material
@@ -23,8 +23,10 @@ from n3w_t1_core_updater_release_contract import (
 from n3w_t1_core_updater_self_update import (
     INSTALLED_RECORD,
     INSTALLED_SCHEMA,
-    TRUST_SCHEMA as UPDATER_TRUST_SCHEMA,
     check_updater_release,
+)
+from n3w_t1_core_updater_self_update import (
+    TRUST_SCHEMA as UPDATER_TRUST_SCHEMA,
 )
 
 
