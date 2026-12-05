@@ -51,6 +51,7 @@ jobs:
       - name: Test the matching Manager OTA sources
         run: |
           set -euo pipefail
+          git archive "$CANDIDATE_SOURCE" infra/n3w-t1/upgrades/homeassistant-2026.10.4.json             | tar -x -C "$RUNNER_TEMP/source"
           cd "$RUNNER_TEMP/source/host/greenhouse-manager"
           python -m pip install -e '.[dev]'
           ruff check src/greenhouse_manager/runtime/t1_ota_status_page.py src/greenhouse_manager/runtime/ha_update.py
