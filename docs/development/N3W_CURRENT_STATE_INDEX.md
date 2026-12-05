@@ -1,8 +1,8 @@
 ## Current T1 Core Stack OTA authority index — V1.4.1 / S2 (2026-12-05)
 
-UOTA-06 备用 T1 的 12 个非 PYZ 文件已全部比对通过。同一开机周期仍运行归档 R2，采样时业务事务空闲。首次迁移可限定在 Updater、配套状态及独立恢复单元。直升保持阻塞，下一步封装并隔离演练兼容桥接包与 R2 恢复。 [现场复核与迁移范围](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-payload-match-and-migration-scope.md)
+UOTA-07 完成 S2 限定范围收口，交接 S3 / R9-01。备用 T1 的首次迁移及冻结 Updater `0.2.0` 签名试运行均已提交，实装与水位一致，业务基线和 IPC 回读均匹配。回退与中断由精确隔离证据覆盖。实机断电、强制回退及生产放行仍待各自验收。 [UOTA-07 收口](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-07-stage-closure-and-s3-handoff.md) · [备用 T1 签名试运行](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-signed-trial-accepted.md)
 
-UOTA-05 已完成精确候选构建、源码复核、工件回验及适用组件回归。原 Manager 上游 ZIP 缺失，冻结 Pre-U1 已用复算通过的 S1 Manager 切片补验。UOTA-06 可开始只读预检，直升写入须先确认实装前代能力。 [UOTA-05 验收](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
+UOTA-05 已完成精确候选构建、源码复核、工件回验及适用组件回归。原 Manager 上游 ZIP 缺失，冻结 Pre-U1 已用复算通过的 S1 Manager 切片补验。UOTA-06 先完成 R2 至兼容前代的首次迁移，再验收冻结候选。 [UOTA-05 验收](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
 
 S1-08 完成源码与限定实验室验收。最终候选 `a8fb3516e555` 的冻结 Pre-U1、HA 目标绑定、恢复 ZIP 独立复算、三服务隔离、全新安装载荷和原生 ARM64 三镜像均通过。新恢复包实机、实际断电、现场签名和部署继续各自验收。 [S1 收口](../test-evidence/t1-ota-v1.4-s1/20261204-S1-08-closure-and-S2-handoff.md)
 
@@ -18,7 +18,7 @@ S1-06（2026-12-04 出口通过）备用 T1 从真实可信 HTTPS 渠道自动�
 - Closed S1 task-chain authority: [S1 Single-Component OTA Stage Execution Plan](N3W_T1_SINGLE_COMPONENT_OTA_V1_4_S1_STAGE_EXECUTION_PLAN_20261130.md), content version 1.44, exact blob fb565e7626a59b7e51f361fdd79d04eed58eae89.
 - UOTA-03 trial arming and three prerequisite checks verified. [Evidence EV-20261204-052](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-trial-arming-constraints.md)
 - UOTA-03 predecessor selection and admission verified. [Evidence EV-20261204-048 and EV-20261204-049](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-independent-predecessor-selection.md)
-- Latest completed task is S2 / UOTA-05, exact candidate verification and component regression. UOTA-06 confirmed the R2 migration requirement during read-only preflight. [UOTA-05 exit evidence](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-05-exact-candidate-review.md)
+- 最新完成任务为 UOTA-07。S2 下一阶段为 S3，入口 R9-01。证据分支为 `exec/n3w-t1-uota06-spare-trial-20261205`，集成分支交接指针为 `9c7b5a649469f5f406af9691e1490723db81edbb`。 [S2 收口](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-07-stage-closure-and-s3-handoff.md)
 - UOTA-04 interruption and compatibility simulation passed. [Evidence EV-20261205-003](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-04-interruption-and-compatibility.md)
 - UOTA-03 candidate handoff and verified rollback passed. [Evidence EV-20261204-054](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-03-activation-and-recovery.md)
 - UOTA-02 signed package and local trust passed. [Evidence EV-20261204-046](../test-evidence/t1-ota-v1.4-s2/20261204-UOTA-02-signed-package-and-local-trust.md)

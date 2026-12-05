@@ -17,10 +17,12 @@
 
 - 备用 T1 使用修复工件完成首次迁移。现场 R2 固定入口预检、IPC 接管和原件保全均通过。 [实机迁移](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-first-migration-accepted.md)
 
-### 2026-12-05 — KF-166 迁移探针在严格 umask 下无法读取公开执行器（隔离回归通过，实机待验）
+### 2026-12-05 — KF-166 迁移探针在严格 umask 下无法读取公开执行器（隔离回归通过，现场修复工件通过）
 
 - 构建目录和执行器继承 `077` umask 时，Manager UID 无法执行旧 IPC 回执探针，迁移预检会停止。
 - 构建器明确设置公开工件目录为 `0755`、执行器为 `0644`。迁移授权仍走受保护的独立文件。隔离验证使用真实降权探针。 [精确迁移复核](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-exact-migration-review.md)
+
+- 最终现场工件通过旧 IPC 探针并完成迁移。严格 umask 故障复现保留隔离证据。 [实机迁移](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-first-migration-accepted.md)
 
 ### 2026-12-05 — KF-165 UOTA-05 的 Manager A→B 原上游 ZIP 缺失
 
@@ -42,17 +44,19 @@
 - UOTA-06 操作员回执确认备用机实装与归档 R2 同一 SHA-256。最终启动器的健康检查在 R2 的目标验收能力上停止，自动回退也使用同一检查。首次迁移需保全 R2，再另行验证兼容前代。 [现场回执](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-r2-receipt-and-migration-gate.md)
 - 同一开机周期复核 12 个现场非 PYZ 文件均匹配。隔离复测 UOTA-04 的准备入口仍未满足 UOTA-05 的三项目录持久化和信任拒绝检查，不能直接将该入口作为现场桥接准备路径。 [比对与迁移范围](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-payload-match-and-migration-scope.md)
 
-- 备用 T1 已使用受控迁移路径切换至兼容前代 `0.1.0`，R2 原件完整保留。UOTA-05 冻结候选待此实装前代绑定的独立签名与实机试运行。 [实机迁移与试运行签名绑定](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-first-migration-accepted.md)
+- 备用 T1 已使用受控迁移路径切换至兼容前代 `0.1.0`，R2 原件完整保留。该实装前代随后用独立签名和单笔授权接通冻结候选 `0.2.0`，实机提交及实际 IPC 回读通过。现场试运行故障回退仍待单独验收。 [实机迁移与试运行签名绑定](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-first-migration-accepted.md) · [签名试运行现场验收](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-06-spare-signed-trial-accepted.md)
 
-### 2026-12-05 — KF-160 Updater 终态目录未同步时误报成功（隔离回归通过，实机待验）
+### 2026-12-05 — KF-160 Updater 终态目录未同步时误报成功（隔离故障回归通过）
 
 - 在终态重命名之后注入目录同步失败。旧切换入口可看到 `COMMITTED` 并返回成功，后续恢复也可能直接返回可见的终态。
 - 已有事务的终态需要在共享锁内确认目录同步。持续失败时切换、恢复和新业务写入均返回失败。同步恢复后可重读同一终态，保持槽位和水位，不重复启动 IPC。 [复现与回归](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-04-interruption-and-compatibility.md)
 
-### 2026-12-05 — KF-161 Updater 健康回执接受未知或非空闲状态（隔离回归通过，实机待验）
+### 2026-12-05 — KF-161 Updater 健康回执接受未知或非空闲状态（隔离故障回归通过）
 
 - 旧启动器把缺少 `active_component` 的产品状态视为空闲，也会接受未知的旧版 IPC 阶段。故障样本包括缺字段、活动状态、畸形错误码和无法解析的响应。
 - 候选及前代先确认完整、有效的空闲业务状态，再运行启动守卫。IPC 回执只接受该版本协议中的空闲或终态，旧账本仍保留原有终态。 [复现与回归](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-04-interruption-and-compatibility.md)
+
+- 备用 T1 正常试运行的终态及实际 IPC 回读通过。KF-160 至 KF-163 的落盘失败和异常状态注入保持精确隔离验收范围。 [S2 收口与发布边界](../test-evidence/t1-ota-v1.4-s2/20261205-UOTA-07-stage-closure-and-s3-handoff.md)
 
 ### 2026-12-04 — S1-08 Manager 新版临时取证缺失立即回滚（源码与实验室验收通过）
 
